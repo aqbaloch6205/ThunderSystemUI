@@ -14,8 +14,8 @@ Preview (status bar mock with a moving signal, Dark / Light switch), **Signal ic
 
 | Key (Settings.System) | Meaning |
 |---|---|
-| `thunder_sb_signal_style` | 0 Stock (AOSP wedge), 1 iOS, 2 One UI, 3 HyperOS, 4 Dots, 5 Nothing, 6 Outline, 7 Stairs, 8 Bubbles, 9 Slant |
-| `thunder_sb_wifi_style` | 0 Stock (AOSP fan), 1 iOS, 2 Pixel, 3 One UI, 4 HyperOS, 5 Nothing, 6 Outline, 7 Flat, 8 Ripple, 9 Blocks |
+| `thunder_sb_signal_style` | 0 Stock (the ROM's round bars), 1 iOS, 2 One UI, 3 HyperOS, 4 Dots, 5 Nothing, 6 Outline, 7 Stairs, 8 Bubbles, 9 Slant, 10 Pixel |
+| `thunder_sb_wifi_style` | 0 Stock (exact stock vector), 1 iOS, 2 Pixel, 3 One UI, 4 HyperOS, 5 Nothing, 6 Outline, 7 Flat, 8 Ripple, 9 Blocks |
 | `thunder_sb_bridge_ver` | written by SystemUI (SysUiBridge.init): the code version SystemUI really runs |
 | `thunder_sb_dim_empty` | 1 = unused levels faded (default), 0 = not drawn |
 
@@ -37,3 +37,9 @@ still draws with the old code (wrong icons, new styles missing). The page compar
 `StatusKeys.VERSION` and shows a **Restart SystemUI** card when they differ (force-stop, needs the platform key; if it
 fails, reboot once). Style ids are append-only for the same reason. Bump `StatusKeys.VERSION` + `versionCode` per release.
 The smali does not change.
+
+## Icon box
+SystemUI gives the icon a slot of **17.6 x 12.3 dp** (the stock Wi-Fi vector size) and fits whatever drawable it gets into
+it. A square drawable (17 x 17) is shrunk to 12 x 12, which is why the first styles looked small next to the stock ones.
+Every style is drawn for `SignalArt.BOX_W x BOX_H`, the bridge returns drawables of exactly that size. Stock Wi-Fi in the
+page is the stock vector itself (`STOCK_WIFI_DATA`), so the preview matches the real bar.

@@ -68,8 +68,8 @@ class StatusBarActivity : Activity() {
         night = isNight(this)
         pal = Pal(night)
         previewDark = night
-        signalStyle = StatusKeys.int(contentResolver, StatusKeys.SIGNAL_STYLE, 0).coerceIn(0, SignalArt.COUNT - 1)
-        wifiStyle = StatusKeys.int(contentResolver, StatusKeys.WIFI_STYLE, 0).coerceIn(0, SignalArt.COUNT - 1)
+        signalStyle = StatusKeys.int(contentResolver, StatusKeys.SIGNAL_STYLE, 0).coerceIn(0, SignalArt.count(true) - 1)
+        wifiStyle = StatusKeys.int(contentResolver, StatusKeys.WIFI_STYLE, 0).coerceIn(0, SignalArt.count(false) - 1)
         dimEmpty = StatusKeys.int(contentResolver, StatusKeys.DIM_EMPTY, 1) != 0
 
         val root = FrameLayout(this)
@@ -172,8 +172,8 @@ class StatusBarActivity : Activity() {
         pSignal = StatusIconView(this, true)
         pWifi = StatusIconView(this, false)
         pBattery = BatteryPill(this)
-        right.addView(pSignal, LinearLayout.LayoutParams(dp(18), dp(15)).apply { rightMargin = dp(8) })
-        right.addView(pWifi, LinearLayout.LayoutParams(dp(19), dp(15)).apply { rightMargin = dp(10) })
+        right.addView(pSignal, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(8) })
+        right.addView(pWifi, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(10) })
         right.addView(pBattery, LinearLayout.LayoutParams(dp(26), dp(13)))
         previewBar.addView(right, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
             rightMargin = dp(18)
@@ -223,12 +223,13 @@ class StatusBarActivity : Activity() {
             background = FrostDrawable(this@StatusBarActivity, night, 28)
             setPadding(dp(10), dp(10), dp(10), dp(10))
         }
+        val total = SignalArt.count(mobile)
         var i = 0
-        while (i < SignalArt.COUNT) {
+        while (i < total) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (k in 0 until 3) {
                 val style = i + k
-                if (style < SignalArt.COUNT) {
+                if (style < total) {
                     val t = StyleTile(style, mobile)
                     tiles += t
                     row.addView(t, LinearLayout.LayoutParams(0, dp(92), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
@@ -275,10 +276,10 @@ class StatusBarActivity : Activity() {
                 r.inset(dp(1).toFloat(), dp(1).toFloat())
                 c.drawRoundRect(r, dp(19).toFloat(), dp(19).toFloat(), p)
             }
-            val iw = dp(30).toFloat()
-            val ih = dp(26).toFloat()
+            val iw = dp(35).toFloat()
+            val ih = dp(35) * SignalArt.BOX_H / SignalArt.BOX_W
             c.save()
-            c.translate((w - iw) / 2f, dp(16).toFloat())
+            c.translate((w - iw) / 2f, dp(22).toFloat())
             SignalArt.draw(c, style, mobile, 3, iw, ih, pal.text, true, p)
             c.restore()
             p.style = Paint.Style.FILL

@@ -37,16 +37,16 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
 
     private fun signal(level: Int, levels: Int, ctx: Context): Any? {
         val style = int(ctx, StatusKeys.SIGNAL_STYLE, 0)
-        if (style <= 0 || style >= SignalArt.COUNT) return null
+        if (style <= 0 || style >= SignalArt.count(true)) return null
         val max = (levels - 1).coerceAtLeast(1)
         val ours = Math.round(level.coerceIn(0, max) * SignalArt.LEVELS / max.toFloat())
         val d = ctx.resources.displayMetrics.density
-        return ThunderIconDrawable(true, (17 * d).toInt(), (17 * d).toInt(), style, int(ctx, StatusKeys.DIM_EMPTY, 1) != 0, ours)
+        return ThunderIconDrawable(true, (SignalArt.BOX_W * d).toInt(), (SignalArt.BOX_H * d).toInt(), style, int(ctx, StatusKeys.DIM_EMPTY, 1) != 0, ours)
     }
 
     private fun wifi(res: Int, ctx: Context): Any? {
         val style = int(ctx, StatusKeys.WIFI_STYLE, 0)
-        if (style <= 0 || style >= SignalArt.COUNT) return null
+        if (style <= 0 || style >= SignalArt.count(false)) return null
         val name = try { ctx.resources.getResourceEntryName(res) } catch (_: Throwable) { return null }
         // keep the stock look for "no internet", "unavailable" and other special icons
         if (name.contains("no_internet") || name.contains("unavailable") || name.contains("warning") || name.contains("disabled")) return null
@@ -54,7 +54,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         val digit = Regex("(\\d)(?!.*\\d)").find(name)?.value?.toInt()?.takeIf { it in 0..4 }
             ?: (if (name.contains("full")) 4 else return null)
         val d = ctx.resources.displayMetrics.density
-        return ThunderIconDrawable(false, (18 * d).toInt(), (17 * d).toInt(), style, int(ctx, StatusKeys.DIM_EMPTY, 1) != 0, digit)
+        return ThunderIconDrawable(false, (SignalArt.BOX_W * d).toInt(), (SignalArt.BOX_H * d).toInt(), style, int(ctx, StatusKeys.DIM_EMPTY, 1) != 0, digit)
     }
 
     companion object {

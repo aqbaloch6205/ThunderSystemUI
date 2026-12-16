@@ -13,7 +13,7 @@ import android.graphics.RectF
  *
  *  id | Signal (cellular)        | Wi-Fi
  *  ---|--------------------------|---------------------------
- *  0  | Stock  (AOSP wedge)      | Stock  (AOSP fan)
+ *  0  | Stock  (the ROM's bars)  | Stock  (the exact AOSP vector)
  *  1  | iOS    (round bars)      | iOS    (filled segments)
  *  2  | One UI (square steps)    | Pixel  (filled wedge)
  *  3  | HyperOS (slim bars)      | One UI (thin arcs)
@@ -23,6 +23,7 @@ import android.graphics.RectF
  *  7  | Stairs  (staircase)      | Flat    (square-cap arcs)
  *  8  | Bubbles (growing dots)   | Ripple  (wide thin arcs)
  *  9  | Slant   (sheared bars)   | Blocks  (square pyramid)
+ *  10 | Pixel   (AOSP wedge)     |
  *
  * IDS ARE APPEND-ONLY: they are stored in Settings.System and an older SystemUI process may still run an older copy
  * of this code (it only reloads when SystemUI restarts). New styles go at the END, an unknown id means Stock.
@@ -31,11 +32,17 @@ import android.graphics.RectF
  */
 object SignalArt {
     const val STOCK = 0
-    const val COUNT = 10
+    const val COUNT = 11          // the biggest list (signal); use count(mobile)
     const val LEVELS = 4
 
-    private val SIGNAL_NAMES = arrayOf("Stock", "iOS", "One UI", "HyperOS", "Dots", "Nothing", "Outline", "Stairs", "Bubbles", "Slant")
+    /** The slot SystemUI gives to the icon is 17.6 x 12.3 dp (the stock Wi-Fi vector), every style is drawn for that box. */
+    const val BOX_W = 17.6f
+    const val BOX_H = 12.3f
+
+    private val SIGNAL_NAMES = arrayOf("Stock", "iOS", "One UI", "HyperOS", "Dots", "Nothing", "Outline", "Stairs", "Bubbles", "Slant", "Pixel")
     private val WIFI_NAMES = arrayOf("Stock", "iOS", "Pixel", "One UI", "HyperOS", "Nothing", "Outline", "Flat", "Ripple", "Blocks")
+
+    fun count(mobile: Boolean): Int = if (mobile) SIGNAL_NAMES.size else WIFI_NAMES.size
 
     fun name(style: Int, mobile: Boolean): String {
         val names = if (mobile) SIGNAL_NAMES else WIFI_NAMES
@@ -56,29 +63,30 @@ object SignalArt {
         p.isAntiAlias = true
         if (mobile) {
             when (style) {
-                1 -> bars(c, lv, w, h, color, dim, dimEmpty, p, 0.1825f, 0.36f, 0.45f)   // iOS
-                2 -> bars(c, lv, w, h, color, dim, dimEmpty, p, 0.1975f, 0.30f, 0.14f)   // One UI
-                3 -> bars(c, lv, w, h, color, dim, dimEmpty, p, 0.14f, 0.34f, 0.5f)      // HyperOS
+                1 -> bars(c, lv, w, h, color, dim, dimEmpty, p, 0.16f, 0.30f, 0.35f)     // iOS
+                2 -> bars(c, lv, w, h, color, dim, dimEmpty, p, 0.20f, 0.30f, 0.12f)     // One UI
+                3 -> bars(c, lv, w, h, color, dim, dimEmpty, p, 0.105f, 0.34f, 0.5f)     // HyperOS
                 4 -> dots(c, lv, w, h, color, dim, dimEmpty, p)
                 5 -> matrix(c, lv, w, h, color, dim, dimEmpty, p)                        // Nothing
                 6 -> outlineBars(c, lv, w, h, color, mid, dimEmpty, p)
                 7 -> stairs(c, lv, w, h, color, dim, dimEmpty, p)
                 8 -> bubbles(c, lv, w, h, color, dim, dimEmpty, p)
                 9 -> slant(c, lv, w, h, color, dim, dimEmpty, p)
-                else -> wedge(c, lv, w, h, color, dim, dimEmpty, p)                      // Stock
+                10 -> wedge(c, lv, w, h, color, dim, dimEmpty, p)                        // Pixel
+                else -> bars(c, lv, w, h, color, dim, dimEmpty, p, 0.19f, 0.42f, 0.5f)   // Stock: thick round bars
             }
         } else {
             when (style) {
                 1 -> segments(c, lv, w, h, color, dim, dimEmpty, p)                      // iOS
                 2 -> pixelWedge(c, lv, w, h, color, dim, dimEmpty, p)                    // Pixel
-                3 -> fan(c, lv, w, h, color, dim, dimEmpty, p, 0.075f, 0.085f, 100f, 1f / 3f) // One UI
-                4 -> fan(c, lv, w, h, color, dim, dimEmpty, p, 0.15f, 0.14f, 90f, 0.42f)       // HyperOS
+                3 -> fan(c, lv, w, h, color, dim, dimEmpty, p, 0.13f, 0.09f, 100f, 1f / 3f)    // One UI
+                4 -> fan(c, lv, w, h, color, dim, dimEmpty, p, 0.17f, 0.15f, 84f, 0.42f)       // HyperOS
                 5 -> dotArcs(c, lv, w, h, color, dim, dimEmpty, p)                       // Nothing
                 6 -> segments(c, lv, w, h, color, mid, dimEmpty, p, outline = true)
                 7 -> fan(c, lv, w, h, color, dim, dimEmpty, p, 0.14f, 0.11f, 90f, 1f / 3f, round = false)
                 8 -> fan(c, lv, w, h, color, dim, dimEmpty, p, 0.06f, 0.07f, 140f, 0.3f)
                 9 -> blocks(c, lv, w, h, color, dim, dimEmpty, p)
-                else -> fan(c, lv, w, h, color, dim, dimEmpty, p, 0.13f, 0.10f, 90f, 1f / 3f)  // Stock
+                else -> stockWifi(c, lv, w, h, color, dim, dimEmpty, p)                  // Stock: the exact AOSP vector
             }
         }
     }
@@ -221,21 +229,20 @@ object SignalArt {
         p.strokeJoin = Paint.Join.MITER
     }
 
-    /** Four round dots that grow, sitting on one baseline. */
+    /** Four round dots that grow while they climb from bottom left to top right. */
     private fun bubbles(c: Canvas, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
         p.style = Paint.Style.FILL
-        val f = floatArrayOf(0.45f, 0.6f, 0.78f, 1f)
-        val rMax = minOf(h / 2f, w / (2f * f.sum() + 0.9f))
-        val gap = 0.3f * rMax
-        var x = 0f
+        val f = floatArrayOf(0.5f, 0.68f, 0.84f, 1f)
+        val rMax = minOf(h * 0.22f, w * 0.12f)
+        val r0 = rMax * f[0]
+        val dx = (w - r0 - rMax) / (LEVELS - 1)
         for (i in 0 until LEVELS) {
-            val r = rMax * f[i]
             val lit = i < lv
-            if (lit || dimEmpty) {
-                p.color = if (lit) on else off
-                c.drawCircle(x + r, h - r, r, p)
-            }
-            x += 2 * r + gap
+            if (!lit && !dimEmpty) continue
+            p.color = if (lit) on else off
+            val r = rMax * f[i]
+            val y = (h - r0) + (rMax - (h - r0)) * i / (LEVELS - 1)
+            c.drawCircle(r0 + i * dx, y, r, p)
         }
     }
 
@@ -270,18 +277,17 @@ object SignalArt {
         p.strokeJoin = Paint.Join.MITER
     }
 
-    /** Wi-Fi as a pyramid of little squares: rows of 1, 2, 3, 4 (bottom to top). */
+    /** Wi-Fi as a fan of little squares: rows of 1, 3, 5, 7 (bottom to top). */
     private fun blocks(c: Canvas, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
         p.style = Paint.Style.FILL
-        val cell = minOf(w / 4f, h / 4f)
+        val cell = minOf(w / 7f, h / 4f)
         val side = cell * 0.78f
         for (row in 0 until LEVELS) {
             val lit = lv >= row + 1
             if (!lit && !dimEmpty) continue
             p.color = if (lit) on else off
-            val count = row + 1
-            val rowW = count * cell
-            val x0 = (w - rowW) / 2f + (cell - side) / 2f
+            val count = 2 * row + 1
+            val x0 = (w - count * cell) / 2f + (cell - side) / 2f
             val y = h - (row + 1) * cell + (cell - side) / 2f
             for (j in 0 until count) {
                 rect.set(x0 + j * cell, y, x0 + j * cell + side, y + side)
@@ -291,6 +297,45 @@ object SignalArt {
     }
 
     // ---- Wi-Fi -----------------------------------------------------------------------------------------------------
+
+    // The stock Wi-Fi icon of the ROM (vector 17.65 x 12.25, group translate -2.75/-1.75): a cap and three bands,
+    // piece k is lit from level k+1. The outer band is drawn dim in the stock file too.
+    private val STOCK_WIFI_DATA = arrayOf(
+        "M11 11.75c0.36 0 0.7 0.08 1 0.21 0.18 0.08 0.27 0.12 0.35 0.24 0.06 0.09 0.1 0.26 0.07 0.36-0.02 0.14-0.1 0.24-0.28 0.43l-0.55 0.6c-0.2 0.23-0.3 0.34-0.43 0.39-0.1 0.03-0.22 0.03-0.32 0-0.12-0.04-0.23-0.16-0.43-0.39L9.86 13C9.7 12.8 9.6 12.7 9.58 12.56c-0.02-0.1 0.01-0.27 0.07-0.36 0.08-0.12 0.17-0.16 0.34-0.24 0.31-0.13 0.65-0.21 1.01-0.21Z",
+        "M11 8.5c1.2 0 2.31 0.37 3.23 1 0.2 0.13 0.3 0.2 0.36 0.31 0.04 0.1 0.06 0.23 0.04 0.34-0.03 0.12-0.12 0.23-0.3 0.43l-0.34 0.37c-0.19 0.2-0.28 0.3-0.37 0.35-0.1 0.04-0.16 0.05-0.27 0.04-0.1-0.01-0.25-0.1-0.55-0.27-0.53-0.3-1.14-0.47-1.8-0.47-0.65 0-1.27 0.17-1.8 0.47-0.3 0.17-0.45 0.26-0.55 0.27-0.1 0.01-0.17 0-0.26-0.04-0.1-0.04-0.2-0.15-0.38-0.35l-0.33-0.37c-0.19-0.2-0.28-0.3-0.3-0.43C7.34 10.05 7.36 9.9 7.4 9.8 7.47 9.7 7.57 9.63 7.77 9.5 8.7 8.87 9.8 8.5 11 8.5Z",
+        "M11 5.25c2.04 0 3.91 0.68 5.42 1.82 0.2 0.15 0.3 0.23 0.36 0.34 0.04 0.1 0.06 0.22 0.03 0.33-0.03 0.12-0.12 0.22-0.3 0.43l-0.34 0.37c-0.2 0.2-0.29 0.31-0.39 0.35-0.1 0.05-0.18 0.05-0.28 0.04-0.11-0.03-0.24-0.12-0.5-0.3-1.12-0.8-2.5-1.28-4-1.28S8.12 7.83 7 8.63C6.73 8.81 6.6 8.9 6.5 8.93c-0.1 0.01-0.18 0-0.28-0.04-0.1-0.04-0.2-0.14-0.38-0.35L5.5 8.17c-0.19-0.2-0.28-0.3-0.31-0.43C5.17 7.64 5.18 7.5 5.22 7.4 5.27 7.3 5.38 7.22 5.58 7.07 7.08 5.93 8.96 5.25 11 5.25Z",
+        "M11 2c2.88 0 5.52 1 7.6 2.65 0.21 0.16 0.32 0.24 0.37 0.36 0.04 0.1 0.05 0.22 0.02 0.32-0.03 0.12-0.12 0.22-0.3 0.43l-0.34 0.37c-0.2 0.2-0.28 0.31-0.39 0.35-0.1 0.04-0.19 0.05-0.3 0.03-0.1-0.02-0.22-0.12-0.46-0.3C15.48 4.89 13.33 4.1 11 4.1S6.52 4.89 4.8 6.2C4.57 6.4 4.45 6.5 4.33 6.52c-0.1 0.02-0.2 0.01-0.29-0.03-0.1-0.04-0.2-0.14-0.39-0.35L3.32 5.76C3.13 5.56 3.04 5.45 3 5.33 2.98 5.23 2.99 5.1 3.04 5c0.05-0.12 0.15-0.2 0.35-0.36C5.5 2.99 8.13 2 11 2Z"
+    )
+
+    private val stockWifiPaths: Array<Path>? by lazy {
+        try {
+            Array(STOCK_WIFI_DATA.size) { i ->
+                androidx.core.graphics.PathParser.createPathFromPathData(STOCK_WIFI_DATA[i]).also { it.offset(-2.75f, -1.75f) }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun stockWifi(c: Canvas, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
+        val pieces = stockWifiPaths
+        if (pieces == null) {   // could not parse: the plain fan, so there is always an icon
+            fan(c, lv, w, h, on, off, dimEmpty, p, 0.13f, 0.10f, 90f, 1f / 3f)
+            return
+        }
+        val s = minOf(w / 17.65f, h / 12.25f)
+        c.save()
+        c.translate((w - 17.65f * s) / 2f, (h - 12.25f * s) / 2f)
+        c.scale(s, s)
+        p.style = Paint.Style.FILL
+        for (k in pieces.indices) {
+            val lit = lv >= k + 1
+            if (!lit && !dimEmpty) continue
+            p.color = if (lit) on else off
+            c.drawPath(pieces[k], p)
+        }
+        c.restore()
+    }
 
     /** Ring sector around (cx, cy) from [rIn] to [rOut]; rIn = 0 gives a pie slice. */
     private fun sector(cx: Float, cy: Float, rIn: Float, rOut: Float, start: Float, sweep: Float) {
@@ -340,13 +385,13 @@ object SignalArt {
     /** iOS style: a small slice and three filled bands, with gaps in between. */
     private fun segments(c: Canvas, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint, outline: Boolean = false) {
         val s = h * 0.07f
-        val span = 90f
+        val span = 96f
         val cx = w / 2f
         val cy = h - s / 2f
         val sinH = Math.sin(Math.toRadians(span / 2.0)).toFloat()
         val r = minOf(cy, (w / 2f - s / 2f) / sinH)
-        val a0 = 0.27f * r
-        val g = 0.075f * r
+        val a0 = 0.26f * r
+        val g = 0.10f * r
         val bw = (r - a0 - 3 * g) / 3f
         p.style = Paint.Style.FILL_AND_STROKE
         p.strokeWidth = s
@@ -393,7 +438,7 @@ object SignalArt {
     /** Nothing style: a centre dot and three arcs made of dots (3, 4 and 5 dots). */
     private fun dotArcs(c: Canvas, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
         val span = 90f
-        val dr = h * 0.075f
+        val dr = h * 0.085f
         val cx = w / 2f
         val cy = h - dr
         val sinH = Math.sin(Math.toRadians(span / 2.0)).toFloat()
