@@ -20,8 +20,6 @@ internal class BatteryView(ctx: Context) : View(ctx) {
         set(v) { field = v; requestLayout(); invalidate() }
     var pin = true
         set(v) { field = v; requestLayout(); invalidate() }
-    var green = true
-        set(v) { field = v; requestLayout(); invalidate() }
     var color = 0xFFFFFFFF.toInt()
         set(v) { field = v; invalidate() }
 
@@ -31,6 +29,6 @@ internal class BatteryView(ctx: Context) : View(ctx) {
     }
 
     override fun onDraw(c: Canvas) {
-        BatteryArt.draw(c, style, level, charging, false, percent, resources.displayMetrics.density, color, paint, green, pin, fast)
+        BatteryArt.draw(c, style, level, charging, false, percent, resources.displayMetrics.density, color, paint, pin, fast)
     }
 }

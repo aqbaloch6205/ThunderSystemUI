@@ -17,11 +17,12 @@ import com.thunder.systemui.StatusKeys
 
 /** Draws for the ROM's ThunderRenderer smali. Null = our style is Stock, the old smali styles stay. */
 internal object BatteryRender {
+    private const val WHITE = 0xFFFFFFFF.toInt()
+    private const val BLACK = 0xFF000000.toInt()
     private var app: Context? = null
     private val paint = Paint()
     private var style = BatteryArt.THUNDER
     private var percent = true
-    private var green = true
     private var pin = true
     private var level = 100
     private var charging = false
@@ -32,11 +33,14 @@ internal object BatteryRender {
     private fun start(ctx: Context) {
         if (app != null) return
         app = ctx
+        // until a black/white tint arrives (e.g. started while charging), follow the system theme
+        val night = ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        color = if (night == android.content.res.Configuration.UI_MODE_NIGHT_YES) WHITE else BLACK
         val handler = Handler(Looper.getMainLooper())
         val settings = object : ContentObserver(handler) {
             override fun onChange(selfChange: Boolean) { load(ctx); redraw(ctx) }
         }
-        for (k in listOf(StatusKeys.BATTERY_STYLE, StatusKeys.BATTERY_PERCENT, StatusKeys.BATTERY_GREEN, StatusKeys.BATTERY_PIN)) {
+        for (k in listOf(StatusKeys.BATTERY_STYLE, StatusKeys.BATTERY_PERCENT, StatusKeys.BATTERY_PIN)) {
             ctx.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, settings)
         }
         val receiver = object : BroadcastReceiver() {
@@ -47,6 +51,8 @@ internal object BatteryRender {
         }
         val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply { addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) }
         ctx.registerReceiver(receiver, filter)?.let { read(it) }
+        val night = ctx.resources.configuration.uiMode and 0x30 == 0x20
+        color = if (night) -1 else 0xFF000000.toInt()
         load(ctx)
     }
 
@@ -54,7 +60,6 @@ internal object BatteryRender {
         fun int(k: String, def: Int) = try { Settings.System.getInt(ctx.contentResolver, k, def) } catch (_: Throwable) { def }
         style = int(StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER)
         percent = int(StatusKeys.BATTERY_PERCENT, 1) != 0
-        green = int(StatusKeys.BATTERY_GREEN, 1) != 0
         pin = int(StatusKeys.BATTERY_PIN, 1) != 0
     }
 
@@ -92,7 +97,9 @@ internal object BatteryRender {
                 val c = a[2] as Int
                 // the ROM tints its battery green while charging: our number and bolt follow only black/white tints
                 val rgb = intArrayOf(c shr 16 and 255, c shr 8 and 255, c and 255)
-                if (rgb.max() - rgb.min() < 60 && c != color) { color = c; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
+                // same solid white or black as the preview, never the ROM's faded or coloured tint
+                val solid = if (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114 > 128_000) WHITE else BLACK
+                if (rgb.max() - rgb.min() < 60 && solid != color) { color = solid; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
                 null
             }
             "bw" -> if (ours) BatteryArt.width(style, charging, percent, pin, fast) * d else null
@@ -102,7 +109,7 @@ internal object BatteryRender {
                 val saver = ctx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
                 c.save()
                 c.translate(0f, ((a[4] as Int) - BatteryArt.HEIGHT * d) / 2f)
-                BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, green, pin, fast)
+                BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, pin, fast)
                 c.restore()
                 true
             }

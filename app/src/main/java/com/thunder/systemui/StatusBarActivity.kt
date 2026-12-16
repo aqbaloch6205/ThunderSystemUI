@@ -46,7 +46,6 @@ class StatusBarActivity : Activity() {
     private lateinit var pBattery: BatteryView
     private var batteryStyle = BatteryArt.THUNDER
     private var batteryPercent = true
-    private var batteryGreen = true
     private var batteryPin = true
     private var pinCard: View? = null
     private var charge = 100
@@ -92,7 +91,6 @@ class StatusBarActivity : Activity() {
         batteryStyle = StatusKeys.int(contentResolver, StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER).coerceIn(0, BatteryArt.count - 1)
         batteryPercent = StatusKeys.int(contentResolver, StatusKeys.BATTERY_PERCENT, 1) != 0
         batteryPin = StatusKeys.int(contentResolver, StatusKeys.BATTERY_PIN, 1) != 0
-        batteryGreen = StatusKeys.int(contentResolver, StatusKeys.BATTERY_GREEN, 1) != 0
 
         tab = savedInstanceState?.getInt("tab") ?: 0
         val full = ViewGroup.LayoutParams.MATCH_PARENT
@@ -141,7 +139,6 @@ class StatusBarActivity : Activity() {
         batteryPage.addView(toggleCard("Show percentage", batteryPercent, StatusKeys.BATTERY_PERCENT) { batteryPercent = it }, LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
         pinCard = toggleCard("Percentage inside battery", batteryPin, StatusKeys.BATTERY_PIN) { batteryPin = it }
         batteryPage.addView(pinCard, LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
-        batteryPage.addView(toggleCard("Green while charging", batteryGreen, StatusKeys.BATTERY_GREEN) { batteryGreen = it }, LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
         batteryPage.addView(batteryGrid(), LinearLayout.LayoutParams(full, wrap))
         val grids = listOf(signalPage, styleGrid(mobile = false), batteryPage)
         grids.forEachIndexed { i, g ->
@@ -270,7 +267,6 @@ class StatusBarActivity : Activity() {
         pBattery.color = fg
         pBattery.style = batteryStyle
         pBattery.percent = batteryPercent
-        pBattery.green = batteryGreen
         pBattery.pin = batteryPin
         pinCard?.visibility = if (batteryPercent && BatteryArt.canPin(batteryStyle)) View.VISIBLE else View.GONE
         batteryTiles.forEach { it.invalidate() }
@@ -571,7 +567,7 @@ class StatusBarActivity : Activity() {
             val d = resources.displayMetrics.density * 1.4f
             c.save()
             c.translate((w - BatteryArt.width(style, false, batteryPercent, batteryPin) * d) / 2f, dp(24).toFloat())
-            BatteryArt.draw(c, style, 70, false, false, batteryPercent, d, pal.text, art, batteryGreen, batteryPin)
+            BatteryArt.draw(c, style, 70, false, false, batteryPercent, d, pal.text, art, batteryPin)
             c.restore()
             p.style = Paint.Style.FILL
             p.color = if (sel) pal.accent else pal.sub
