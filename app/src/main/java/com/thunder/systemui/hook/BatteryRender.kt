@@ -101,7 +101,9 @@ internal object BatteryRender {
                 null
             }
             "bw" -> if (ours) BatteryArt.width(style, charging, percent, pin, fast) * d else null
-            "bh" -> if (ours) BatteryArt.HEIGHT * d else null
+            // the ROM only uses bw:bh as a ratio and fits it into its 13dp high slot, so report the
+            // 13dp body (16dp for the upright battery, which is taller) to get the preview's size
+            "bh" -> if (ours) (if (style == 5) BatteryArt.HEIGHT else 13f) * d else null
             "bdraw" -> if (!ours) null else {
                 val c = a[2] as Canvas
                 val saver = ctx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
