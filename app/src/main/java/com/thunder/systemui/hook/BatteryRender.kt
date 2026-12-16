@@ -113,21 +113,21 @@ internal object BatteryRender {
             // size for the patched BatteryMeasurePolicy, which makes the slot this much taller
             "bs" -> {
                 if (!tall) { tall = true; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
-                if (ours) BatteryArt.custom.size / 100f else null
+                if (ours) (BatteryArt.custom.size / 100f).coerceAtLeast(0.25f) else null
             }
             "bdraw" -> if (!ours) null else {
                 val c = a[2] as Canvas
                 val saver = ctx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
                 c.save()
-                // the ROM can give less room than "bw" asked for: shrink to fit instead of being cut off
                 val have = a[3] as Int
-                val need = BatteryArt.width(style, charging, percent, pin, fast) * d
-                // without that patch the slot stays 13dp high: shrink rather than let the ROM cut it
-                val body = (if (style == 5) BatteryArt.height else 13f * BatteryArt.custom.size / 100f) * d
-                var k = if (have > 0 && need > have + 1) have / need else 1f
                 val room = a[4] as Int
-                if (room > 0 && body > room + 1) k = minOf(k, room / body)
-                android.util.Log.d("ThunderBattery", "need=$need have=$have")
+                val need = BatteryArt.width(style, charging, percent, pin, fast) * d
+                // the slot is (13sp x icon scale) high and the patched SystemUI scales it with the size slider:
+                // fill it like the old Thunder does, so the body is as high as the slot (up and down)
+                val body = (if (style == 5) BatteryArt.height else 13f * BatteryArt.custom.size / 100f) * d
+                var k = if (room > 0 && body > 0f) (room / body).coerceIn(0.2f, 4f) else 1f
+                // never wider than the room the ROM gave: shrink instead of being cut off
+                if (have > 0 && need * k > have + 1) k = have / need
                 c.translate(0f, ((a[4] as Int) - BatteryArt.height * d * k) / 2f)
                 c.scale(k, k)
                 BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, pin, fast)
