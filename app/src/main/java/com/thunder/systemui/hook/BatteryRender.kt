@@ -51,8 +51,6 @@ internal object BatteryRender {
         }
         val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply { addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) }
         ctx.registerReceiver(receiver, filter)?.let { read(it) }
-        val night = ctx.resources.configuration.uiMode and 0x30 == 0x20
-        color = if (night) -1 else 0xFF000000.toInt()
         load(ctx)
     }
 

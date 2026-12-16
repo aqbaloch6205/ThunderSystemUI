@@ -340,8 +340,6 @@ object BatteryArt {
 
     private fun light(c: Int) = (c shr 16 and 255) * 299 + (c shr 8 and 255) * 587 + (c and 255) * 114 > 128000
 
-    private fun light(c: Int) = (c shr 16 and 255) * 299 + (c shr 8 and 255) * 587 + (c and 255) * 114 > 128000
-
     private fun shape(style: Int, w: Float, h: Float) {
         path.reset()
         val k = h * 0.35f
