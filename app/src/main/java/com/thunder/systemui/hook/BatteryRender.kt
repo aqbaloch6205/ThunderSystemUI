@@ -27,6 +27,7 @@ internal object BatteryRender {
     private var level = 100
     private var charging = false
     private var fast = false
+    private var tall = false // the patched SystemUI asked for "bs", so the slot can grow in height
     private var color = 0xFFFFFFFF.toInt()
 
     @Synchronized
@@ -101,12 +102,19 @@ internal object BatteryRender {
                 if (rgb.max() - rgb.min() < 60 && solid != color) { color = solid; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
                 null
             }
-            "bw" -> if (ours) BatteryArt.width(style, charging, percent, pin, fast) * d else null
+            // without the patch only the width could grow past 100%: keep it at 100% then
+            "bw" -> if (ours) {
+                val max = if (tall) 1f else minOf(1f, 100f / BatteryArt.custom.size)
+                BatteryArt.width(style, charging, percent, pin, fast) * d * max
+            } else null
             // the ROM only uses bw:bh as a ratio and fits it into its 13dp high slot, so report the
             // 13dp body (16dp for the upright battery, which is taller) to get the preview's size
             "bh" -> if (ours) (if (style == 5) BatteryArt.HEIGHT else 13f) * d else null
             // size for the patched BatteryMeasurePolicy, which makes the slot this much taller
-            "bs" -> if (ours) BatteryArt.custom.size / 100f else null
+            "bs" -> {
+                if (!tall) { tall = true; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
+                if (ours) BatteryArt.custom.size / 100f else null
+            }
             "bdraw" -> if (!ours) null else {
                 val c = a[2] as Canvas
                 val saver = ctx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
