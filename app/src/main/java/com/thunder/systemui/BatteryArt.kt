@@ -17,7 +17,7 @@ object BatteryArt {
     const val THUNDER = 1 // default
     const val HEIGHT = 12.3f // dp
 
-    private val NAMES = arrayOf("Stock", "Thunder", "iOS", "One UI", "Ring", "Vertical", "HyperOS", "Text", "Dots", "Blocks", "Classic", "Glow Pill")
+    private val NAMES = arrayOf("Stock", "Thunder", "iOS", "One UI", "Ring", "Vertical", "HyperOS", "Text", "Dots", "Blocks", "Classic", "Glow Pill", "Squircle", "Hexagon", "Underline")
     val count get() = NAMES.size
     fun name(style: Int): String = NAMES.getOrElse(style) { "Stock" }
 
@@ -31,10 +31,15 @@ object BatteryArt {
 
     private fun labelOutside(style: Int) = style == 5 || style == 6 || style == 8 || style == 9
 
-    private fun bodyWidth(style: Int, percent: Boolean): Float = when (style) {
+    private fun boxed(style: Int, percent: Boolean, pin: Boolean) = pin && percent && (style == 5 || style == 6)
+
+    private fun bodyWidth(style: Int, percent: Boolean, pin: Boolean): Float = when (style) {
+        12 -> 18f
+        13 -> 20f
+        14 -> 18f
         1 -> if (percent) 28f else 8.5f
         4 -> HEIGHT
-        5 -> 7.5f
+        5 -> if (boxed(style, percent, pin)) 16f else 7.5f
         7 -> 29f
         8 -> 22f
         9 -> 20f
@@ -44,14 +49,14 @@ object BatteryArt {
     }
 
     /** Styles whose body can hold an icon (charging bolt, saver plus, low warning). */
-    private fun holdsIcon(style: Int) = style == 0 || style == 2 || style == 3 || style == 6 || style == 10 || style == 11
+    private fun holdsIcon(style: Int) = style == 0 || style in 2..6 || style in 10..13
 
     /** Width in dp the icon needs. */
-    fun width(style: Int, charging: Boolean, percent: Boolean, inside: Boolean = false): Float =
-        (if (labelOutside(style) && percent) 19f else 0f) + bodyWidth(style, percent) + (if (charging && style != THUNDER && !(inside && holdsIcon(style))) 7f else 0f)
+    fun width(style: Int, charging: Boolean, percent: Boolean, inside: Boolean = false, pin: Boolean = true): Float =
+        (if (labelOutside(style) && percent && !boxed(style, percent, pin)) 19f else 0f) + bodyWidth(style, percent, pin) + (if (charging && style != THUNDER && !(inside && holdsIcon(style))) 7f else 0f)
 
     /** Draws into (0,0)-(width(..) * d, HEIGHT * d); [d] = pixels per dp, [level] 0..100. */
-    fun draw(c: Canvas, style: Int, level: Int, charging: Boolean, saver: Boolean, percent: Boolean, d: Float, color: Int, p: Paint, inside: Boolean = false) {
+    fun draw(c: Canvas, style: Int, level: Int, charging: Boolean, saver: Boolean, percent: Boolean, d: Float, color: Int, p: Paint, inside: Boolean = false, pin: Boolean = true) {
         val lv = level.coerceIn(0, 100)
         val h = HEIGHT * d
         val f = lv / 100f
@@ -66,11 +71,11 @@ object BatteryArt {
         p.isAntiAlias = true
         p.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         var x = 0f
-        if (labelOutside(style) && percent) {
+        if (labelOutside(style) && percent && !boxed(style, percent, pin)) {
             text(c, lv.toString(), 17f * d, h / 2f, h * 0.78f, color, Paint.Align.RIGHT, p)
             x = 19f * d
         }
-        val w = bodyWidth(style, percent) * d
+        val w = bodyWidth(style, percent, pin) * d
         val glyph = if (!inside || !holdsIcon(style)) 0 else if (charging) 1 else if (saver) 2 else if (lv <= 15) 3 else 0
         c.save()
         c.translate(x, 0f)
@@ -96,8 +101,28 @@ object BatteryArt {
                 c.drawArc(rect, -90f, 360f * f, false, p)
                 p.style = Paint.Style.FILL
                 if (percent) text(c, lv.toString(), h / 2f, h / 2f, h * (if (lv == 100) 0.36f else 0.48f), color, Paint.Align.CENTER, p)
+                else if (glyph != 0) {
+                    glyphPath(glyph, h / 2f, h * 0.22f, h * 0.56f)
+                    fill(c, color, p)
+                }
             }
-            5 -> {
+            5, 6 -> if (boxed(style, percent, pin) || (style == 5 && glyph != 0)) {
+                val body = w - 2f * d
+                val layer = c.saveLayer(0f, 0f, w, h, null)
+                rect.set(0f, 0f, body, h)
+                p.color = dim
+                c.drawRoundRect(rect, h * 0.22f, h * 0.22f, p)
+                c.save()
+                if (style == 5) c.clipRect(0f, h - h * f, body, h) else c.clipRect(0f, 0f, body * f, h)
+                p.color = accent
+                c.drawRoundRect(rect, h * 0.22f, h * 0.22f, p)
+                c.restore()
+                inner(c, lv, boxed(style, percent, pin), glyph, body, h, d, p)
+                c.restoreToCount(layer)
+                p.color = dim
+                rect.set(body + 0.5f * d, h * 0.32f, w, h * 0.68f)
+                c.drawRoundRect(rect, d, d, p)
+            } else if (style == 5) {
                 p.color = color
                 c.drawRect(w * 0.3f, 0f, w * 0.7f, h * 0.1f, p)
                 rect.set(0f, h * 0.1f, w, h)
@@ -108,8 +133,7 @@ object BatteryArt {
                 p.color = accent
                 c.drawRoundRect(rect, w * 0.22f, w * 0.22f, p)
                 c.restore()
-            }
-            6 -> { // thin outline with an inner fill
+            } else { // thin outline with an inner fill
                 val sw = d
                 val body = w - 3f * d
                 p.style = Paint.Style.STROKE
@@ -167,6 +191,34 @@ object BatteryArt {
                 c.drawRoundRect(rect, h / 2f, h / 2f, p)
                 inner(c, lv, percent, glyph, w, h, d, p)
                 c.restoreToCount(layer)
+            }
+            12, 13 -> {
+                path.reset()
+                if (style == 13) {
+                    path.moveTo(0f, h / 2f); path.lineTo(h * 0.35f, 0f); path.lineTo(w - h * 0.35f, 0f)
+                    path.lineTo(w, h / 2f); path.lineTo(w - h * 0.35f, h); path.lineTo(h * 0.35f, h)
+                    path.close()
+                } else {
+                    rect.set(0f, 0f, w, h)
+                    path.addRoundRect(rect, h * 0.38f, h * 0.38f, Path.Direction.CW)
+                }
+                val layer = c.saveLayer(0f, 0f, w, h, null)
+                fill(c, dim, p)
+                c.save()
+                c.clipRect(0f, 0f, w * f, h)
+                fill(c, accent, p)
+                c.restore()
+                inner(c, lv, percent, glyph, w, h, d, p)
+                c.restoreToCount(layer)
+            }
+            14 -> {
+                if (percent) text(c, lv.toString(), w / 2f, h * 0.37f, h * 0.76f, color, Paint.Align.CENTER, p)
+                p.color = dim
+                rect.set(0f, h * 0.8f, w, h)
+                c.drawRoundRect(rect, d, d, p)
+                p.color = accent
+                rect.set(0f, h * 0.8f, w * f, h)
+                c.drawRoundRect(rect, d, d, p)
             }
             else -> { // Stock preview, iOS (with cap), One UI (capsule): number cut out of the body
                 val capped = style != 3

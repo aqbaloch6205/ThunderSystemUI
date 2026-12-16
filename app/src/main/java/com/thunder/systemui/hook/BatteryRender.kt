@@ -22,6 +22,7 @@ internal object BatteryRender {
     private var style = BatteryArt.THUNDER
     private var percent = true
     private var inside = true
+    private var pin = true
     private var level = 100
     private var charging = false
     private var color = 0xFFFFFFFF.toInt()
@@ -34,7 +35,7 @@ internal object BatteryRender {
         val settings = object : ContentObserver(handler) {
             override fun onChange(selfChange: Boolean) { load(ctx); redraw(ctx) }
         }
-        for (k in listOf(StatusKeys.BATTERY_STYLE, StatusKeys.BATTERY_PERCENT, StatusKeys.BATTERY_INSIDE)) {
+        for (k in listOf(StatusKeys.BATTERY_STYLE, StatusKeys.BATTERY_PERCENT, StatusKeys.BATTERY_INSIDE, StatusKeys.BATTERY_PIN)) {
             ctx.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, settings)
         }
         val receiver = object : BroadcastReceiver() {
@@ -53,6 +54,7 @@ internal object BatteryRender {
         style = int(StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER)
         percent = int(StatusKeys.BATTERY_PERCENT, 1) != 0
         inside = int(StatusKeys.BATTERY_INSIDE, 1) != 0
+        pin = int(StatusKeys.BATTERY_PIN, 1) != 0
     }
 
     private fun read(i: Intent) {
@@ -82,14 +84,14 @@ internal object BatteryRender {
                 if (c != color) { color = c; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
                 null
             }
-            "bw" -> if (ours) BatteryArt.width(style, charging, percent, inside) * d else null
+            "bw" -> if (ours) BatteryArt.width(style, charging, percent, inside, pin) * d else null
             "bh" -> if (ours) BatteryArt.HEIGHT * d else null
             "bdraw" -> if (!ours) null else {
                 val c = a[2] as Canvas
                 val saver = ctx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
                 c.save()
                 c.translate(0f, ((a[4] as Int) - BatteryArt.HEIGHT * d) / 2f)
-                BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, inside)
+                BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, inside, pin)
                 c.restore()
                 true
             }

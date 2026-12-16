@@ -47,6 +47,7 @@ class StatusBarActivity : Activity() {
     private var batteryStyle = BatteryArt.THUNDER
     private var batteryPercent = true
     private var batteryInside = true
+    private var batteryPin = true
     private var charge = 100
     private lateinit var pClock: TextView
     private lateinit var demoNote: TextView
@@ -88,6 +89,7 @@ class StatusBarActivity : Activity() {
 
         batteryStyle = StatusKeys.int(contentResolver, StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER).coerceIn(0, BatteryArt.count - 1)
         batteryPercent = StatusKeys.int(contentResolver, StatusKeys.BATTERY_PERCENT, 1) != 0
+        batteryPin = StatusKeys.int(contentResolver, StatusKeys.BATTERY_PIN, 1) != 0
         batteryInside = StatusKeys.int(contentResolver, StatusKeys.BATTERY_INSIDE, 1) != 0
 
         tab = savedInstanceState?.getInt("tab") ?: 0
@@ -135,6 +137,7 @@ class StatusBarActivity : Activity() {
         signalPage.addView(styleGrid(mobile = true), LinearLayout.LayoutParams(full, wrap))
         val batteryPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         batteryPage.addView(toggleCard("Show percentage", batteryPercent, StatusKeys.BATTERY_PERCENT) { batteryPercent = it }, LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
+        batteryPage.addView(toggleCard("Percentage inside battery", batteryPin, StatusKeys.BATTERY_PIN) { batteryPin = it }, LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
         batteryPage.addView(toggleCard("Icons inside battery", batteryInside, StatusKeys.BATTERY_INSIDE) { batteryInside = it }, LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
         batteryPage.addView(batteryGrid(), LinearLayout.LayoutParams(full, wrap))
         val grids = listOf(signalPage, styleGrid(mobile = false), batteryPage)
@@ -265,6 +268,7 @@ class StatusBarActivity : Activity() {
         pBattery.style = batteryStyle
         pBattery.percent = batteryPercent
         pBattery.inside = batteryInside
+        pBattery.pin = batteryPin
         batteryTiles.forEach { it.invalidate() }
         tiles.forEach { it.invalidate() }
     }
@@ -562,8 +566,8 @@ class StatusBarActivity : Activity() {
             }
             val d = resources.displayMetrics.density * 1.4f
             c.save()
-            c.translate((w - BatteryArt.width(style, false, batteryPercent, batteryInside) * d) / 2f, dp(24).toFloat())
-            BatteryArt.draw(c, style, 70, false, false, batteryPercent, d, pal.text, art, batteryInside)
+            c.translate((w - BatteryArt.width(style, false, batteryPercent, batteryInside, batteryPin) * d) / 2f, dp(24).toFloat())
+            BatteryArt.draw(c, style, 70, false, false, batteryPercent, d, pal.text, art, batteryInside, batteryPin)
             c.restore()
             p.style = Paint.Style.FILL
             p.color = if (sel) pal.accent else pal.sub

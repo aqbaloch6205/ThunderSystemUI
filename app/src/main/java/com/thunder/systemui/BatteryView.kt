@@ -16,6 +16,8 @@ internal class BatteryView(ctx: Context) : View(ctx) {
         set(v) { field = v; requestLayout(); invalidate() }
     var percent = true
         set(v) { field = v; requestLayout(); invalidate() }
+    var pin = true
+        set(v) { field = v; requestLayout(); invalidate() }
     var inside = true
         set(v) { field = v; requestLayout(); invalidate() }
     var color = 0xFFFFFFFF.toInt()
@@ -23,10 +25,10 @@ internal class BatteryView(ctx: Context) : View(ctx) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val d = resources.displayMetrics.density
-        setMeasuredDimension((BatteryArt.width(style, charging, percent, inside) * d).toInt(), (BatteryArt.HEIGHT * d).toInt() + 1)
+        setMeasuredDimension((BatteryArt.width(style, charging, percent, inside, pin) * d).toInt(), (BatteryArt.HEIGHT * d).toInt() + 1)
     }
 
     override fun onDraw(c: Canvas) {
-        BatteryArt.draw(c, style, level, charging, false, percent, resources.displayMetrics.density, color, paint, inside)
+        BatteryArt.draw(c, style, level, charging, false, percent, resources.displayMetrics.density, color, paint, inside, pin)
     }
 }
