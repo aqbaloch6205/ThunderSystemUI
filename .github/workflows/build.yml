@@ -20,13 +20,7 @@ jobs:
       - name: Build
         run: |
           chmod +x gradlew
-          # Maven Central sometimes answers 429 (Too Many Requests) while Gradle downloads the plugins: try again
-          for i in 1 2 3 4; do
-            ./gradlew :app:assembleRelease --stacktrace && exit 0
-            echo "build attempt $i failed, waiting before retry"
-            sleep $((i * 45))
-          done
-          exit 1
+          ./gradlew :app:assembleRelease --stacktrace
 
       - name: Collect APK
         run: |
