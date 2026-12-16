@@ -5,6 +5,9 @@
          Granted automatically with the platform key; a debug-signed test install asks the person once. -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
 
+    <!-- "Restart SystemUI" button on the page (platform key only; without it the page asks for a reboot) -->
+    <uses-permission android:name="android.permission.FORCE_STOP_PACKAGES" />
+
     <!-- System app, no app-drawer icon: opened from the Status bar card in Thunder Styles.
          Manual: adb shell am start -a com.thunder.systemui.action.OPEN -->
     <application

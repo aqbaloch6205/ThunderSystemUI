@@ -14,8 +14,9 @@ Preview (status bar mock with a moving signal, Dark / Light switch), **Signal ic
 
 | Key (Settings.System) | Meaning |
 |---|---|
-| `thunder_sb_signal_style` | 0 Stock (AOSP wedge), 1 iOS, 2 One UI, 3 HyperOS, 4 Dots, 5 Nothing |
-| `thunder_sb_wifi_style` | 0 Stock (AOSP fan), 1 iOS, 2 Pixel, 3 One UI, 4 HyperOS, 5 Nothing |
+| `thunder_sb_signal_style` | 0 Stock (AOSP wedge), 1 iOS, 2 One UI, 3 HyperOS, 4 Dots, 5 Nothing, 6 Outline, 7 Stairs, 8 Bubbles, 9 Slant |
+| `thunder_sb_wifi_style` | 0 Stock (AOSP fan), 1 iOS, 2 Pixel, 3 One UI, 4 HyperOS, 5 Nothing, 6 Outline, 7 Flat, 8 Ripple, 9 Blocks |
+| `thunder_sb_bridge_ver` | written by SystemUI (SysUiBridge.init): the code version SystemUI really runs |
 | `thunder_sb_dim_empty` | 1 = unused levels faded (default), 0 = not drawn |
 
 Stock (0) means SystemUI is untouched. Needs `WRITE_SETTINGS`: platform key, or on a test install the page opens
@@ -29,3 +30,10 @@ Stock (0) means SystemUI is untouched. Needs `WRITE_SETTINGS`: platform key, or 
 ## Build
 GitHub Actions (`.github/workflows/build.yml`) builds the debug-signed APK, and a platform-signed one when the
 `PLATFORM_PK8_B64` / `PLATFORM_X509_B64` secrets exist. ROM: `/system_ext/priv-app/ThunderSystemUI/`.
+
+## After an update: SystemUI must restart
+SystemUI loads `SysUiBridge` once and keeps that copy until SystemUI restarts, so after installing a new version it
+still draws with the old code (wrong icons, new styles missing). The page compares `thunder_sb_bridge_ver` with its own
+`StatusKeys.VERSION` and shows a **Restart SystemUI** card when they differ (force-stop, needs the platform key; if it
+fails, reboot once). Style ids are append-only for the same reason. Bump `StatusKeys.VERSION` + `versionCode` per release.
+The smali does not change.

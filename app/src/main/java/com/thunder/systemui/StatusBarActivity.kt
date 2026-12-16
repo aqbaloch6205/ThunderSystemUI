@@ -42,6 +42,7 @@ class StatusBarActivity : Activity() {
     private lateinit var pWifi: StatusIconView
     private lateinit var pBattery: BatteryPill
     private lateinit var pClock: TextView
+    private lateinit var applyBox: View
     private val tiles = ArrayList<StyleTile>()
 
     private val handler = Handler(Looper.getMainLooper())
@@ -111,6 +112,10 @@ class StatusBarActivity : Activity() {
             setPadding(dp(4), dp(2), 0, dp(16))
         })
 
+        applyBox = applyCard()
+        col.addView(applyBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(14)
+        })
         col.addView(previewCard(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         col.addView(section("Signal icon"))
         col.addView(styleGrid(mobile = true), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -135,6 +140,7 @@ class StatusBarActivity : Activity() {
     override fun onResume() {
         super.onResume()
         handler.post(tick)
+        refreshApplyCard()
     }
 
     override fun onPause() {
@@ -282,6 +288,68 @@ class StatusBarActivity : Activity() {
             p.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             c.drawText(SignalArt.name(style, mobile), w / 2f, h - dp(14).toFloat(), p)
         }
+    }
+
+    // ---- SystemUI runs the code of the version it started with --------------------------------------------------------
+
+    /**
+     * SystemUI loads this app's icon code once and keeps it until SystemUI restarts, so after an update it can still
+     * run the old copy (wrong icons, new styles missing). The bridge writes the version it loaded; when it is not this
+     * one, this card shows up with a restart button.
+     */
+    private fun applyCard(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = FrostDrawable(this@StatusBarActivity, night, 28)
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+        }
+        box.addView(TextView(this).apply {
+            text = "Status bar runs older code"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text)
+        })
+        box.addView(TextView(this).apply {
+            text = "SystemUI loads the icon code once. Restart it to use this version and the new styles."
+            textSize = 12.5f
+            setTextColor(pal.sub)
+            setPadding(0, dp(2), 0, 0)
+        })
+        val btn = TextView(this).apply {
+            text = "Restart SystemUI"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = rounded(pal.accent, 22)
+            setPadding(dp(20), dp(11), dp(20), dp(11))
+            isClickable = true
+            pressScale()
+            setOnClickListener { restartSystemUi() }
+        }
+        box.addView(btn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(12)
+        })
+        return box
+    }
+
+    private fun refreshApplyCard() {
+        val loaded = StatusKeys.int(contentResolver, StatusKeys.BRIDGE_VER, 0)
+        applyBox.visibility = if (loaded == StatusKeys.VERSION) View.GONE else View.VISIBLE
+    }
+
+    /** Force-stops SystemUI (persistent, so Android starts it again at once). Needs the platform key. */
+    private fun restartSystemUi() {
+        val ok = try {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            android.app.ActivityManager::class.java.getMethod("forceStopPackage", String::class.java).invoke(am, "com.android.systemui")
+            true
+        } catch (_: Throwable) {
+            false
+        }
+        Toast.makeText(this, if (ok) "Restarting SystemUI..." else "Could not restart it from here: reboot the phone once", Toast.LENGTH_LONG).show()
+        handler.postDelayed({ refreshApplyCard() }, 4000)
+        handler.postDelayed({ refreshApplyCard() }, 9000)
     }
 
     // ---- dim empty levels ------------------------------------------------------------------------------------------

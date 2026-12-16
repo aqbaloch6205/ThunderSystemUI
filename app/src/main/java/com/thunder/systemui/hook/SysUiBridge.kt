@@ -50,9 +50,11 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         val name = try { ctx.resources.getResourceEntryName(res) } catch (_: Throwable) { return null }
         // keep the stock look for "no internet", "unavailable" and other special icons
         if (name.contains("no_internet") || name.contains("unavailable") || name.contains("warning") || name.contains("disabled")) return null
-        val digit = name.lastOrNull()?.takeIf { it in '0'..'4' } ?: return null
+        // ic_wifi_signal_3, ic_wifi_3_bar ...: the last digit is the level; "full" = 4
+        val digit = Regex("(\\d)(?!.*\\d)").find(name)?.value?.toInt()?.takeIf { it in 0..4 }
+            ?: (if (name.contains("full")) 4 else return null)
         val d = ctx.resources.displayMetrics.density
-        return ThunderIconDrawable(false, (18 * d).toInt(), (17 * d).toInt(), style, int(ctx, StatusKeys.DIM_EMPTY, 1) != 0, digit - '0')
+        return ThunderIconDrawable(false, (18 * d).toInt(), (17 * d).toInt(), style, int(ctx, StatusKeys.DIM_EMPTY, 1) != 0, digit)
     }
 
     companion object {
@@ -62,6 +64,8 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         private fun start(ctx: Context, callbacks: List<*>?) {
             if (observer != null || callbacks == null) return
             val app = ctx.applicationContext ?: ctx
+            // tell the Thunder page which version of the code this SystemUI process really runs
+            try { Settings.System.putInt(app.contentResolver, StatusKeys.BRIDGE_VER, StatusKeys.VERSION) } catch (_: Throwable) {}
             val o = object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
                     for (c in callbacks) (c as? Runnable)?.let { try { it.run() } catch (_: Throwable) {} }
