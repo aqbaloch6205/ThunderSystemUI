@@ -35,8 +35,8 @@ GitHub Actions (`.github/workflows/build.yml`) builds the debug-signed APK, and 
 ## After an update: SystemUI must restart
 SystemUI loads `SysUiBridge` once and keeps that copy until SystemUI restarts, so after installing a new version it
 still draws with the old code (wrong icons, new styles missing). The page compares `thunder_sb_bridge_ver` with its own
-`StatusKeys.VERSION` and shows a **Restart SystemUI** card when they differ (force-stop, needs the platform key; if it
-fails, reboot once). Style ids are append-only for the same reason. Bump `StatusKeys.VERSION` + `versionCode` per release.
+`StatusKeys.VERSION` and shows a **Restart SystemUI** card when they differ (`am force-stop` + `am crash`, through `su` if refused;
+force-stop alone does not restart a persistent process). Style ids are append-only for the same reason. Bump `StatusKeys.VERSION` + `versionCode` per release.
 The smali does not change.
 
 ## Icon box

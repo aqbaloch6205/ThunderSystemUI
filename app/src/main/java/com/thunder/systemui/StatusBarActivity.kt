@@ -304,7 +304,9 @@ class StatusBarActivity : Activity() {
             val ih = dp(35) * SignalArt.BOX_H / SignalArt.BOX_W
             c.save()
             c.translate((w - iw) / 2f, dp(22).toFloat())
-            SignalArt.draw(c, style, mobile, 3, iw, ih, pal.text, true, p)
+            // with stacking on, every signal tile shows how its own stack looks
+            if (mobile && stacked) SignalArt.drawStacked(c, style, 3, 2, iw, ih, pal.text, true, p)
+            else SignalArt.draw(c, style, mobile, 3, iw, ih, pal.text, true, p)
             c.restore()
             p.style = Paint.Style.FILL
             p.color = if (sel) pal.accent else pal.sub
@@ -363,18 +365,31 @@ class StatusBarActivity : Activity() {
         applyBox.visibility = if (loaded == StatusKeys.VERSION) View.GONE else View.VISIBLE
     }
 
-    /** Force-stops SystemUI (persistent, so Android starts it again at once). Needs the platform key. */
+    /**
+     * SystemUI is a persistent process, so force-stop alone leaves it running; `am crash` makes Android start it again.
+     * Both run as this app first, and through su only when that is refused (rooted phone).
+     */
     private fun restartSystemUi() {
-        val ok = try {
-            val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-            android.app.ActivityManager::class.java.getMethod("forceStopPackage", String::class.java).invoke(am, "com.android.systemui")
-            true
-        } catch (_: Throwable) {
-            false
-        }
-        Toast.makeText(this, if (ok) "Restarting SystemUI..." else "Could not restart it from here: reboot the phone once", Toast.LENGTH_LONG).show()
-        handler.postDelayed({ refreshApplyCard() }, 4000)
-        handler.postDelayed({ refreshApplyCard() }, 9000)
+        Toast.makeText(this, "Restarting SystemUI...", Toast.LENGTH_SHORT).show()
+        val app = applicationContext
+        Thread {
+            val cmd = "am force-stop com.android.systemui; am crash com.android.systemui"
+            val ok = shell("sh", "-c", cmd) || shell("su", "-c", cmd)
+            handler.post {
+                if (!ok) Toast.makeText(app, "Could not restart it from here: reboot the phone once", Toast.LENGTH_LONG).show()
+                handler.postDelayed({ refreshApplyCard() }, 4000)
+                handler.postDelayed({ refreshApplyCard() }, 9000)
+            }
+        }.start()
+    }
+
+    /** True when the last command ran without an error. */
+    private fun shell(vararg cmd: String): Boolean = try {
+        val pr = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+        val out = pr.inputStream.bufferedReader().readText()
+        pr.waitFor() == 0 && !out.contains("Exception") && !out.contains("denied", ignoreCase = true)
+    } catch (_: Throwable) {
+        false
     }
 
     // ---- dual SIM --------------------------------------------------------------------------------------------------

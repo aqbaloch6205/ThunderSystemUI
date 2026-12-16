@@ -129,36 +129,150 @@ object SignalArt {
         }
     }
 
-    /** Dual SIM in one icon: SIM 1 in the picked style on top, SIM 2 as a row of small marks of the same family. */
+    /**
+     * Both SIMs in one icon, built to match the picked style:
+     *  - Storm, Ring, Radar, Stack: two small copies side by side (SIM 1 left, SIM 2 right);
+     *  - Equalizer, Spikes: mirrored, SIM 1 grows up and SIM 2 grows down from a middle line;
+     *  - all others: the style itself for SIM 1, and under it a row of the style's own shape for SIM 2.
+     */
     fun drawStacked(c: Canvas, style: Int, sim1: Int, sim2: Int, w: Float, h: Float, color: Int, dimEmpty: Boolean, p: Paint) {
-        draw(c, style, true, sim1, w, h * 0.68f, color, dimEmpty, p)
         val off = (color and 0x00FFFFFF) or ((((color ushr 24) * 0.32f).toInt()) shl 24)
+        p.isAntiAlias = true
+        when (style) {
+            12, 14, 16, 20 -> {
+                val half = w * 0.46f
+                val ih = if (style == 20) h else if (style == 16) h * 0.64f else h * 0.72f // ring is as wide as it is high
+                c.save()
+                c.translate(0f, (h - ih) / 2f)
+                draw(c, style, true, sim1, half, ih, color, dimEmpty, p)
+                c.translate(w - half, 0f)
+                draw(c, style, true, sim2, half, ih, color, dimEmpty, p)
+                c.restore()
+            }
+            15, 18 -> mirrored(c, style == 18, sim1, sim2, w, h, color, off, dimEmpty, p)
+            else -> {
+                draw(c, style, true, sim1, w, h * 0.66f, color, dimEmpty, p)
+                secondRow(c, style, sim2, w, h, color, off, dimEmpty, p)
+            }
+        }
+    }
+
+    private fun mirrored(c: Canvas, peaks: Boolean, sim1: Int, sim2: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
         p.style = Paint.Style.FILL
-        val bw = w * 0.19f
+        val step = w / LEVELS
+        val bw = if (peaks) step else w * 0.15f
         val gap = (w - bw * LEVELS) / (LEVELS - 1)
-        val top = h * 0.78f
-        val half = (h - top) / 2f
+        val mid = h / 2f
+        val space = h * 0.05f
         for (i in 0 until LEVELS) {
-            val lit = i < sim2
-            if (!lit && !dimEmpty) continue
-            p.color = if (lit) color else off
             val x = i * (bw + gap)
-            val cx = x + bw / 2f
-            when (style) {
-                4, 5, 8, 16, 17 -> c.drawCircle(cx, top + half, half, p)    // round styles
-                9, 11, 13, 19, 20 -> {                                       // Thunder family, slant, diamonds
+            val len = (mid - space) * (0.45f + 0.55f * i / (LEVELS - 1))
+            for (up in listOf(true, false)) {
+                val lit = i < (if (up) sim1 else sim2)
+                if (!lit && !dimEmpty) continue
+                p.color = if (lit) on else off
+                val base = if (up) mid - space else mid + space
+                val tip = if (up) base - len else base + len
+                if (peaks) {
                     path.reset()
-                    path.moveTo(x + bw * 0.35f, top)
-                    path.lineTo(x + bw, top)
-                    path.lineTo(x + bw * 0.65f, h)
-                    path.lineTo(x, h)
+                    path.moveTo(x, base)
+                    path.lineTo(x + bw / 2f, tip)
+                    path.lineTo(x + bw, base)
+                    path.close()
+                    c.drawPath(path, p)
+                } else {
+                    rect.set(x, minOf(base, tip), x + bw, maxOf(base, tip))
+                    c.drawRoundRect(rect, bw / 2f, bw / 2f, p)
+                }
+            }
+        }
+    }
+
+    /** SIM 2 under the style: 4 marks in the style's shape, in the same columns as the icon above. */
+    private fun secondRow(c: Canvas, style: Int, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
+        val top = h * 0.76f
+        val rh = h - top
+        val cy = top + rh / 2f
+        val topH = h * 0.66f // height the first SIM was drawn in
+        for (i in 0 until LEVELS) {
+            val lit = i < lv
+            if (!lit && !dimEmpty) continue
+            p.style = Paint.Style.FILL
+            p.color = if (lit) on else off
+            // column of bar styles: width fraction [f]
+            fun colX(f: Float) = i * (w * f + (w - w * f * LEVELS) / (LEVELS - 1))
+            fun block(x: Float, bw: Float, radius: Float) {
+                rect.set(x, top, x + bw, h)
+                c.drawRoundRect(rect, radius, radius, p)
+            }
+            fun lean(x: Float, bw: Float, k: Float) {
+                path.reset()
+                path.moveTo(x + k, top)
+                path.lineTo(x + bw, top)
+                path.lineTo(x + bw - k, h)
+                path.lineTo(x, h)
+                path.close()
+                c.drawPath(path, p)
+            }
+            when (style) {
+                1 -> block(colX(0.16f), w * 0.16f, w * 0.16f * 0.35f)           // iOS
+                2 -> block(colX(0.20f), w * 0.20f, w * 0.20f * 0.12f)           // One UI
+                3 -> block(colX(0.105f), w * 0.105f, w * 0.105f * 0.5f)         // HyperOS
+                4, 5 -> {                                                       // Dots, Nothing: a row of dots
+                    val r = rh / 2f
+                    val edge = if (style == 4) minOf(w / 9.2f, topH * 0.2f) else minOf(w / 9.6f, topH / 9.6f)
+                    val dot = if (style == 4) r else minOf(edge * 1.3f, r)
+                    c.drawCircle(edge + i * (w - 2 * edge) / (LEVELS - 1), cy, dot, p)
+                }
+                6 -> {                                                          // Outline: hollow while unlit
+                    val bw = w * 0.19f
+                    rect.set(colX(0.19f), top, colX(0.19f) + bw, h)
+                    if (!lit) {
+                        p.style = Paint.Style.STROKE
+                        p.strokeWidth = rh * 0.22f
+                        p.color = (on and 0x00FFFFFF) or ((((on ushr 24) * 0.6f).toInt()) shl 24)
+                        rect.inset(rh * 0.11f, rh * 0.11f)
+                    }
+                    c.drawRoundRect(rect, rh * 0.3f, rh * 0.3f, p)
+                    p.style = Paint.Style.FILL
+                }
+                7, 10 -> block(i * w / LEVELS + w * 0.01f, w / LEVELS - w * 0.02f, 0f) // Stairs, Pixel: one strip
+                8, 13 -> {                                                      // Bubbles, Diamonds
+                    val big = if (style == 8) minOf(topH * 0.22f, w * 0.12f) else minOf(topH * 0.27f, w * 0.15f)
+                    val small = big * (if (style == 8) 0.5f else 0.55f)
+                    val x = small + i * (w - small - big) / (LEVELS - 1)
+                    val r = rh / 2f * (0.7f + 0.1f * i)
+                    if (style == 8) {
+                        c.drawCircle(x, cy, r, p)
+                    } else {
+                        path.reset()
+                        path.moveTo(x, cy - rh / 2f)
+                        path.lineTo(x + rh / 2f, cy)
+                        path.lineTo(x, cy + rh / 2f)
+                        path.lineTo(x - rh / 2f, cy)
+                        path.close()
+                        c.drawPath(path, p)
+                    }
+                }
+                9 -> lean(colX(0.21f), w * 0.21f, rh * 0.3f)                    // Slant
+                11 -> lean(colX(0.24f), w * 0.24f, rh * 0.6f)                   // Thunder: bolt strokes
+                19 -> lean(w * 0.30f + i * (w * 0.14f + w * 0.14f / 3f), w * 0.14f, rh * 0.4f) // Bolt Bars
+                17 -> {                                                         // Hive
+                    val r = minOf(w / 6.5f, topH / 2.6f)
+                    val x = (w - 6.5f * r) / 2f + r + i * 1.5f * r
+                    val q = rh / 2f
+                    val e = q * 1.1f
+                    path.reset()
+                    path.moveTo(x - e, cy)
+                    path.lineTo(x - e / 2f, cy - q)
+                    path.lineTo(x + e / 2f, cy - q)
+                    path.lineTo(x + e, cy)
+                    path.lineTo(x + e / 2f, cy + q)
+                    path.lineTo(x - e / 2f, cy + q)
                     path.close()
                     c.drawPath(path, p)
                 }
-                else -> {
-                    rect.set(x, top, x + bw, h)
-                    c.drawRoundRect(rect, half * 0.8f, half * 0.8f, p)
-                }
+                else -> block(colX(0.19f), w * 0.19f, rh * 0.45f)               // Stock
             }
         }
     }
