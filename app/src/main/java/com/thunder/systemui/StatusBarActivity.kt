@@ -37,13 +37,16 @@ class StatusBarActivity : Activity() {
     private var wifiStyle = SignalArt.STOCK
     private var dimEmpty = true
     private var previewDark = true
-    private var tab = 0 // 0 = signal, 1 = Wi-Fi
+    private var tab = 0 // 0 = signal, 1 = Wi-Fi, 2 = battery
     private var stacked = false
 
     private lateinit var previewBar: FrameLayout
     private lateinit var pSignal: StatusIconView
     private lateinit var pWifi: StatusIconView
-    private lateinit var pBattery: BatteryPill
+    private lateinit var pBattery: BatteryView
+    private var batteryStyle = BatteryArt.THUNDER
+    private var batteryPercent = true
+    private var charge = 100
     private lateinit var pClock: TextView
     private lateinit var demoNote: TextView
     private var dualIcon: StatusIconView? = null
@@ -60,6 +63,9 @@ class StatusBarActivity : Activity() {
             pSignal.level = lv
             pWifi.level = seq[(step + 2) % seq.size]
             if (stacked) pSignal.sim2 = seq[(step + 3) % seq.size]
+            charge = if (charge <= 10) 100 else charge - 10
+            pBattery.level = charge
+            pBattery.charging = (step / 8) % 2 == 1
             step++
             handler.postDelayed(this, 750)
         }
@@ -78,6 +84,9 @@ class StatusBarActivity : Activity() {
         wifiStyle = StatusKeys.int(contentResolver, StatusKeys.WIFI_STYLE, SignalArt.THUNDER_WIFI).coerceIn(0, SignalArt.count(false) - 1)
         dimEmpty = StatusKeys.int(contentResolver, StatusKeys.DIM_EMPTY, 1) != 0
         stacked = StatusKeys.int(contentResolver, StatusKeys.DUAL_STACK, 0) != 0
+
+        batteryStyle = StatusKeys.int(contentResolver, StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER).coerceIn(0, BatteryArt.count - 1)
+        batteryPercent = StatusKeys.int(contentResolver, StatusKeys.BATTERY_PERCENT, 1) != 0
 
         tab = savedInstanceState?.getInt("tab") ?: 0
         val full = ViewGroup.LayoutParams.MATCH_PARENT
@@ -122,12 +131,17 @@ class StatusBarActivity : Activity() {
         val signalPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         signalPage.addView(dualCard(), LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
         signalPage.addView(styleGrid(mobile = true), LinearLayout.LayoutParams(full, wrap))
-        val grids = listOf(signalPage, styleGrid(mobile = false))
+        val batteryPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        batteryPage.addView(percentCard(), LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
+        batteryPage.addView(batteryGrid(), LinearLayout.LayoutParams(full, wrap))
+        val grids = listOf(signalPage, styleGrid(mobile = false), batteryPage)
         grids.forEachIndexed { i, g ->
             g.visibility = if (i == tab) View.VISIBLE else View.GONE
             col.addView(g, LinearLayout.LayoutParams(full, wrap))
         }
-        col.addView(dimCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(18) })
+        val dimBox = dimCard() // signal / Wi-Fi only
+        dimBox.visibility = if (tab == 2) View.GONE else View.VISIBLE
+        col.addView(dimBox, LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(18) })
         col.addView(TextView(this).apply {
             text = "Thunder OS  ·  Powered by QcloudFx"
             textSize = 12f
@@ -136,14 +150,15 @@ class StatusBarActivity : Activity() {
             setPadding(0, dp(18), 0, 0)
         })
 
-        val tabs = Segment(this, listOf("Signal", "Wi-Fi"), pal) { i ->
+        val tabs = Segment(this, listOf("Signal", "Wi-Fi", "Battery"), pal) { i ->
             tab = i
             grids.forEachIndexed { k, g -> g.visibility = if (k == i) View.VISIBLE else View.GONE }
+            dimBox.visibility = if (i == 2) View.GONE else View.VISIBLE
             scroll.scrollTo(0, 0)
         }
         tabs.select(tab, notify = false)
         tabs.elevation = dp(10).toFloat()
-        val float = FrameLayout.LayoutParams(dp(240), wrap, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+        val float = FrameLayout.LayoutParams(dp(300), wrap, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = dp(16)
         }
         root.addView(tabs, float)
@@ -200,10 +215,10 @@ class StatusBarActivity : Activity() {
         }
         pSignal = StatusIconView(this, true)
         pWifi = StatusIconView(this, false)
-        pBattery = BatteryPill(this)
+        pBattery = BatteryView(this)
         right.addView(pSignal, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(8) })
         right.addView(pWifi, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(10) })
-        right.addView(pBattery, LinearLayout.LayoutParams(dp(26), dp(13)))
+        right.addView(pBattery, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         previewBar.addView(right, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
             rightMargin = dp(18)
         })
@@ -244,6 +259,9 @@ class StatusBarActivity : Activity() {
         pSignal.dimEmpty = dimEmpty
         pWifi.dimEmpty = dimEmpty
         pBattery.color = fg
+        pBattery.style = batteryStyle
+        pBattery.percent = batteryPercent
+        batteryTiles.forEach { it.invalidate() }
         tiles.forEach { it.invalidate() }
     }
 
@@ -484,6 +502,102 @@ class StatusBarActivity : Activity() {
         return box
     }
 
+    // ---- battery ---------------------------------------------------------------------------------------------------
+
+    private val batteryTiles = ArrayList<View>()
+
+    private fun batteryGrid(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = FrostDrawable(this@StatusBarActivity, night, 28)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        for (styles in (0 until BatteryArt.count).chunked(3)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (k in 0 until 3) {
+                val style = styles.getOrNull(k)
+                val cell = if (style == null) View(this) else BatteryTile(style).also { batteryTiles += it }
+                row.addView(cell, LinearLayout.LayoutParams(0, dp(92), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+            }
+            box.addView(row)
+        }
+        return box
+    }
+
+    private inner class BatteryTile(val style: Int) : View(this@StatusBarActivity) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val art = Paint()
+        private val r = RectF()
+
+        init {
+            isClickable = true
+            pressScale()
+            setOnClickListener {
+                if (put(StatusKeys.BATTERY_STYLE, style)) {
+                    batteryStyle = style
+                    performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    applyPreview()
+                }
+            }
+        }
+
+        override fun onDraw(c: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val sel = style == batteryStyle
+            r.set(0f, 0f, w, h)
+            p.style = Paint.Style.FILL
+            p.color = if (sel) blend(pal.chip, pal.accent, if (night) 0.30f else 0.14f) else pal.chip
+            c.drawRoundRect(r, dp(20).toFloat(), dp(20).toFloat(), p)
+            if (sel) {
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = dp(2).toFloat()
+                p.color = pal.accent
+                r.inset(dp(1).toFloat(), dp(1).toFloat())
+                c.drawRoundRect(r, dp(19).toFloat(), dp(19).toFloat(), p)
+            }
+            val d = resources.displayMetrics.density * 1.4f
+            c.save()
+            c.translate((w - BatteryArt.width(style, false, batteryPercent) * d) / 2f, dp(24).toFloat())
+            BatteryArt.draw(c, style, 70, false, false, batteryPercent, d, pal.text, art)
+            c.restore()
+            p.style = Paint.Style.FILL
+            p.color = if (sel) pal.accent else pal.sub
+            p.textAlign = Paint.Align.CENTER
+            p.textSize = dp(12).toFloat() * (resources.configuration.fontScale.coerceAtMost(1.2f))
+            p.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            c.drawText(BatteryArt.name(style), w / 2f, h - dp(14).toFloat(), p)
+        }
+    }
+
+    private fun percentCard(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = FrostDrawable(this@StatusBarActivity, night, 28)
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+        }
+        box.addView(TextView(this).apply {
+            text = "Show percentage"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val sw = OemSwitch(this, 0xFF30D158.toInt())
+        sw.offTrack = if (night) 0x66FFFFFF else 0x40000000
+        sw.setChecked(batteryPercent, animate = false, notify = false)
+        sw.onChange = { on ->
+            if (put(StatusKeys.BATTERY_PERCENT, if (on) 1 else 0)) {
+                batteryPercent = on
+                applyPreview()
+            } else {
+                sw.setChecked(!on, animate = true, notify = false)
+            }
+        }
+        box.addView(sw)
+        return box
+    }
+
     // ---- settings --------------------------------------------------------------------------------------------------
 
     /** Writes a Settings.System int; when that is not allowed, sends the person to the permission screen. */
@@ -498,30 +612,5 @@ class StatusBarActivity : Activity() {
             }
         }
         return ok
-    }
-
-    /** Tiny battery for the preview only. */
-    private class BatteryPill(ctx: Context) : View(ctx) {
-        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val r = RectF()
-        var color = Color.WHITE
-            set(v) { field = v; invalidate() }
-
-        override fun onDraw(c: Canvas) {
-            val w = width.toFloat()
-            val h = height.toFloat()
-            val cap = h * 0.22f
-            p.style = Paint.Style.STROKE
-            p.strokeWidth = h * 0.09f
-            p.color = (color and 0x00FFFFFF) or 0x80000000.toInt()
-            r.set(p.strokeWidth, p.strokeWidth, w - cap - p.strokeWidth, h - p.strokeWidth)
-            c.drawRoundRect(r, h * 0.3f, h * 0.3f, p)
-            p.style = Paint.Style.FILL
-            p.color = color
-            r.set(h * 0.2f, h * 0.2f, (w - cap) * 0.72f, h * 0.8f)
-            c.drawRoundRect(r, h * 0.2f, h * 0.2f, p)
-            r.set(w - cap, h * 0.35f, w, h * 0.65f)
-            c.drawRoundRect(r, cap / 2f, cap / 2f, p)
-        }
     }
 }
