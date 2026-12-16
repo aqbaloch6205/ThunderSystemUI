@@ -36,7 +36,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         try { Settings.System.getInt(ctx.contentResolver, key, def) } catch (_: Throwable) { def }
 
     private fun signal(level: Int, levels: Int, ctx: Context): Any? {
-        val style = int(ctx, StatusKeys.SIGNAL_STYLE, 0)
+        val style = int(ctx, StatusKeys.SIGNAL_STYLE, SignalArt.THUNDER_SIGNAL)
         if (style <= 0 || style >= SignalArt.count(true)) return null
         val max = (levels - 1).coerceAtLeast(1)
         val ours = Math.round(level.coerceIn(0, max) * SignalArt.LEVELS / max.toFloat())
@@ -45,7 +45,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
     }
 
     private fun wifi(res: Int, ctx: Context): Any? {
-        val style = int(ctx, StatusKeys.WIFI_STYLE, 0)
+        val style = int(ctx, StatusKeys.WIFI_STYLE, SignalArt.THUNDER_WIFI)
         if (style <= 0 || style >= SignalArt.count(false)) return null
         val name = try { ctx.resources.getResourceEntryName(res) } catch (_: Throwable) { return null }
         // keep the stock look for "no internet", "unavailable" and other special icons

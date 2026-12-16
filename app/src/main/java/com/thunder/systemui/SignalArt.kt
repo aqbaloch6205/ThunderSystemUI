@@ -31,7 +31,9 @@ import android.graphics.RectF
  *  15 | Equalizer (centred bars) | Heart   (filling heart)
  *  16 | Ring    (four arcs)      | Target  (full circles)
  *  17 | Hive    (hexagons)       | Spokes  (sun rays)
- *  18 | Spikes  (sharp peaks)    |
+ *  18 | Spikes  (sharp peaks)    | Surge   (bolt, side waves)
+ *  19 | Bolt Bars                | Cut     (bolt cut from fan)
+ *  20 | Storm   (one big bolt)   |
  *
  * IDS ARE APPEND-ONLY: they are stored in Settings.System and an older SystemUI process may still run an older copy
  * of this code (it only reloads when SystemUI restarts). New styles go at the END, an unknown id means Stock.
@@ -40,21 +42,29 @@ import android.graphics.RectF
  */
 object SignalArt {
     const val STOCK = 0
-    const val COUNT = 19          // the biggest list (signal); use count(mobile)
+    const val THUNDER_SIGNAL = 11 // the default style of a fresh install
+    const val THUNDER_WIFI = 10
+    const val COUNT = 21          // the biggest list (signal); use count(mobile)
     const val LEVELS = 4
 
     /** The slot SystemUI gives to the icon is 17.6 x 12.3 dp (the stock Wi-Fi vector), every style is drawn for that box. */
     const val BOX_W = 17.6f
     const val BOX_H = 12.3f
 
-    private val SIGNAL_NAMES = arrayOf("Stock", "iOS", "One UI", "HyperOS", "Dots", "Nothing", "Outline", "Stairs", "Bubbles", "Slant", "Pixel", "Thunder", "Stack", "Diamonds", "Radar", "Equalizer", "Ring", "Hive", "Spikes")
-    private val WIFI_NAMES = arrayOf("Stock", "iOS", "Pixel", "One UI", "HyperOS", "Nothing", "Outline", "Flat", "Ripple", "Blocks", "Thunder", "Chevron", "Stack", "Halo", "Radio", "Heart", "Target", "Spokes")
+    private val SIGNAL_NAMES = arrayOf("Stock", "iOS", "One UI", "HyperOS", "Dots", "Nothing", "Outline", "Stairs", "Bubbles", "Slant", "Pixel", "Thunder", "Stack", "Diamonds", "Radar", "Equalizer", "Ring", "Hive", "Spikes", "Bolt Bars", "Storm")
+    private val WIFI_NAMES = arrayOf("Stock", "iOS", "Pixel", "One UI", "HyperOS", "Nothing", "Outline", "Flat", "Ripple", "Blocks", "Thunder", "Chevron", "Stack", "Halo", "Radio", "Heart", "Target", "Spokes", "Surge", "Cut")
 
     fun count(mobile: Boolean): Int = if (mobile) SIGNAL_NAMES.size else WIFI_NAMES.size
 
     fun name(style: Int, mobile: Boolean): String {
         val names = if (mobile) SIGNAL_NAMES else WIFI_NAMES
         return names.getOrElse(style) { "Stock" }
+    }
+
+    /** Order of the tiles on the page: Stock, the Thunder family, then the rest by id. Ids never change. */
+    fun order(mobile: Boolean): List<Int> {
+        val first = if (mobile) listOf(STOCK, THUNDER_SIGNAL, 19, 20) else listOf(STOCK, THUNDER_WIFI, 18, 19)
+        return first + (0 until count(mobile)).filter { it !in first }
     }
 
     private val path = Path()
@@ -89,6 +99,8 @@ object SignalArt {
                 16 -> ring(c, lv, w, h, color, dim, dimEmpty, p)
                 17 -> hive(c, lv, w, h, color, dim, dimEmpty, p)
                 18 -> spikes(c, lv, w, h, color, dim, dimEmpty, p)
+                19 -> boltBars(c, lv, w, h, color, dim, dimEmpty, p)
+                20 -> storm(c, lv, w, h, color, dim, dimEmpty, p)
                 else -> bars(c, lv, w, h, color, dim, dimEmpty, p, 0.19f, 0.42f, 0.5f)   // Stock: thick round bars
             }
         } else {
@@ -110,6 +122,8 @@ object SignalArt {
                 15 -> heart(c, lv, w, h, color, dim, dimEmpty, p)
                 16 -> target(c, lv, w, h, color, dim, dimEmpty, p)
                 17 -> spokes(c, lv, w, h, color, dim, dimEmpty, p)
+                18 -> surge(c, lv, w, h, color, dim, dimEmpty, p)
+                19 -> cut(c, lv, w, h, color, dim, dimEmpty, p)
                 else -> stockWifi(c, lv, w, h, color, dim, dimEmpty, p)                  // Stock: the exact AOSP vector
             }
         }
@@ -646,6 +660,78 @@ object SignalArt {
         }
         p.style = Paint.Style.FILL
         p.strokeCap = Paint.Cap.BUTT
+    }
+
+    /** Round bars with a small bolt in the empty top left corner. */
+    private fun boltBars(c: Canvas, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
+        p.style = Paint.Style.FILL
+        val bw = w * 0.14f
+        val gap = (w * 0.70f - bw * LEVELS) / (LEVELS - 1)
+        for (i in 0 until LEVELS) {
+            val lit = i < lv
+            if (!lit && !dimEmpty) continue
+            p.color = if (lit) on else off
+            val x = w * 0.30f + i * (bw + gap)
+            rect.set(x, h - h * (0.40f + 0.60f * i / (LEVELS - 1)), x + bw, h)
+            c.drawRoundRect(rect, bw / 2f, bw / 2f, p)
+        }
+        p.color = if (lv > 0) on else off
+        bolt(0f, 0f, w * 0.27f, h * 0.62f)
+        c.drawPath(path, p)
+    }
+
+    /** One big bolt that fills from the bottom. */
+    private fun storm(c: Canvas, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
+        p.style = Paint.Style.FILL
+        bolt(w / 2f - h * 0.38f, 0f, h * 0.76f, h)
+        if (dimEmpty) {
+            p.color = off
+            c.drawPath(path, p)
+        }
+        if (lv > 0) {
+            c.save()
+            c.clipRect(0f, h - h * lv / LEVELS, w, h)
+            p.color = on
+            c.drawPath(path, p)
+            c.restore()
+        }
+    }
+
+    /** A tall bolt (level 1) with three waves on both sides. */
+    private fun surge(c: Canvas, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
+        val sw = h * 0.09f
+        val cx = w / 2f
+        val cy = h / 2f
+        val maxR = w / 2f - sw / 2f
+        p.style = Paint.Style.FILL
+        if (lv >= 1 || dimEmpty) {
+            p.color = if (lv >= 1) on else off
+            bolt(cx - h * 0.25f, 0f, h * 0.5f, h)
+            c.drawPath(path, p)
+        }
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = sw
+        p.strokeCap = Paint.Cap.ROUND
+        for (k in 1..3) {
+            val lit = lv >= k + 1
+            if (!lit && !dimEmpty) continue
+            p.color = if (lit) on else off
+            val r = maxR * (0.5f + 0.25f * (k - 1))
+            rect.set(cx - r, cy - r, cx + r, cy + r)
+            c.drawArc(rect, -35f, 70f, false, p)
+            c.drawArc(rect, 145f, 70f, false, p)
+        }
+        p.style = Paint.Style.FILL
+        p.strokeCap = Paint.Cap.BUTT
+    }
+
+    /** The filled fan with a bolt shaped hole in it. */
+    private fun cut(c: Canvas, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
+        c.save()
+        bolt(w / 2f - h * 0.21f, h * 0.18f, h * 0.42f, h * 0.74f)
+        c.clipOutPath(path)
+        pixelWedge(c, lv, w, h, on, off, dimEmpty, p)
+        c.restore()
     }
 
     // ---- Wi-Fi -----------------------------------------------------------------------------------------------------

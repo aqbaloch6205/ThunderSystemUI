@@ -8,14 +8,14 @@ First target: **signal and Wi-Fi icons**. More status bar items follow the same 
 `adb shell am start -a com.thunder.systemui.action.OPEN`.
 
 ## Page
-Preview (status bar mock with a moving signal, Dark / Light switch), **Signal icon** and **Wi-Fi icon** tiles
-(each has its own list, see below), **Show empty levels** switch. Same glass controls as Styles / Lock Styles
+A fixed preview at the top (status bar mock with a moving signal, Dark / Light switch), one list of tiles below it,
+chosen with the floating **Signal / Wi-Fi** switch (each has its own list, see below), **Show empty levels** switch. Same glass controls as Styles / Lock Styles
 (`Controls.kt`, `GlassControls.kt`, `Liquid.kt` are copies, keep in sync).
 
 | Key (Settings.System) | Meaning |
 |---|---|
-| `thunder_sb_signal_style` | 0 Stock (the ROM's round bars), 1 iOS, 2 One UI, 3 HyperOS, 4 Dots, 5 Nothing, 6 Outline, 7 Stairs, 8 Bubbles, 9 Slant, 10 Pixel, 11 Thunder, 12 Stack, 13 Diamonds, 14 Radar, 15 Equalizer, 16 Ring, 17 Hive, 18 Spikes |
-| `thunder_sb_wifi_style` | 0 Stock (exact stock vector), 1 iOS, 2 Pixel, 3 One UI, 4 HyperOS, 5 Nothing, 6 Outline, 7 Flat, 8 Ripple, 9 Blocks, 10 Thunder, 11 Chevron, 12 Stack, 13 Halo, 14 Radio, 15 Heart, 16 Target, 17 Spokes |
+| `thunder_sb_signal_style` | 0 Stock (the ROM's round bars), 1 iOS, 2 One UI, 3 HyperOS, 4 Dots, 5 Nothing, 6 Outline, 7 Stairs, 8 Bubbles, 9 Slant, 10 Pixel, 11 Thunder, 12 Stack, 13 Diamonds, 14 Radar, 15 Equalizer, 16 Ring, 17 Hive, 18 Spikes, 19 Bolt Bars, 20 Storm. Default (key not set): 11 |
+| `thunder_sb_wifi_style` | 0 Stock (exact stock vector), 1 iOS, 2 Pixel, 3 One UI, 4 HyperOS, 5 Nothing, 6 Outline, 7 Flat, 8 Ripple, 9 Blocks, 10 Thunder, 11 Chevron, 12 Stack, 13 Halo, 14 Radio, 15 Heart, 16 Target, 17 Spokes, 18 Surge, 19 Cut. Default (key not set): 10 |
 | `thunder_sb_bridge_ver` | written by SystemUI (SysUiBridge.init): the code version SystemUI really runs |
 | `thunder_sb_dim_empty` | 1 = unused levels faded (default), 0 = not drawn |
 

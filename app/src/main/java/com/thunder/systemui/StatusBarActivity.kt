@@ -27,7 +27,8 @@ import android.widget.Toast
 
 /**
  * "Status bar" page (opened from the Status bar card in Thunder Styles). Tap a tile = pick it; the value goes to
- * Settings.System where SystemUI reads it live. The preview at the top plays a signal that goes up and down.
+ * Settings.System where SystemUI reads it live. The preview stays at the top (it does not scroll) and plays a signal
+ * that goes up and down; the floating Signal / Wi-Fi switch at the bottom picks which list is shown.
  */
 class StatusBarActivity : Activity() {
     private lateinit var pal: Pal
@@ -36,6 +37,7 @@ class StatusBarActivity : Activity() {
     private var wifiStyle = SignalArt.STOCK
     private var dimEmpty = true
     private var previewDark = true
+    private var tab = 0 // 0 = signal, 1 = Wi-Fi
 
     private lateinit var previewBar: FrameLayout
     private lateinit var pSignal: StatusIconView
@@ -68,62 +70,53 @@ class StatusBarActivity : Activity() {
         night = isNight(this)
         pal = Pal(night)
         previewDark = night
-        signalStyle = StatusKeys.int(contentResolver, StatusKeys.SIGNAL_STYLE, 0).coerceIn(0, SignalArt.count(true) - 1)
-        wifiStyle = StatusKeys.int(contentResolver, StatusKeys.WIFI_STYLE, 0).coerceIn(0, SignalArt.count(false) - 1)
+        signalStyle = StatusKeys.int(contentResolver, StatusKeys.SIGNAL_STYLE, SignalArt.THUNDER_SIGNAL).coerceIn(0, SignalArt.count(true) - 1)
+        wifiStyle = StatusKeys.int(contentResolver, StatusKeys.WIFI_STYLE, SignalArt.THUNDER_WIFI).coerceIn(0, SignalArt.count(false) - 1)
         dimEmpty = StatusKeys.int(contentResolver, StatusKeys.DIM_EMPTY, 1) != 0
 
+        tab = savedInstanceState?.getInt("tab") ?: 0
+        val full = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+
         val root = FrameLayout(this)
-        root.addView(Aurora(this, night), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(Aurora(this, night), FrameLayout.LayoutParams(full, full))
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(page, FrameLayout.LayoutParams(full, full))
+
+        // fixed part: title + preview
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+        }
+        head.addView(TextView(this).apply {
+            text = "Status bar"
+            textSize = 26f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text)
+            setPadding(dp(4), 0, 0, dp(10))
+        })
+        head.addView(previewCard(), LinearLayout.LayoutParams(full, wrap))
+        page.addView(head, LinearLayout.LayoutParams(full, wrap))
+
+        // scrolling part: one list at a time
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(12), dp(18), dp(28))
+            setPadding(dp(18), 0, dp(18), dp(92)) // room for the floating switch
         }
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            clipToPadding = false
             addView(col)
         }
-        root.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        root.setOnApplyWindowInsetsListener { _, ins ->
-            val b = ins.getInsets(WindowInsets.Type.systemBars())
-            scroll.setPadding(0, b.top, 0, b.bottom)
-            WindowInsets.CONSUMED
-        }
-
-        col.addView(TextView(this).apply {
-            text = "THUNDER OS"
-            textSize = 12f
-            letterSpacing = 0.18f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(pal.accent)
-            setPadding(dp(4), dp(20), 0, 0)
-        })
-        col.addView(TextView(this).apply {
-            text = "Status bar"
-            textSize = 34f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(pal.text)
-            setPadding(dp(4), 0, 0, 0)
-        })
-        col.addView(TextView(this).apply {
-            text = "Signal and Wi-Fi icons"
-            textSize = 14f
-            setTextColor(pal.sub)
-            setPadding(dp(4), dp(2), 0, dp(16))
-        })
+        page.addView(scroll, LinearLayout.LayoutParams(full, 0, 1f))
 
         applyBox = applyCard()
-        col.addView(applyBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(14)
-        })
-        col.addView(previewCard(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        col.addView(section("Signal icon"))
-        col.addView(styleGrid(mobile = true), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        col.addView(section("Wi-Fi icon"))
-        col.addView(styleGrid(mobile = false), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        col.addView(dimCard(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(18)
-        })
+        col.addView(applyBox, LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
+        val grids = listOf(styleGrid(mobile = true), styleGrid(mobile = false))
+        grids.forEachIndexed { i, g ->
+            g.visibility = if (i == tab) View.VISIBLE else View.GONE
+            col.addView(g, LinearLayout.LayoutParams(full, wrap))
+        }
+        col.addView(dimCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(18) })
         col.addView(TextView(this).apply {
             text = "Thunder OS  ·  Powered by QcloudFx"
             textSize = 12f
@@ -132,9 +125,34 @@ class StatusBarActivity : Activity() {
             setPadding(0, dp(18), 0, 0)
         })
 
+        val tabs = Segment(this, listOf("Signal", "Wi-Fi"), pal) { i ->
+            tab = i
+            grids.forEachIndexed { k, g -> g.visibility = if (k == i) View.VISIBLE else View.GONE }
+            scroll.scrollTo(0, 0)
+        }
+        tabs.select(tab, notify = false)
+        tabs.elevation = dp(10).toFloat()
+        val float = FrameLayout.LayoutParams(dp(240), wrap, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(16)
+        }
+        root.addView(tabs, float)
+
+        root.setOnApplyWindowInsetsListener { _, ins ->
+            val b = ins.getInsets(WindowInsets.Type.systemBars())
+            page.setPadding(0, b.top, 0, b.bottom)
+            float.bottomMargin = b.bottom + dp(16)
+            tabs.layoutParams = float
+            WindowInsets.CONSUMED
+        }
+
         setContentView(root)
         barsFor(night)
         applyPreview()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("tab", tab)
     }
 
     override fun onResume() {
@@ -209,36 +227,20 @@ class StatusBarActivity : Activity() {
 
     // ---- style pickers ---------------------------------------------------------------------------------------------
 
-    private fun section(title: String) = TextView(this).apply {
-        text = title
-        textSize = 13f
-        typeface = Typeface.DEFAULT_BOLD
-        setTextColor(pal.sub)
-        setPadding(dp(4), dp(22), 0, dp(10))
-    }
-
     private fun styleGrid(mobile: Boolean): View {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = FrostDrawable(this@StatusBarActivity, night, 28)
             setPadding(dp(10), dp(10), dp(10), dp(10))
         }
-        val total = SignalArt.count(mobile)
-        var i = 0
-        while (i < total) {
+        for (styles in SignalArt.order(mobile).chunked(3)) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (k in 0 until 3) {
-                val style = i + k
-                if (style < total) {
-                    val t = StyleTile(style, mobile)
-                    tiles += t
-                    row.addView(t, LinearLayout.LayoutParams(0, dp(92), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
-                } else {
-                    row.addView(View(this), LinearLayout.LayoutParams(0, dp(92), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
-                }
+                val style = styles.getOrNull(k)
+                val cell = if (style == null) View(this) else StyleTile(style, mobile).also { tiles += it }
+                row.addView(cell, LinearLayout.LayoutParams(0, dp(92), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
             }
             box.addView(row)
-            i += 3
         }
         return box
     }
