@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ThunderQsPlugin"
-include(":qsplugin", ":engine-api")
+rootProject.name = "ThunderSystemUI"
+include(":app")

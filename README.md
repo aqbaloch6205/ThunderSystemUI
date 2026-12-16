@@ -1,12 +1,31 @@
-# ThunderQsPlugin
+# Thunder SystemUI
 
-Compose QS panel + notifications as a SystemUI plugin APK (`com.thunder.qs`). Loaded at run time by `PluginHost`
-in ThunderGlassEngine (framework.jar). This repo has no engine code: `engine-api` holds compile-time stubs of the engine
-classes it calls (GlassEngine, ViewGlass, KyantThumb, PanelPlugin, PanelHost). Keep them equal to the engine's signatures.
+`com.thunder.systemui`: settings page and SystemUI hooks for the Thunder OS status bar (Android 17 AOSP).
+First target: **signal and Wi-Fi icons**. More status bar items follow the same pattern.
 
-- Look: **frost** (blur + saturation 1.5, `Modifier.frost`) for tiles, buttons, sliders card, notifications.
-  **Glass** (`Modifier.glass`, refraction/rim) only on the media card, plus the lens thumbs of `GlassSlider` / `GlassSwitch`.
-  Panel backdrop blur = window blur (compositor), no capture.
-- Build: Actions -> "Build QS plugin apk" -> `ThunderQs.apk`.
-- Install, on/off key and the SystemUI smali hooks: `HOOKS_QS_PLUGIN.md`.
-- Status: written without an Android SDK, not compiled yet.
+**System app, no app-drawer icon.** The "Status bar" card in Thunder Styles opens it
+(`com.thunder.systemui.action.OPEN`, Styles has `<queries>` for this package). Manual:
+`adb shell am start -a com.thunder.systemui.action.OPEN`.
+
+## Page
+Preview (status bar mock with a moving signal, Dark / Light switch), **Signal icon** and **Wi-Fi icon** tiles
+(Stock, Bars, Wedge, Fan, Dots), **Show empty levels** switch. Same glass controls as Styles / Lock Styles
+(`Controls.kt`, `GlassControls.kt`, `Liquid.kt` are copies, keep in sync).
+
+| Key (Settings.System) | Meaning |
+|---|---|
+| `thunder_sb_signal_style` | 0 Stock, 1 Bars, 2 Wedge, 3 Fan, 4 Dots |
+| `thunder_sb_wifi_style` | same ids |
+| `thunder_sb_dim_empty` | 1 = unused levels faded (default), 0 = not drawn |
+
+Stock (0) means SystemUI is untouched. Needs `WRITE_SETTINGS`: platform key, or on a test install the page opens
+"Modify system settings" once.
+
+## SystemUI side
+`smali/` has the patch for the A17 SystemUI smali (4 one-line call changes + one new `ThunderHooks.smali`), see
+`smali/README.md`. The drawing code is Kotlin in this app (`SignalArt.kt`, `hook/SysUiBridge.kt`,
+`hook/ThunderIconDrawable.kt`); SystemUI loads it from here, so a bug can only fall back to the stock icon.
+
+## Build
+GitHub Actions (`.github/workflows/build.yml`) builds the debug-signed APK, and a platform-signed one when the
+`PLATFORM_PK8_B64` / `PLATFORM_X509_B64` secrets exist. ROM: `/system_ext/priv-app/ThunderSystemUI/`.

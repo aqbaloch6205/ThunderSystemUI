@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The picked styles are written to Settings.System (thunder_sb_*), which SystemUI reads live (see smali/).
+         Granted automatically with the platform key; a debug-signed test install asks the person once. -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+
+    <!-- System app, no app-drawer icon: opened from the Status bar card in Thunder Styles.
+         Manual: adb shell am start -a com.thunder.systemui.action.OPEN -->
+    <application
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:allowBackup="false">
+
+        <activity
+            android:name=".StatusBarActivity"
+            android:exported="true"
+            android:theme="@style/Theme.SystemUi">
+            <intent-filter>
+                <action android:name="com.thunder.systemui.action.OPEN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

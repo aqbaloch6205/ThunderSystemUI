@@ -1,0 +1,76 @@
+package com.thunder.systemui.hook
+
+import android.content.Context
+import android.database.ContentObserver
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import com.thunder.systemui.SignalArt
+import com.thunder.systemui.StatusKeys
+import java.util.function.Function
+
+/**
+ * The one entry point SystemUI calls (smali `ThunderHooks`, through createPackageContext). The call is
+ * `apply(arrayOf(op, ...))`:
+ *  - `"init", context, refreshCallbacks`: starts watching the settings; on a change every Runnable of
+ *    ThemeIconController.refreshCallbacks is run, so the icons redraw at once.
+ *  - `"signal", level, numberOfLevels, context`: a cellular icon drawable, or null = leave it stock.
+ *  - `"wifi", drawableRes, context`: a Wi-Fi icon drawable, or null = leave it stock.
+ * Returning null (or throwing) always means "stock": the smali falls back to the ROM's own ThemeIconController.
+ */
+class SysUiBridge : Function<Array<Any?>, Any?> {
+
+    override fun apply(a: Array<Any?>): Any? = try {
+        when (a[0] as String) {
+            "init" -> { start(a[1] as Context, a[2] as? List<*>); null }
+            "signal" -> signal(a[1] as Int, a[2] as Int, a[3] as Context)
+            "wifi" -> wifi(a[1] as Int, a[2] as Context)
+            else -> null
+        }
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun int(ctx: Context, key: String, def: Int): Int =
+        try { Settings.System.getInt(ctx.contentResolver, key, def) } catch (_: Throwable) { def }
+
+    private fun signal(level: Int, levels: Int, ctx: Context): Any? {
+        val style = int(ctx, StatusKeys.SIGNAL_STYLE, 0)
+        if (style <= 0 || style >= SignalArt.COUNT) return null
+        val max = (levels - 1).coerceAtLeast(1)
+        val ours = Math.round(level.coerceIn(0, max) * SignalArt.LEVELS / max.toFloat())
+        val d = ctx.resources.displayMetrics.density
+        return ThunderIconDrawable(true, (17 * d).toInt(), (17 * d).toInt(), style, int(ctx, StatusKeys.DIM_EMPTY, 1) != 0, ours)
+    }
+
+    private fun wifi(res: Int, ctx: Context): Any? {
+        val style = int(ctx, StatusKeys.WIFI_STYLE, 0)
+        if (style <= 0 || style >= SignalArt.COUNT) return null
+        val name = try { ctx.resources.getResourceEntryName(res) } catch (_: Throwable) { return null }
+        // keep the stock look for "no internet", "unavailable" and other special icons
+        if (name.contains("no_internet") || name.contains("unavailable") || name.contains("warning") || name.contains("disabled")) return null
+        val digit = name.lastOrNull()?.takeIf { it in '0'..'4' } ?: return null
+        val d = ctx.resources.displayMetrics.density
+        return ThunderIconDrawable(false, (18 * d).toInt(), (17 * d).toInt(), style, int(ctx, StatusKeys.DIM_EMPTY, 1) != 0, digit - '0')
+    }
+
+    companion object {
+        @Volatile private var observer: ContentObserver? = null
+
+        @Synchronized
+        private fun start(ctx: Context, callbacks: List<*>?) {
+            if (observer != null || callbacks == null) return
+            val app = ctx.applicationContext ?: ctx
+            val o = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean, uri: Uri?) {
+                    for (c in callbacks) (c as? Runnable)?.let { try { it.run() } catch (_: Throwable) {} }
+                }
+            }
+            for (k in listOf(StatusKeys.SIGNAL_STYLE, StatusKeys.WIFI_STYLE, StatusKeys.DIM_EMPTY)) {
+                app.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, o)
+            }
+            observer = o
+        }
+    }
+}

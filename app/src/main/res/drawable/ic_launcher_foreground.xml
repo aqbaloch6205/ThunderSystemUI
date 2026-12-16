@@ -1,0 +1,29 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- back card, tilted (like the Styles icon) -->
+    <group android:rotation="-12" android:pivotX="44" android:pivotY="54">
+        <path
+            android:fillColor="#66FFFFFF"
+            android:pathData="M34,27 L54,27 A8,8 0 0 1 62,35 L62,73 A8,8 0 0 1 54,81 L34,81 A8,8 0 0 1 26,73 L26,35 A8,8 0 0 1 34,27 Z" />
+    </group>
+    <!-- front card -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M52,26 L72,26 A8,8 0 0 1 80,34 L80,74 A8,8 0 0 1 72,82 L52,82 A8,8 0 0 1 44,74 L44,34 A8,8 0 0 1 52,26 Z" />
+    <!-- status bar strip: clock pill + signal dots -->
+    <path android:fillColor="#FF2B3350" android:pathData="M49,32 L56,32 A1.5,1.5 0 0 1 56,35 L49,35 A1.5,1.5 0 0 1 49,32 Z" />
+    <path android:fillColor="#FF2B3350" android:pathData="M66,33.5 m-1.5,0 a1.5,1.5 0 1 0 3,0 a1.5,1.5 0 1 0 -3,0" />
+    <path android:fillColor="#FF2B3350" android:pathData="M70.5,33.5 m-1.5,0 a1.5,1.5 0 1 0 3,0 a1.5,1.5 0 1 0 -3,0" />
+    <path android:fillColor="#FF2B3350" android:pathData="M75,33.5 m-1.5,0 a1.5,1.5 0 1 0 3,0 a1.5,1.5 0 1 0 -3,0" />
+    <!-- quick settings tiles 2 x 2 -->
+    <path android:fillColor="#FF5B7CFF" android:pathData="M48,42 L58,42 A3,3 0 0 1 61,45 L61,53 A3,3 0 0 1 58,56 L48,56 A3,3 0 0 1 45,53 L45,45 A3,3 0 0 1 48,42 Z" />
+    <path android:fillColor="#FF9D7BFF" android:pathData="M66,42 L76,42 A3,3 0 0 1 79,45 L79,53 A3,3 0 0 1 76,56 L66,56 A3,3 0 0 1 63,53 L63,45 A3,3 0 0 1 66,42 Z" />
+    <path android:fillColor="#FF38BDF8" android:pathData="M48,59 L58,59 A3,3 0 0 1 61,62 L61,70 A3,3 0 0 1 58,73 L48,73 A3,3 0 0 1 45,70 L45,62 A3,3 0 0 1 48,59 Z" />
+    <path android:fillColor="#FFFFB347" android:pathData="M66,59 L76,59 A3,3 0 0 1 79,62 L79,70 A3,3 0 0 1 76,73 L66,73 A3,3 0 0 1 63,70 L63,62 A3,3 0 0 1 66,59 Z" />
+    <!-- brightness slider -->
+    <path android:fillColor="#FFD9DEEF" android:pathData="M48,77 L76,77 A2,2 0 0 1 76,81 L48,81 A2,2 0 0 1 48,77 Z" />
+    <path android:fillColor="#FF5B7CFF" android:pathData="M48,77 L62,77 A2,2 0 0 1 62,81 L48,81 A2,2 0 0 1 48,77 Z" />
+</vector>

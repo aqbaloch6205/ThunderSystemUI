@@ -1,18 +1,9 @@
 [versions]
 agp = "9.5.0"
-# Compose compiler plugin must match the Kotlin Gradle plugin pinned in build.gradle.kts.
-kotlin = "2.3.0"
-composeBom = "2025.10.01"
-coroutines = "1.10.2"
+coreKtx = "1.19.1"
 
 [libraries]
-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
-compose-ui = { module = "androidx.compose.ui:ui" }
-compose-foundation = { module = "androidx.compose.foundation:foundation" }
-compose-runtime = { module = "androidx.compose.runtime:runtime" }
-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-android-library = { id = "com.android.library", version.ref = "agp" }
-kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

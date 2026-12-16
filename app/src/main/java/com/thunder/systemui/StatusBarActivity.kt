@@ -1,0 +1,365 @@
+package com.thunder.systemui
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.view.WindowInsets
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+
+/**
+ * "Status bar" page (opened from the Status bar card in Thunder Styles). Tap a tile = pick it; the value goes to
+ * Settings.System where SystemUI reads it live. The preview at the top plays a signal that goes up and down.
+ */
+class StatusBarActivity : Activity() {
+    private lateinit var pal: Pal
+    private var night = false
+    private var signalStyle = SignalArt.STOCK
+    private var wifiStyle = SignalArt.STOCK
+    private var dimEmpty = true
+    private var previewDark = true
+
+    private lateinit var previewBar: FrameLayout
+    private lateinit var pSignal: StatusIconView
+    private lateinit var pWifi: StatusIconView
+    private lateinit var pBattery: BatteryPill
+    private lateinit var pClock: TextView
+    private val tiles = ArrayList<StyleTile>()
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var step = 0
+    private val tick = object : Runnable {
+        override fun run() {
+            // 0 1 2 3 4 3 2 1 ... so the bars visibly fill and empty
+            val seq = intArrayOf(4, 3, 2, 1, 0, 1, 2, 3)
+            val lv = seq[step % seq.size]
+            pSignal.level = lv
+            pWifi.level = seq[(step + 2) % seq.size]
+            step++
+            handler.postDelayed(this, 750)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        actionBar?.hide()
+        overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, R.anim.oem_page_in, R.anim.oem_page_behind)
+        overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, R.anim.oem_page_back_in, R.anim.oem_page_out)
+
+        night = isNight(this)
+        pal = Pal(night)
+        previewDark = night
+        signalStyle = StatusKeys.int(contentResolver, StatusKeys.SIGNAL_STYLE, 0).coerceIn(0, SignalArt.COUNT - 1)
+        wifiStyle = StatusKeys.int(contentResolver, StatusKeys.WIFI_STYLE, 0).coerceIn(0, SignalArt.COUNT - 1)
+        dimEmpty = StatusKeys.int(contentResolver, StatusKeys.DIM_EMPTY, 1) != 0
+
+        val root = FrameLayout(this)
+        root.addView(Aurora(this, night), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(28))
+        }
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            addView(col)
+        }
+        root.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.setOnApplyWindowInsetsListener { _, ins ->
+            val b = ins.getInsets(WindowInsets.Type.systemBars())
+            scroll.setPadding(0, b.top, 0, b.bottom)
+            WindowInsets.CONSUMED
+        }
+
+        col.addView(TextView(this).apply {
+            text = "THUNDER OS"
+            textSize = 12f
+            letterSpacing = 0.18f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.accent)
+            setPadding(dp(4), dp(20), 0, 0)
+        })
+        col.addView(TextView(this).apply {
+            text = "Status bar"
+            textSize = 34f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text)
+            setPadding(dp(4), 0, 0, 0)
+        })
+        col.addView(TextView(this).apply {
+            text = "Signal and Wi-Fi icons"
+            textSize = 14f
+            setTextColor(pal.sub)
+            setPadding(dp(4), dp(2), 0, dp(16))
+        })
+
+        col.addView(previewCard(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        col.addView(section("Signal icon"))
+        col.addView(styleGrid(mobile = true), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        col.addView(section("Wi-Fi icon"))
+        col.addView(styleGrid(mobile = false), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        col.addView(dimCard(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(18)
+        })
+        col.addView(TextView(this).apply {
+            text = "Thunder OS  ·  Powered by QcloudFx"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(pal.sub)
+            setPadding(0, dp(18), 0, 0)
+        })
+
+        setContentView(root)
+        barsFor(night)
+        applyPreview()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        handler.post(tick)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(tick)
+        super.onPause()
+    }
+
+    // ---- preview ---------------------------------------------------------------------------------------------------
+
+    private fun previewCard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = FrostDrawable(this@StatusBarActivity, night, 28)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+        }
+        previewBar = FrameLayout(this)
+        pClock = TextView(this).apply {
+            text = "9:41"
+            textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
+        previewBar.addView(pClock, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+            leftMargin = dp(18)
+        })
+        val right = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        pSignal = StatusIconView(this, true)
+        pWifi = StatusIconView(this, false)
+        pBattery = BatteryPill(this)
+        right.addView(pSignal, LinearLayout.LayoutParams(dp(18), dp(15)).apply { rightMargin = dp(8) })
+        right.addView(pWifi, LinearLayout.LayoutParams(dp(19), dp(15)).apply { rightMargin = dp(10) })
+        right.addView(pBattery, LinearLayout.LayoutParams(dp(26), dp(13)))
+        previewBar.addView(right, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
+            rightMargin = dp(18)
+        })
+        previewBar.clipToOutline = true
+        previewBar.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, dp(20).toFloat())
+        }
+        card.addView(previewBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+        val seg = Segment(this, listOf("Dark", "Light"), pal, false) { i ->
+            previewDark = i == 0
+            applyPreview()
+        }
+        seg.select(if (previewDark) 0 else 1, notify = false)
+        card.addView(seg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)).apply { topMargin = dp(12) })
+        return card
+    }
+
+    private fun applyPreview() {
+        val bg = if (previewDark) 0xFF0B0D12.toInt() else 0xFFE9ECF2.toInt()
+        val fg = if (previewDark) Color.WHITE else 0xFF11131A.toInt()
+        previewBar.setBackgroundColor(bg)
+        pClock.setTextColor(fg)
+        pSignal.style = signalStyle
+        pWifi.style = wifiStyle
+        pSignal.color = fg
+        pWifi.color = fg
+        pSignal.dimEmpty = dimEmpty
+        pWifi.dimEmpty = dimEmpty
+        pBattery.color = fg
+        tiles.forEach { it.invalidate() }
+    }
+
+    // ---- style pickers ---------------------------------------------------------------------------------------------
+
+    private fun section(title: String) = TextView(this).apply {
+        text = title
+        textSize = 13f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(pal.sub)
+        setPadding(dp(4), dp(22), 0, dp(10))
+    }
+
+    private fun styleGrid(mobile: Boolean): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = FrostDrawable(this@StatusBarActivity, night, 28)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        var i = 0
+        while (i < SignalArt.COUNT) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (k in 0 until 3) {
+                val style = i + k
+                if (style < SignalArt.COUNT) {
+                    val t = StyleTile(style, mobile)
+                    tiles += t
+                    row.addView(t, LinearLayout.LayoutParams(0, dp(92), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+                } else {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, dp(92), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+                }
+            }
+            box.addView(row)
+            i += 3
+        }
+        return box
+    }
+
+    private inner class StyleTile(val style: Int, val mobile: Boolean) : View(this@StatusBarActivity) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val r = RectF()
+
+        init {
+            isClickable = true
+            pressScale()
+            setOnClickListener {
+                if (put(if (mobile) StatusKeys.SIGNAL_STYLE else StatusKeys.WIFI_STYLE, style)) {
+                    if (mobile) signalStyle = style else wifiStyle = style
+                    performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    applyPreview()
+                }
+            }
+        }
+
+        private val selected get() = style == (if (mobile) signalStyle else wifiStyle)
+
+        override fun onDraw(c: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val sel = selected
+            r.set(0f, 0f, w, h)
+            p.style = Paint.Style.FILL
+            p.color = if (sel) blend(pal.chip, pal.accent, if (night) 0.30f else 0.14f) else pal.chip
+            c.drawRoundRect(r, dp(20).toFloat(), dp(20).toFloat(), p)
+            if (sel) {
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = dp(2).toFloat()
+                p.color = pal.accent
+                r.inset(dp(1).toFloat(), dp(1).toFloat())
+                c.drawRoundRect(r, dp(19).toFloat(), dp(19).toFloat(), p)
+            }
+            val iw = dp(30).toFloat()
+            val ih = dp(26).toFloat()
+            c.save()
+            c.translate((w - iw) / 2f, dp(16).toFloat())
+            SignalArt.draw(c, style, mobile, 3, iw, ih, pal.text, true, p)
+            c.restore()
+            p.style = Paint.Style.FILL
+            p.color = if (sel) pal.accent else pal.sub
+            p.textAlign = Paint.Align.CENTER
+            p.textSize = dp(12).toFloat() * (resources.configuration.fontScale.coerceAtMost(1.2f))
+            p.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            c.drawText(SignalArt.name(style), w / 2f, h - dp(14).toFloat(), p)
+        }
+    }
+
+    // ---- dim empty levels ------------------------------------------------------------------------------------------
+
+    private fun dimCard(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = FrostDrawable(this@StatusBarActivity, night, 28)
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+        }
+        val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        text.addView(TextView(this).apply {
+            this.text = "Show empty levels"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text)
+        })
+        text.addView(TextView(this).apply {
+            this.text = "Unused bars stay visible but faded"
+            textSize = 12.5f
+            setTextColor(pal.sub)
+            setPadding(0, dp(2), 0, 0)
+        })
+        box.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(12) })
+        val sw = OemSwitch(this, 0xFF30D158.toInt())
+        sw.offTrack = if (night) 0x66FFFFFF else 0x40000000
+        sw.setChecked(dimEmpty, animate = false, notify = false)
+        sw.onChange = { on ->
+            if (put(StatusKeys.DIM_EMPTY, if (on) 1 else 0)) {
+                dimEmpty = on
+                applyPreview()
+            } else {
+                sw.setChecked(!on, animate = true, notify = false)
+            }
+        }
+        box.addView(sw)
+        return box
+    }
+
+    // ---- settings --------------------------------------------------------------------------------------------------
+
+    /** Writes a Settings.System int; when that is not allowed, sends the person to the permission screen. */
+    private fun put(key: String, value: Int): Boolean {
+        val ok = try { Settings.System.putInt(contentResolver, key, value) } catch (_: Throwable) { false }
+        if (!ok) {
+            // a debug-signed install has no WRITE_SETTINGS until the person allows it (the platform-signed ROM build has it)
+            Toast.makeText(this, "Allow \"Modify system settings\" for this app, then try again", Toast.LENGTH_LONG).show()
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
+            } catch (_: Throwable) {
+            }
+        }
+        return ok
+    }
+
+    /** Tiny battery for the preview only. */
+    private class BatteryPill(ctx: Context) : View(ctx) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val r = RectF()
+        var color = Color.WHITE
+            set(v) { field = v; invalidate() }
+
+        override fun onDraw(c: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val cap = h * 0.22f
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = h * 0.09f
+            p.color = (color and 0x00FFFFFF) or 0x80000000.toInt()
+            r.set(p.strokeWidth, p.strokeWidth, w - cap - p.strokeWidth, h - p.strokeWidth)
+            c.drawRoundRect(r, h * 0.3f, h * 0.3f, p)
+            p.style = Paint.Style.FILL
+            p.color = color
+            r.set(h * 0.2f, h * 0.2f, (w - cap) * 0.72f, h * 0.8f)
+            c.drawRoundRect(r, h * 0.2f, h * 0.2f, p)
+            r.set(w - cap, h * 0.35f, w, h * 0.65f)
+            c.drawRoundRect(r, cap / 2f, cap / 2f, p)
+        }
+    }
+}
