@@ -37,11 +37,14 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
 
     private fun signal(level: Int, levels: Int, ctx: Context): Any? {
         val style = int(ctx, StatusKeys.SIGNAL_STYLE, SignalArt.THUNDER_SIGNAL)
-        if (style <= 0 || style >= SignalArt.count(true)) return null
+        val stacked = int(ctx, StatusKeys.DUAL_STACK, 0) != 0 && DualSim.subs(ctx).size >= 2
+        // Stock keeps the ROM's icon, except while stacking (that is our own drawing)
+        if (!stacked && (style <= 0 || style >= SignalArt.count(true))) return null
         val max = (levels - 1).coerceAtLeast(1)
         val ours = Math.round(level.coerceIn(0, max) * SignalArt.LEVELS / max.toFloat())
         val d = ctx.resources.displayMetrics.density
-        return ThunderIconDrawable(true, (SignalArt.BOX_W * d).toInt(), (SignalArt.BOX_H * d).toInt(), style, int(ctx, StatusKeys.DIM_EMPTY, 1) != 0, ours)
+        return ThunderIconDrawable(true, (SignalArt.BOX_W * d).toInt(), (SignalArt.BOX_H * d).toInt(), style, int(ctx, StatusKeys.DIM_EMPTY, 1) != 0, ours,
+            if (stacked) ctx else null).also { if (stacked) DualSim.track(it) }
     }
 
     private fun wifi(res: Int, ctx: Context): Any? {
@@ -71,7 +74,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
                     for (c in callbacks) (c as? Runnable)?.let { try { it.run() } catch (_: Throwable) {} }
                 }
             }
-            for (k in listOf(StatusKeys.SIGNAL_STYLE, StatusKeys.WIFI_STYLE, StatusKeys.DIM_EMPTY)) {
+            for (k in listOf(StatusKeys.SIGNAL_STYLE, StatusKeys.WIFI_STYLE, StatusKeys.DIM_EMPTY, StatusKeys.DUAL_STACK)) {
                 app.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, o)
             }
             observer = o

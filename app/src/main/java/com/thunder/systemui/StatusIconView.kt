@@ -17,7 +17,15 @@ internal class StatusIconView(ctx: Context, private val mobile: Boolean) : View(
     var dimEmpty = true
         set(v) { field = v; invalidate() }
 
+    /** Not null = draw the stacked dual SIM icon, this is the level of SIM 2. */
+    var sim2: Int? = null
+        set(v) { field = v; invalidate() }
+
     override fun onDraw(c: Canvas) {
+        sim2?.let {
+            SignalArt.drawStacked(c, level, it, width.toFloat(), height.toFloat(), color, dimEmpty, paint)
+            return
+        }
         SignalArt.draw(c, style, mobile, level, width.toFloat(), height.toFloat(), color, dimEmpty, paint)
     }
 }

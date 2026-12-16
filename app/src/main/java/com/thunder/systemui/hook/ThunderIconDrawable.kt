@@ -1,5 +1,6 @@
 package com.thunder.systemui.hook
 
+import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.ColorFilter
@@ -19,7 +20,8 @@ class ThunderIconDrawable(
     private val heightPx: Int,
     private val style: Int,
     private val dimEmpty: Boolean,
-    private val level: Int
+    private val level: Int,
+    private val stack: Context? = null // set = dual SIM stacking is on
 ) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var tint: ColorStateList? = null
@@ -34,7 +36,15 @@ class ThunderIconDrawable(
         val color = (base and 0x00FFFFFF) or (a shl 24)
         canvas.save()
         canvas.translate(b.left.toFloat(), b.top.toFloat())
-        SignalArt.draw(canvas, style, mobile, level, b.width().toFloat(), b.height().toFloat(), color, dimEmpty, paint)
+        val w = b.width().toFloat()
+        val h = b.height().toFloat()
+        when (stack?.let { DualSim.role(this, it) } ?: DualSim.SINGLE) {
+            DualSim.PRIMARY -> {
+                val (one, two) = DualSim.levels(stack!!)
+                SignalArt.drawStacked(canvas, one, two, w, h, color, dimEmpty, paint)
+            }
+            DualSim.SINGLE -> SignalArt.draw(canvas, style, mobile, level, w, h, color, dimEmpty, paint)
+        }
         canvas.restore()
     }
 
@@ -56,6 +66,7 @@ class ThunderIconDrawable(
 
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-    override fun getIntrinsicWidth(): Int = widthPx
+    override fun getIntrinsicWidth(): Int =
+        if (stack != null && DualSim.role(this, stack) == DualSim.SECONDARY) 1 else widthPx
     override fun getIntrinsicHeight(): Int = heightPx
 }

@@ -38,12 +38,14 @@ class StatusBarActivity : Activity() {
     private var dimEmpty = true
     private var previewDark = true
     private var tab = 0 // 0 = signal, 1 = Wi-Fi
+    private var stacked = false
 
     private lateinit var previewBar: FrameLayout
     private lateinit var pSignal: StatusIconView
     private lateinit var pWifi: StatusIconView
     private lateinit var pBattery: BatteryPill
     private lateinit var pClock: TextView
+    private lateinit var demoNote: TextView
     private lateinit var applyBox: View
     private val tiles = ArrayList<StyleTile>()
 
@@ -56,6 +58,7 @@ class StatusBarActivity : Activity() {
             val lv = seq[step % seq.size]
             pSignal.level = lv
             pWifi.level = seq[(step + 2) % seq.size]
+            if (stacked) pSignal.sim2 = seq[(step + 3) % seq.size]
             step++
             handler.postDelayed(this, 750)
         }
@@ -73,6 +76,7 @@ class StatusBarActivity : Activity() {
         signalStyle = StatusKeys.int(contentResolver, StatusKeys.SIGNAL_STYLE, SignalArt.THUNDER_SIGNAL).coerceIn(0, SignalArt.count(true) - 1)
         wifiStyle = StatusKeys.int(contentResolver, StatusKeys.WIFI_STYLE, SignalArt.THUNDER_WIFI).coerceIn(0, SignalArt.count(false) - 1)
         dimEmpty = StatusKeys.int(contentResolver, StatusKeys.DIM_EMPTY, 1) != 0
+        stacked = StatusKeys.int(contentResolver, StatusKeys.DUAL_STACK, 0) != 0
 
         tab = savedInstanceState?.getInt("tab") ?: 0
         val full = ViewGroup.LayoutParams.MATCH_PARENT
@@ -111,7 +115,10 @@ class StatusBarActivity : Activity() {
 
         applyBox = applyCard()
         col.addView(applyBox, LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
-        val grids = listOf(styleGrid(mobile = true), styleGrid(mobile = false))
+        val signalPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        signalPage.addView(dualCard(), LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
+        signalPage.addView(styleGrid(mobile = true), LinearLayout.LayoutParams(full, wrap))
+        val grids = listOf(signalPage, styleGrid(mobile = false))
         grids.forEachIndexed { i, g ->
             g.visibility = if (i == tab) View.VISIBLE else View.GONE
             col.addView(g, LinearLayout.LayoutParams(full, wrap))
@@ -201,6 +208,14 @@ class StatusBarActivity : Activity() {
             override fun getOutline(v: View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, dp(20).toFloat())
         }
         card.addView(previewBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+        demoNote = TextView(this).apply {
+            text = "Dual SIM demo: this phone does not have two SIMs ready"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(pal.sub)
+            setPadding(0, dp(8), 0, 0)
+        }
+        card.addView(demoNote, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val seg = Segment(this, listOf("Dark", "Light"), pal, false) { i ->
             previewDark = i == 0
             applyPreview()
@@ -216,6 +231,8 @@ class StatusBarActivity : Activity() {
         previewBar.setBackgroundColor(bg)
         pClock.setTextColor(fg)
         pSignal.style = signalStyle
+        pSignal.sim2 = if (stacked) (pSignal.sim2 ?: 2) else null
+        demoNote.visibility = if (stacked && !twoSims()) View.VISIBLE else View.GONE
         pWifi.style = wifiStyle
         pSignal.color = fg
         pWifi.color = fg
@@ -353,6 +370,58 @@ class StatusBarActivity : Activity() {
         Toast.makeText(this, if (ok) "Restarting SystemUI..." else "Could not restart it from here: reboot the phone once", Toast.LENGTH_LONG).show()
         handler.postDelayed({ refreshApplyCard() }, 4000)
         handler.postDelayed({ refreshApplyCard() }, 9000)
+    }
+
+    // ---- dual SIM --------------------------------------------------------------------------------------------------
+
+    /** Both slots hold a ready SIM (needs no permission). */
+    private fun twoSims(): Boolean = try {
+        val tm = getSystemService(android.telephony.TelephonyManager::class.java)
+        (0..1).all { tm.getSimState(it) == android.telephony.TelephonyManager.SIM_STATE_READY }
+    } catch (_: Throwable) {
+        false
+    }
+
+    private fun dualCard(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = FrostDrawable(this@StatusBarActivity, night, 28)
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+        }
+        val icon = StatusIconView(this, true).apply {
+            color = pal.text
+            level = 3
+            sim2 = 2
+        }
+        box.addView(icon, LinearLayout.LayoutParams(dp(30), dp(21)).apply { rightMargin = dp(14) })
+        val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        text.addView(TextView(this).apply {
+            this.text = "Stack dual SIM"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text)
+        })
+        text.addView(TextView(this).apply {
+            this.text = "SIM 1 bars on top, SIM 2 below. Replaces the signal style while two SIMs are on."
+            textSize = 12.5f
+            setTextColor(pal.sub)
+            setPadding(0, dp(2), 0, 0)
+        })
+        box.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(12) })
+        val sw = OemSwitch(this, 0xFF30D158.toInt())
+        sw.offTrack = if (night) 0x66FFFFFF else 0x40000000
+        sw.setChecked(stacked, animate = false, notify = false)
+        sw.onChange = { on ->
+            if (put(StatusKeys.DUAL_STACK, if (on) 1 else 0)) {
+                stacked = on
+                applyPreview()
+            } else {
+                sw.setChecked(!on, animate = true, notify = false)
+            }
+        }
+        box.addView(sw)
+        return box
     }
 
     // ---- dim empty levels ------------------------------------------------------------------------------------------

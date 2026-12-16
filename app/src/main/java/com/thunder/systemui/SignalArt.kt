@@ -129,6 +129,29 @@ object SignalArt {
         }
     }
 
+    /** Dual SIM in one icon: SIM 1 as bars on top, SIM 2 as a row of blocks below. */
+    fun drawStacked(c: Canvas, sim1: Int, sim2: Int, w: Float, h: Float, color: Int, dimEmpty: Boolean, p: Paint) {
+        val off = (color and 0x00FFFFFF) or ((((color ushr 24) * 0.32f).toInt()) shl 24)
+        p.isAntiAlias = true
+        p.style = Paint.Style.FILL
+        val bw = w * 0.19f
+        val gap = (w - bw * LEVELS) / (LEVELS - 1)
+        val top = h * 0.68f
+        for (i in 0 until LEVELS) {
+            val x = i * (bw + gap)
+            if (i < sim1 || dimEmpty) {
+                p.color = if (i < sim1) color else off
+                rect.set(x, top - top * (0.40f + 0.60f * i / (LEVELS - 1)), x + bw, top)
+                c.drawRoundRect(rect, bw * 0.3f, bw * 0.3f, p)
+            }
+            if (i < sim2 || dimEmpty) {
+                p.color = if (i < sim2) color else off
+                rect.set(x, h * 0.80f, x + bw, h)
+                c.drawRoundRect(rect, h * 0.08f, h * 0.08f, p)
+            }
+        }
+    }
+
     // ---- cellular --------------------------------------------------------------------------------------------------
 
     /** 4 rising bars. [bwF] bar width as a fraction of w, [minH] height of the first bar, [radF] corner radius / bar width. */
