@@ -106,7 +106,13 @@ internal object BatteryRender {
                 val c = a[2] as Canvas
                 val saver = ctx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
                 c.save()
-                c.translate(0f, ((a[4] as Int) - BatteryArt.HEIGHT * d) / 2f)
+                // the ROM can give less room than "bw" asked for: shrink to fit instead of being cut off
+                val have = a[3] as Int
+                val need = BatteryArt.width(style, charging, percent, pin, fast) * d
+                val k = if (have > 0 && need > have) have / need else 1f
+                android.util.Log.d("ThunderBattery", "need=$need have=$have")
+                c.translate(0f, ((a[4] as Int) - BatteryArt.HEIGHT * d * k) / 2f)
+                c.scale(k, k)
                 BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, pin, fast)
                 c.restore()
                 true
