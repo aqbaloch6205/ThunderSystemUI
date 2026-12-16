@@ -17,7 +17,7 @@ object BatteryArt {
     const val THUNDER = 1 // default
     const val HEIGHT = 12.3f // dp
 
-    private val NAMES = arrayOf("Stock", "Thunder", "iOS", "One UI", "Ring", "Vertical", "HyperOS", "Text", "Dots", "Blocks")
+    private val NAMES = arrayOf("Stock", "Thunder", "iOS", "One UI", "Ring", "Vertical", "HyperOS", "Text", "Dots", "Blocks", "Classic", "Glow Pill")
     val count get() = NAMES.size
     fun name(style: Int): String = NAMES.getOrElse(style) { "Stock" }
 
@@ -38,15 +38,20 @@ object BatteryArt {
         7 -> 29f
         8 -> 22f
         9 -> 20f
+        10 -> 23.8f
+        11 -> 26f
         else -> 24f
     }
 
+    /** Styles whose body can hold an icon (charging bolt, saver plus, low warning). */
+    private fun holdsIcon(style: Int) = style == 0 || style == 2 || style == 3 || style == 6 || style == 10 || style == 11
+
     /** Width in dp the icon needs. */
-    fun width(style: Int, charging: Boolean, percent: Boolean): Float =
-        (if (labelOutside(style) && percent) 19f else 0f) + bodyWidth(style, percent) + (if (charging && style != THUNDER) 7f else 0f)
+    fun width(style: Int, charging: Boolean, percent: Boolean, inside: Boolean = false): Float =
+        (if (labelOutside(style) && percent) 19f else 0f) + bodyWidth(style, percent) + (if (charging && style != THUNDER && !(inside && holdsIcon(style))) 7f else 0f)
 
     /** Draws into (0,0)-(width(..) * d, HEIGHT * d); [d] = pixels per dp, [level] 0..100. */
-    fun draw(c: Canvas, style: Int, level: Int, charging: Boolean, saver: Boolean, percent: Boolean, d: Float, color: Int, p: Paint) {
+    fun draw(c: Canvas, style: Int, level: Int, charging: Boolean, saver: Boolean, percent: Boolean, d: Float, color: Int, p: Paint, inside: Boolean = false) {
         val lv = level.coerceIn(0, 100)
         val h = HEIGHT * d
         val f = lv / 100f
@@ -66,6 +71,7 @@ object BatteryArt {
             x = 19f * d
         }
         val w = bodyWidth(style, percent) * d
+        val glyph = if (!inside || !holdsIcon(style)) 0 else if (charging) 1 else if (saver) 2 else if (lv <= 15) 3 else 0
         c.save()
         c.translate(x, 0f)
         when (style) {
@@ -116,6 +122,10 @@ object BatteryArt {
                 p.color = accent
                 c.drawRoundRect(rect, h * 0.15f, h * 0.15f, p)
                 cap(c, body, d, h, dim, p)
+                if (glyph != 0) {
+                    glyphPath(glyph, body / 2f, h * 0.14f, h * 0.72f)
+                    fill(c, color, p)
+                }
             }
             7 -> text(c, "$lv%", w / 2f, h / 2f, h * 0.85f, accent, Paint.Align.CENTER, p)
             8 -> for (i in 0 until 5) {
@@ -126,6 +136,37 @@ object BatteryArt {
                 p.color = if (lv > i * 20) accent else dim
                 rect.set(i * 4.1f * d, h * 0.14f, i * 4.1f * d + 3.2f * d, h * 0.86f)
                 c.drawRoundRect(rect, d, d, p)
+            }
+            10 -> { // the old Thunder smali style 5: pill, small cap, number cut out
+                val body = w - h / 6f
+                val layer = c.saveLayer(0f, 0f, w, h, null)
+                rect.set(0f, 0f, body, h)
+                p.color = dim
+                c.drawRoundRect(rect, h * 0.4f, h * 0.4f, p)
+                c.save()
+                c.clipRect(0f, 0f, body * f, h)
+                p.color = accent
+                c.drawRoundRect(rect, h * 0.4f, h * 0.4f, p)
+                c.restore()
+                inner(c, lv, percent, glyph, body, h, d, p)
+                c.restoreToCount(layer)
+                p.color = if (lv == 100) accent else dim
+                rect.set(body + h * 0.056f, h * 0.292f, w, h * 0.708f)
+                c.drawRoundRect(rect, h, h, p)
+            }
+            11 -> { // full capsule with a soft glow behind the fill
+                val layer = c.saveLayer(0f, 0f, w, h, null)
+                rect.set(0f, 0f, w, h)
+                p.color = dim
+                c.drawRoundRect(rect, h / 2f, h / 2f, p)
+                p.color = (accent and 0x00FFFFFF) or 0x66000000
+                rect.set(0f, 0f, (w * f + 2f * d).coerceAtMost(w), h)
+                c.drawRoundRect(rect, h / 2f, h / 2f, p)
+                p.color = accent
+                rect.set(0f, 0f, w * f, h)
+                c.drawRoundRect(rect, h / 2f, h / 2f, p)
+                inner(c, lv, percent, glyph, w, h, d, p)
+                c.restoreToCount(layer)
             }
             else -> { // Stock preview, iOS (with cap), One UI (capsule): number cut out of the body
                 val capped = style != 3
@@ -140,19 +181,43 @@ object BatteryArt {
                 p.color = accent
                 c.drawRoundRect(rect, r, r, p)
                 c.restore()
-                if (percent) {
-                    p.xfermode = clear
-                    text(c, lv.toString(), body / 2f, h / 2f, h * 0.86f, -1, Paint.Align.CENTER, p)
-                    p.xfermode = null
-                }
+                inner(c, lv, percent, glyph, body, h, d, p)
                 c.restoreToCount(layer)
                 if (capped) cap(c, body, d, h, dim, p)
             }
         }
         c.restore()
-        if (charging && style != THUNDER) {
+        if (charging && style != THUNDER && glyph == 0) {
             bolt(x + w + 1.2f * d, h * 0.1f, 5.4f * d, h * 0.8f)
             fill(c, color, p)
+        }
+    }
+
+    /** Number and/or icon cut out of the body (call inside a saveLayer). */
+    private fun inner(c: Canvas, lv: Int, percent: Boolean, glyph: Int, body: Float, h: Float, d: Float, p: Paint) {
+        p.xfermode = clear
+        val both = percent && glyph != 0
+        if (percent) text(c, lv.toString(), if (both) body * 0.38f else body / 2f, h / 2f, h * (if (both) 0.74f else 0.86f), -1, Paint.Align.CENTER, p)
+        if (glyph != 0) {
+            glyphPath(glyph, if (both) body * 0.78f else body / 2f, h * 0.12f, h * 0.76f)
+            fill(c, -1, p)
+        }
+        p.xfermode = null
+    }
+
+    /** 1 = charging bolt, 2 = saver plus, 3 = low "!"; centred on [cx]. */
+    private fun glyphPath(glyph: Int, cx: Float, y: Float, s: Float) {
+        if (glyph == 1) {
+            bolt(cx - s * 0.33f, y, s * 0.66f, s)
+            return
+        }
+        path.reset()
+        if (glyph == 2) {
+            path.addRect(cx - s * 0.12f, y + s * 0.08f, cx + s * 0.12f, y + s * 0.92f, Path.Direction.CW)
+            path.addRect(cx - s * 0.42f, y + s * 0.38f, cx + s * 0.42f, y + s * 0.62f, Path.Direction.CW)
+        } else {
+            path.addRect(cx - s * 0.12f, y + s * 0.04f, cx + s * 0.12f, y + s * 0.66f, Path.Direction.CW)
+            path.addRect(cx - s * 0.12f, y + s * 0.76f, cx + s * 0.12f, y + s, Path.Direction.CW)
         }
     }
 

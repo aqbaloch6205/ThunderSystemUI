@@ -15,13 +15,14 @@ object StatusKeys {
     const val DUAL_STACK = "thunder_sb_dual_stack"       // 0 / 1, default 0: both SIMs in one icon
 
     const val BATTERY_STYLE = "thunder_sb_battery_style"     // ids: BatteryArt, default Thunder
+    const val BATTERY_INSIDE = "thunder_sb_battery_inside"   // 0 / 1, default 1
     const val BATTERY_PERCENT = "thunder_sb_battery_percent" // 0 / 1, default 1
 
     /** The SystemUI side (SysUiBridge.init) writes the VERSION of the code it loaded; the page compares it. */
     const val BRIDGE_VER = "thunder_sb_bridge_ver"
 
     /** Bump with every release of the hook / art code. Same number as versionCode in app/build.gradle.kts. */
-    const val VERSION = 13
+    const val VERSION = 14
 
     fun int(cr: ContentResolver, key: String, def: Int): Int =
         try { Settings.System.getInt(cr, key, def) } catch (_: Throwable) { def }

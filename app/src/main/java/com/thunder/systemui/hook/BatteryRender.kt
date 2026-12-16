@@ -1,0 +1,99 @@
+package com.thunder.systemui.hook
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.database.ContentObserver
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.os.BatteryManager
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import com.thunder.systemui.BatteryArt
+import com.thunder.systemui.StatusKeys
+
+/** Draws for the ROM's ThunderRenderer smali. Null = our style is Stock, the old smali styles stay. */
+internal object BatteryRender {
+    private var app: Context? = null
+    private val paint = Paint()
+    private var style = BatteryArt.THUNDER
+    private var percent = true
+    private var inside = true
+    private var level = 100
+    private var charging = false
+    private var color = 0xFFFFFFFF.toInt()
+
+    @Synchronized
+    private fun start(ctx: Context) {
+        if (app != null) return
+        app = ctx
+        val handler = Handler(Looper.getMainLooper())
+        val settings = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) { load(ctx); redraw(ctx) }
+        }
+        for (k in listOf(StatusKeys.BATTERY_STYLE, StatusKeys.BATTERY_PERCENT, StatusKeys.BATTERY_INSIDE)) {
+            ctx.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, settings)
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                if (i.action == Intent.ACTION_BATTERY_CHANGED) read(i)
+                redraw(ctx)
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply { addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) }
+        ctx.registerReceiver(receiver, filter)?.let { read(it) }
+        load(ctx)
+    }
+
+    private fun load(ctx: Context) {
+        fun int(k: String, def: Int) = try { Settings.System.getInt(ctx.contentResolver, k, def) } catch (_: Throwable) { def }
+        style = int(StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER)
+        percent = int(StatusKeys.BATTERY_PERCENT, 1) != 0
+        inside = int(StatusKeys.BATTERY_INSIDE, 1) != 0
+    }
+
+    private fun read(i: Intent) {
+        val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+        level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, scale) * 100 / scale
+        val s = i.getIntExtra(BatteryManager.EXTRA_STATUS, 0)
+        charging = s == BatteryManager.BATTERY_STATUS_CHARGING ||
+            (s == BatteryManager.BATTERY_STATUS_FULL && i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0)
+    }
+
+    /** ThunderRenderer.bump() makes the Compose battery measure and draw again. */
+    private fun redraw(ctx: Context) {
+        try {
+            Class.forName("com.android.systemui.thunder.ThunderRenderer", true, ctx.classLoader).getMethod("bump").invoke(null)
+        } catch (_: Throwable) {}
+    }
+
+    private val ours get() = style in 1 until BatteryArt.count
+
+    fun call(a: Array<Any?>): Any? {
+        val ctx = a[1] as Context
+        start(ctx)
+        val d = ctx.resources.displayMetrics.density
+        return when (a[0]) {
+            "btint" -> {
+                val c = a[2] as Int
+                if (c != color) { color = c; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
+                null
+            }
+            "bw" -> if (ours) BatteryArt.width(style, charging, percent, inside) * d else null
+            "bh" -> if (ours) BatteryArt.HEIGHT * d else null
+            "bdraw" -> if (!ours) null else {
+                val c = a[2] as Canvas
+                val saver = ctx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+                c.save()
+                c.translate(0f, ((a[4] as Int) - BatteryArt.HEIGHT * d) / 2f)
+                BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, inside)
+                c.restore()
+                true
+            }
+            else -> null
+        }
+    }
+}

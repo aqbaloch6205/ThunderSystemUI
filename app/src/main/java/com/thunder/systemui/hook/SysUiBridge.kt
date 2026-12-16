@@ -27,6 +27,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             "signal" -> signal(a[1] as Int, a[2] as Int, a[3] as Context)
             "wifi" -> wifi(a[1] as Int, a[2] as Context)
             "battery" -> { BatteryIconView.install(a[1] as android.view.View); null }
+            "bw", "bh", "bdraw", "btint" -> BatteryRender.call(a)
             "stacked" -> { StackedIconView.install(a[1] as android.view.View); null }
             else -> null
         }

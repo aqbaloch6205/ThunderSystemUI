@@ -46,6 +46,7 @@ class StatusBarActivity : Activity() {
     private lateinit var pBattery: BatteryView
     private var batteryStyle = BatteryArt.THUNDER
     private var batteryPercent = true
+    private var batteryInside = true
     private var charge = 100
     private lateinit var pClock: TextView
     private lateinit var demoNote: TextView
@@ -87,6 +88,7 @@ class StatusBarActivity : Activity() {
 
         batteryStyle = StatusKeys.int(contentResolver, StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER).coerceIn(0, BatteryArt.count - 1)
         batteryPercent = StatusKeys.int(contentResolver, StatusKeys.BATTERY_PERCENT, 1) != 0
+        batteryInside = StatusKeys.int(contentResolver, StatusKeys.BATTERY_INSIDE, 1) != 0
 
         tab = savedInstanceState?.getInt("tab") ?: 0
         val full = ViewGroup.LayoutParams.MATCH_PARENT
@@ -132,7 +134,8 @@ class StatusBarActivity : Activity() {
         signalPage.addView(dualCard(), LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
         signalPage.addView(styleGrid(mobile = true), LinearLayout.LayoutParams(full, wrap))
         val batteryPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        batteryPage.addView(percentCard(), LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
+        batteryPage.addView(toggleCard("Show percentage", batteryPercent, StatusKeys.BATTERY_PERCENT) { batteryPercent = it }, LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
+        batteryPage.addView(toggleCard("Icons inside battery", batteryInside, StatusKeys.BATTERY_INSIDE) { batteryInside = it }, LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
         batteryPage.addView(batteryGrid(), LinearLayout.LayoutParams(full, wrap))
         val grids = listOf(signalPage, styleGrid(mobile = false), batteryPage)
         grids.forEachIndexed { i, g ->
@@ -261,6 +264,7 @@ class StatusBarActivity : Activity() {
         pBattery.color = fg
         pBattery.style = batteryStyle
         pBattery.percent = batteryPercent
+        pBattery.inside = batteryInside
         batteryTiles.forEach { it.invalidate() }
         tiles.forEach { it.invalidate() }
     }
@@ -558,8 +562,8 @@ class StatusBarActivity : Activity() {
             }
             val d = resources.displayMetrics.density * 1.4f
             c.save()
-            c.translate((w - BatteryArt.width(style, false, batteryPercent) * d) / 2f, dp(24).toFloat())
-            BatteryArt.draw(c, style, 70, false, false, batteryPercent, d, pal.text, art)
+            c.translate((w - BatteryArt.width(style, false, batteryPercent, batteryInside) * d) / 2f, dp(24).toFloat())
+            BatteryArt.draw(c, style, 70, false, false, batteryPercent, d, pal.text, art, batteryInside)
             c.restore()
             p.style = Paint.Style.FILL
             p.color = if (sel) pal.accent else pal.sub
@@ -570,7 +574,7 @@ class StatusBarActivity : Activity() {
         }
     }
 
-    private fun percentCard(): View {
+    private fun toggleCard(title: String, checked: Boolean, key: String, set: (Boolean) -> Unit): View {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -578,17 +582,17 @@ class StatusBarActivity : Activity() {
             setPadding(dp(20), dp(16), dp(20), dp(16))
         }
         box.addView(TextView(this).apply {
-            text = "Show percentage"
+            text = title
             textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(pal.text)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val sw = OemSwitch(this, 0xFF30D158.toInt())
         sw.offTrack = if (night) 0x66FFFFFF else 0x40000000
-        sw.setChecked(batteryPercent, animate = false, notify = false)
+        sw.setChecked(checked, animate = false, notify = false)
         sw.onChange = { on ->
-            if (put(StatusKeys.BATTERY_PERCENT, if (on) 1 else 0)) {
-                batteryPercent = on
+            if (put(key, if (on) 1 else 0)) {
+                set(on)
                 applyPreview()
             } else {
                 sw.setChecked(!on, animate = true, notify = false)

@@ -26,6 +26,7 @@ internal class BatteryIconView private constructor(ctx: Context, private val ori
     private val paint = Paint()
     private var style = BatteryArt.STOCK
     private var percent = true
+    private var inside = true
     private var level = 100
     private var charging = false
     private var color = 0xFFFFFFFF.toInt()
@@ -63,6 +64,7 @@ internal class BatteryIconView private constructor(ctx: Context, private val ori
     fun refresh() {
         style = int(StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER)
         percent = int(StatusKeys.BATTERY_PERCENT, 1) != 0
+        inside = int(StatusKeys.BATTERY_INSIDE, 1) != 0
         val ours = style in 1 until BatteryArt.count
         visibility = if (ours) VISIBLE else GONE
         original.visibility = if (ours) GONE else VISIBLE
@@ -72,7 +74,7 @@ internal class BatteryIconView private constructor(ctx: Context, private val ori
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        for (k in listOf(StatusKeys.BATTERY_STYLE, StatusKeys.BATTERY_PERCENT)) {
+        for (k in listOf(StatusKeys.BATTERY_STYLE, StatusKeys.BATTERY_PERCENT, StatusKeys.BATTERY_INSIDE)) {
             context.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, settings)
         }
         // sticky broadcast: the current state comes back at once
@@ -91,7 +93,7 @@ internal class BatteryIconView private constructor(ctx: Context, private val ori
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val d = resources.displayMetrics.density
         setMeasuredDimension(
-            (BatteryArt.width(style, charging, percent) * d).toInt(),
+            (BatteryArt.width(style, charging, percent, inside) * d).toInt(),
             resolveSize((BatteryArt.HEIGHT * d).toInt(), heightMeasureSpec)
         )
     }
@@ -101,7 +103,7 @@ internal class BatteryIconView private constructor(ctx: Context, private val ori
         val saver = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
         c.save()
         c.translate(0f, (height - BatteryArt.HEIGHT * d) / 2f)
-        BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint)
+        BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, inside)
         c.restore()
     }
 
