@@ -6,7 +6,7 @@ import android.provider.Settings
 /** The editor's choices, saved as one setting. Colour 0 = automatic. */
 data class BatteryCustom(
     val colors: List<Int> = List(6) { 0 },
-    val size: Int = 100,
+    val size: Int = 120,
     val lowAt: Int = 20,
 ) {
     val fill get() = colors[0]
@@ -23,7 +23,7 @@ data class BatteryCustom(
 
         fun load(r: ContentResolver): BatteryCustom = try {
             val v = Settings.System.getString(r, KEY)!!.split(",").map { it.toInt() }
-            BatteryCustom(v.take(6), v[6].coerceIn(70, 130), v[7].coerceIn(5, 50))
+            BatteryCustom(v.take(6), v[6].coerceIn(70, 140), v[7].coerceIn(5, 50))
         } catch (_: Throwable) { BatteryCustom() }
     }
 }

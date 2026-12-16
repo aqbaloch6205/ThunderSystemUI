@@ -111,7 +111,7 @@ internal fun batteryEditor(a: Activity, pal: Pal, changed: () -> Unit): View {
                 })
             })
         }
-        slider("Size", "%", 70, 130, c.size) { save(BatteryArt.custom.copy(size = it)) }
+        slider("Size", "%", 70, 140, c.size) { save(BatteryArt.custom.copy(size = it)) }
         slider("Low battery at", "%", 5, 50, c.lowAt) { save(BatteryArt.custom.copy(lowAt = it)) }
         box.addView(button("Reset to default", pal.chip, pal.text) { save(BatteryCustom()); build() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })

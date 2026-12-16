@@ -95,11 +95,12 @@ internal object BatteryRender {
         return when (a[0]) {
             "btint" -> {
                 val c = a[2] as Int
-                // the ROM tints its battery green while charging: our number and bolt follow only black/white tints
                 val rgb = intArrayOf(c shr 16 and 255, c shr 8 and 255, c and 255)
-                // same solid white or black as the preview, never the ROM's faded or coloured tint
+                // solid white or black, same as the preview, never the ROM's faded tint. A grey tint is the normal
+                // bar tint. While charging (and on the lock screen) the ROM passes a coloured tint: it used to be
+                // ignored, so the colour stayed stuck on the old theme. Now its brightness decides, too.
                 val solid = if (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114 > 128_000) WHITE else BLACK
-                if (rgb.max() - rgb.min() < 60 && solid != color) { color = solid; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
+                if (solid != color) { color = solid; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
                 null
             }
             // without the patch only the width could grow past 100%: keep it at 100% then

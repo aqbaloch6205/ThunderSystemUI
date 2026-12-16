@@ -44,3 +44,7 @@ SystemUI gives the icon a slot of **17.6 x 12.3 dp** (the stock Wi-Fi vector siz
 it. A square drawable (17 x 17) is shrunk to 12 x 12, which is why the first styles looked small next to the stock ones.
 Every style is drawn for `SignalArt.BOX_W x BOX_H`, the bridge returns drawables of exactly that size. Stock Wi-Fi in the
 page is the stock vector itself (`STOCK_WIFI_DATA`), so the preview matches the real bar.
+
+
+## Battery styles (thunder_sb_battery_style)
+0 Stock, 1 Thunder (default), 2 iOS, 3 One UI, 4 Ring, 5 Vertical, 6 HyperOS, 7 Text, 8 Dots, 9 Blocks, 10 Classic, 11 Glow Pill, 12 Squircle, 13 Hexagon, 14 Underline, 15 Segments, 16 Slant, 17 Gauge, 18 Stairs, 19 Tag, 20 Liquid, 21 Orb, 22 Dot Ring, 23 Strike, 24 Bracket, 25 Glass, 26 Knob, 27 Ticks, 28 Drop, 29 Heart, 30 Star, 31 Eye, 32 Pac-Man. Size slider 70-140 %.

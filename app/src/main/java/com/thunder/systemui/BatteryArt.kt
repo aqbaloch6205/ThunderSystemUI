@@ -2,10 +2,12 @@ package com.thunder.systemui
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.LinearGradient
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 
 /**
@@ -21,7 +23,7 @@ object BatteryArt {
     val height get() = HEIGHT * scale
     private const val BODY = 13f
 
-    private val NAMES = arrayOf("Stock", "Thunder", "iOS", "One UI", "Ring", "Vertical", "HyperOS", "Text", "Dots", "Blocks", "Classic", "Glow Pill", "Squircle", "Hexagon", "Underline", "Segments", "Slant", "Gauge", "Stairs", "Tag", "Liquid", "Orb", "Dot Ring", "Strike", "Bracket")
+    private val NAMES = arrayOf("Stock", "Thunder", "iOS", "One UI", "Ring", "Vertical", "HyperOS", "Text", "Dots", "Blocks", "Classic", "Glow Pill", "Squircle", "Hexagon", "Underline", "Segments", "Slant", "Gauge", "Stairs", "Tag", "Liquid", "Orb", "Dot Ring", "Strike", "Bracket", "Glass", "Knob", "Ticks", "Drop", "Heart", "Star", "Eye", "Pac-Man")
     val count get() = NAMES.size
     fun name(style: Int): String = NAMES.getOrElse(style) { "Stock" }
 
@@ -33,16 +35,22 @@ object BatteryArt {
 
     /** Styles with a body that can hold the number; only these show the "Percentage inside" switch. */
     fun canPin(style: Int) = style == 0 || style == 2 || style == 3 || style == 5 || style == 6 ||
-        style in 10..13 || style == 16 || style == 19 || style == 20
+        style in 10..13 || style == 16 || style == 19 || style == 20 || style == 25 || style == 28 || style == 29
 
     private fun outside(style: Int, percent: Boolean, pin: Boolean) = percent &&
-        (style == 8 || style == 9 || style == 15 || style == 18 || style == 23 || (!pin && canPin(style)))
+        (style == 8 || style == 9 || style == 15 || style == 18 || style == 23 || style == 26 || style == 27 || style == 30 || (!pin && canPin(style)))
 
     private fun bodyWidth(style: Int, percent: Boolean, pin: Boolean): Float = when (style) {
         1 -> if (percent) 28f else 8.5f
         4, 17, 21, 22 -> BODY
         23 -> 22f
         24 -> 20f
+        25 -> 25f
+        26, 27 -> 22f
+        28 -> 12f
+        29, 30 -> 14f
+        31 -> 22f
+        32 -> 28f
         5 -> if (percent && pin) 10.5f else 9f
         7 -> 29f
         8 -> 22f
@@ -131,17 +139,23 @@ object BatteryArt {
             5 -> if (inNum) {
                 val top = 2f * d
                 p.color = dim
-                rect.set(w * 0.28f, 0f, w * 0.72f, top + d)
-                c.drawRoundRect(rect, d * 0.7f, d * 0.7f, p)
+                rect.set(w * 0.3f, 0f, w * 0.7f, top + d)
+                c.drawRoundRect(rect, d * 0.9f, d * 0.9f, p)
                 val fillTop = h - (h - top) * f
                 val layer = c.saveLayer(0f, top, w, h, null)
                 rect.set(0f, top, w, h)
                 p.color = dim
-                c.drawRoundRect(rect, 2.6f * d, 2.6f * d, p)
+                c.drawRoundRect(rect, 3.2f * d, 3.2f * d, p)
                 c.save()
                 c.clipRect(0f, fillTop, w, h)
+                // premium look: the fill is a soft gradient with a glossy edge, like the new vertical battery of OS 17
+                p.shader = LinearGradient(0f, fillTop, 0f, h, mix(accent, -1, 0.30f), accent, Shader.TileMode.CLAMP)
+                c.drawRoundRect(rect, 3.2f * d, 3.2f * d, p)
+                p.shader = null
+                p.color = 0x33FFFFFF
+                rect.set(w * 0.14f, fillTop + d * 0.8f, w * 0.14f + d * 1.1f, h - 1.6f * d)
+                c.drawRoundRect(rect, d * 0.55f, d * 0.55f, p)
                 p.color = accent
-                c.drawRoundRect(rect, 2.6f * d, 2.6f * d, p)
                 c.restore()
                 number(c, lv, w / 2f, (top + h) / 2f, 8.6f * d, w - 1.6f * d, 0f, fillTop, w, h, colored, ink, p)
                 c.restoreToCount(layer)
@@ -154,11 +168,12 @@ object BatteryArt {
                 rect.set(d / 2f, h * 0.12f + d / 2f, w - d / 2f, h - d / 2f)
                 c.drawRoundRect(rect, 2f * d, 2f * d, p)
                 p.style = Paint.Style.FILL
-                p.color = accent
                 val bottom = h - 1.7f * d
                 val top = h * 0.12f + 1.7f * d
+                p.shader = LinearGradient(0f, top, 0f, bottom, mix(accent, -1, 0.30f), accent, Shader.TileMode.CLAMP)
                 rect.set(1.7f * d, bottom - (bottom - top) * f, w - 1.7f * d, bottom)
-                c.drawRoundRect(rect, d * 0.7f, d * 0.7f, p)
+                c.drawRoundRect(rect, d * 0.9f, d * 0.9f, p)
+                p.shader = null
             }
             6 -> if (inNum) pill(c, lv, f, w - 3f * d, h * 0.22f, h, dim, accent, colored, ink, true, p).also { cap(c, w - 3f * d, d, h, dim, p) }
             else {
@@ -263,6 +278,157 @@ object BatteryArt {
                 c.restore()
                 if (percent) text(c, lv.toString(), w / 2f, h / 2f, h * 0.72f, ink, Paint.Align.CENTER, p, w - 6f * d)
             }
+            25 -> { // glass: gradient fill with a gloss on the upper half and a thin rim
+                val body = w - 3f * d
+                val r = h * 0.34f
+                rect.set(0f, 0f, body, h)
+                path.reset()
+                path.addRoundRect(rect, r, r, Path.Direction.CW)
+                val layer = c.saveLayer(0f, 0f, body, h, null)
+                fill(c, dim, p)
+                c.save()
+                c.clipRect(0f, 0f, body * f, h)
+                p.shader = LinearGradient(0f, 0f, 0f, h, mix(accent, -1, 0.32f), accent, Shader.TileMode.CLAMP)
+                p.style = Paint.Style.FILL
+                c.drawPath(path, p)
+                p.shader = null
+                c.restore()
+                c.save()
+                c.clipPath(path)
+                p.style = Paint.Style.FILL
+                p.color = 0x26FFFFFF
+                rect.set(0f, 0f, body, h * 0.46f)
+                c.drawRect(rect, p)
+                c.restore()
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = d * 0.8f
+                p.color = (ink and 0x00FFFFFF) or 0x40000000
+                rect.set(d * 0.4f, d * 0.4f, body - d * 0.4f, h - d * 0.4f)
+                c.drawRoundRect(rect, r, r, p)
+                p.style = Paint.Style.FILL
+                p.color = accent
+                if (inNum) number(c, lv, body / 2f, h / 2f, h * 0.86f, body * 0.8f, 0f, 0f, body * f, h, colored, ink, p)
+                c.restoreToCount(layer)
+                cap(c, body, d, h, dim, p)
+            }
+            26 -> { // knob: a thin track with a round knob at the level
+                val trackH = h * 0.34f
+                val top = (h - trackH) / 2f
+                val kr = h * 0.42f
+                val x0 = kr
+                val x1 = w - kr
+                val kx = x0 + (x1 - x0) * f
+                p.color = dim
+                rect.set(0f, top, w, top + trackH)
+                c.drawRoundRect(rect, trackH, trackH, p)
+                p.color = accent
+                rect.set(0f, top, kx, top + trackH)
+                c.drawRoundRect(rect, trackH, trackH, p)
+                p.color = 0x33000000
+                c.drawCircle(kx, h / 2f + d * 0.4f, kr, p)
+                p.color = if (colored) -1 else ink
+                c.drawCircle(kx, h / 2f, kr - d * 0.4f, p)
+                p.color = accent
+                c.drawCircle(kx, h / 2f, kr * 0.38f, p)
+            }
+            27 -> for (i in 0 until 10) { // ten ticks, like a volume scale
+                p.color = if (lv > i * 10) accent else dim
+                val tx = i * 2.2f * d
+                val up = h * (0.46f + 0.054f * i)
+                rect.set(tx, h - up, tx + 1.5f * d, h)
+                c.drawRoundRect(rect, d * 0.75f, d * 0.75f, p)
+            }
+            28 -> { // a drop filling from the bottom
+                path.reset()
+                path.moveTo(w / 2f, 0f)
+                path.cubicTo(w * 0.5f, h * 0.18f, 0f, h * 0.42f, 0f, h * 0.68f)
+                path.cubicTo(0f, h * 0.88f, w * 0.22f, h, w / 2f, h)
+                path.cubicTo(w * 0.78f, h, w, h * 0.88f, w, h * 0.68f)
+                path.cubicTo(w, h * 0.42f, w * 0.5f, h * 0.18f, w / 2f, 0f)
+                path.close()
+                val t = h - h * f
+                val layer = c.saveLayer(0f, 0f, w, h, null)
+                fill(c, dim, p)
+                c.save()
+                c.clipRect(0f, t, w, h)
+                p.shader = LinearGradient(0f, t, 0f, h, mix(accent, -1, 0.28f), accent, Shader.TileMode.CLAMP)
+                c.drawPath(path, p)
+                p.shader = null
+                c.restore()
+                p.color = accent
+                if (inNum) number(c, lv, w / 2f, h * 0.66f, h * 0.5f, w * 0.86f, 0f, t, w, h, colored, ink, p)
+                c.restoreToCount(layer)
+            }
+            29 -> { // heart filling from the bottom
+                path.reset()
+                path.moveTo(w / 2f, h * 0.3f)
+                path.cubicTo(w * 0.42f, h * 0.05f, 0f, 0f, 0f, h * 0.34f)
+                path.cubicTo(0f, h * 0.62f, w * 0.42f, h * 0.8f, w / 2f, h)
+                path.cubicTo(w * 0.58f, h * 0.8f, w, h * 0.62f, w, h * 0.34f)
+                path.cubicTo(w, 0f, w * 0.58f, h * 0.05f, w / 2f, h * 0.3f)
+                path.close()
+                val t = h - h * f
+                val layer = c.saveLayer(0f, 0f, w, h, null)
+                fill(c, dim, p)
+                c.save()
+                c.clipRect(0f, t, w, h)
+                p.shader = LinearGradient(0f, t, 0f, h, mix(accent, -1, 0.25f), accent, Shader.TileMode.CLAMP)
+                c.drawPath(path, p)
+                p.shader = null
+                c.restore()
+                p.color = accent
+                if (inNum) number(c, lv, w / 2f, h * 0.46f, h * 0.46f, w * 0.7f, 0f, t, w, h, colored, ink, p)
+                c.restoreToCount(layer)
+            }
+            30 -> { // five-point star filling from the bottom
+                path.reset()
+                val R = h / 2f
+                for (i in 0 until 10) {
+                    val r = if (i % 2 == 0) R else R * 0.45f
+                    val a = Math.toRadians(i * 36.0 - 90.0)
+                    val px = w / 2f + r * Math.cos(a).toFloat()
+                    val py = h * 0.53f + r * Math.sin(a).toFloat()
+                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                path.close()
+                val t = h - h * f
+                fill(c, dim, p)
+                c.save()
+                c.clipRect(0f, t, w, h)
+                p.shader = LinearGradient(0f, t, 0f, h, mix(accent, -1, 0.25f), accent, Shader.TileMode.CLAMP)
+                c.drawPath(path, p)
+                p.shader = null
+                c.restore()
+            }
+            31 -> { // an eye: the almond fills left to right, the pupil is cut out
+                val layer = c.saveLayer(0f, 0f, w, h, null)
+                path.reset()
+                path.moveTo(0f, h / 2f)
+                path.quadTo(w / 2f, -h / 2f, w, h / 2f)
+                path.quadTo(w / 2f, h * 1.5f, 0f, h / 2f)
+                path.close()
+                fill(c, dim, p)
+                c.save()
+                c.clipRect(0f, 0f, w * f, h)
+                fill(c, accent, p)
+                c.restore()
+                p.color = ink
+                c.drawCircle(w / 2f, h / 2f, h * 0.27f, p)
+                p.xfermode = clear
+                c.drawCircle(w / 2f, h / 2f, h * 0.12f, p)
+                p.xfermode = null
+                c.restoreToCount(layer)
+            }
+            32 -> { // Pac-Man eats the dots, the level is what is left
+                rect.set(0f, 0f, h, h)
+                p.style = Paint.Style.FILL
+                p.color = accent
+                c.drawArc(rect, 35f, 290f, true, p)
+                for (i in 0 until 4) {
+                    p.color = if (lv > (3 - i) * 25) accent else dim
+                    c.drawCircle(h + 2.5f * d + i * 3.8f * d, h / 2f, 1.3f * d, p)
+                }
+            }
             14 -> {
                 if (percent) text(c, lv.toString(), w / 2f, h * 0.37f, h * 0.76f, ink, Paint.Align.CENTER, p, w)
                 p.color = dim
@@ -345,6 +511,12 @@ object BatteryArt {
         text(c, lv.toString(), cx, cy, size, onFill, Paint.Align.CENTER, p, maxW)
         p.xfermode = null
         c.restore()
+    }
+
+    /** [a] moved [t] of the way towards [b]; the alpha of [a] stays. */
+    private fun mix(a: Int, b: Int, t: Float): Int {
+        fun ch(sh: Int) = ((a shr sh and 255) + ((b shr sh and 255) - (a shr sh and 255)) * t).toInt().coerceIn(0, 255)
+        return (a and 0xFF000000.toInt()) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
     }
 
     private fun light(c: Int) = (c shr 16 and 255) * 299 + (c shr 8 and 255) * 587 + (c and 255) * 114 > 128000
