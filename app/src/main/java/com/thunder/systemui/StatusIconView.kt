@@ -23,7 +23,7 @@ internal class StatusIconView(ctx: Context, private val mobile: Boolean) : View(
 
     override fun onDraw(c: Canvas) {
         sim2?.let {
-            SignalArt.drawStacked(c, level, it, width.toFloat(), height.toFloat(), color, dimEmpty, paint)
+            SignalArt.drawStacked(c, style, level, it, width.toFloat(), height.toFloat(), color, dimEmpty, paint)
             return
         }
         SignalArt.draw(c, style, mobile, level, width.toFloat(), height.toFloat(), color, dimEmpty, paint)

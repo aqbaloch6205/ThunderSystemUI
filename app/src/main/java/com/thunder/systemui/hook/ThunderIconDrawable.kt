@@ -41,7 +41,7 @@ class ThunderIconDrawable(
         when (stack?.let { DualSim.role(this, it) } ?: DualSim.SINGLE) {
             DualSim.PRIMARY -> {
                 val (one, two) = DualSim.levels(stack!!)
-                SignalArt.drawStacked(canvas, one, two, w, h, color, dimEmpty, paint)
+                SignalArt.drawStacked(canvas, style, one, two, w, h, color, dimEmpty, paint)
             }
             DualSim.SINGLE -> SignalArt.draw(canvas, style, mobile, level, w, h, color, dimEmpty, paint)
         }

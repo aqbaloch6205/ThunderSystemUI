@@ -129,25 +129,36 @@ object SignalArt {
         }
     }
 
-    /** Dual SIM in one icon: SIM 1 as bars on top, SIM 2 as a row of blocks below. */
-    fun drawStacked(c: Canvas, sim1: Int, sim2: Int, w: Float, h: Float, color: Int, dimEmpty: Boolean, p: Paint) {
+    /** Dual SIM in one icon: SIM 1 in the picked style on top, SIM 2 as a row of small marks of the same family. */
+    fun drawStacked(c: Canvas, style: Int, sim1: Int, sim2: Int, w: Float, h: Float, color: Int, dimEmpty: Boolean, p: Paint) {
+        draw(c, style, true, sim1, w, h * 0.68f, color, dimEmpty, p)
         val off = (color and 0x00FFFFFF) or ((((color ushr 24) * 0.32f).toInt()) shl 24)
-        p.isAntiAlias = true
         p.style = Paint.Style.FILL
         val bw = w * 0.19f
         val gap = (w - bw * LEVELS) / (LEVELS - 1)
-        val top = h * 0.68f
+        val top = h * 0.78f
+        val half = (h - top) / 2f
         for (i in 0 until LEVELS) {
+            val lit = i < sim2
+            if (!lit && !dimEmpty) continue
+            p.color = if (lit) color else off
             val x = i * (bw + gap)
-            if (i < sim1 || dimEmpty) {
-                p.color = if (i < sim1) color else off
-                rect.set(x, top - top * (0.40f + 0.60f * i / (LEVELS - 1)), x + bw, top)
-                c.drawRoundRect(rect, bw * 0.3f, bw * 0.3f, p)
-            }
-            if (i < sim2 || dimEmpty) {
-                p.color = if (i < sim2) color else off
-                rect.set(x, h * 0.80f, x + bw, h)
-                c.drawRoundRect(rect, h * 0.08f, h * 0.08f, p)
+            val cx = x + bw / 2f
+            when (style) {
+                4, 5, 8, 16, 17 -> c.drawCircle(cx, top + half, half, p)    // round styles
+                9, 11, 13, 19, 20 -> {                                       // Thunder family, slant, diamonds
+                    path.reset()
+                    path.moveTo(x + bw * 0.35f, top)
+                    path.lineTo(x + bw, top)
+                    path.lineTo(x + bw * 0.65f, h)
+                    path.lineTo(x, h)
+                    path.close()
+                    c.drawPath(path, p)
+                }
+                else -> {
+                    rect.set(x, top, x + bw, h)
+                    c.drawRoundRect(rect, half * 0.8f, half * 0.8f, p)
+                }
             }
         }
     }

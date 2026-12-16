@@ -46,6 +46,7 @@ class StatusBarActivity : Activity() {
     private lateinit var pBattery: BatteryPill
     private lateinit var pClock: TextView
     private lateinit var demoNote: TextView
+    private var dualIcon: StatusIconView? = null
     private lateinit var applyBox: View
     private val tiles = ArrayList<StyleTile>()
 
@@ -111,7 +112,10 @@ class StatusBarActivity : Activity() {
             isVerticalScrollBarEnabled = false
             addView(col)
         }
-        page.addView(scroll, LinearLayout.LayoutParams(full, 0, 1f))
+        // own box: the glass Segment switches clipChildren off on its parents, the list would draw over the preview
+        val viewport = FrameLayout(this)
+        viewport.addView(scroll, FrameLayout.LayoutParams(full, full))
+        page.addView(viewport, LinearLayout.LayoutParams(full, 0, 1f))
 
         applyBox = applyCard()
         col.addView(applyBox, LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
@@ -231,6 +235,7 @@ class StatusBarActivity : Activity() {
         previewBar.setBackgroundColor(bg)
         pClock.setTextColor(fg)
         pSignal.style = signalStyle
+        dualIcon?.style = signalStyle
         pSignal.sim2 = if (stacked) (pSignal.sim2 ?: 2) else null
         demoNote.visibility = if (stacked && !twoSims()) View.VISIBLE else View.GONE
         pWifi.style = wifiStyle
@@ -390,10 +395,12 @@ class StatusBarActivity : Activity() {
             setPadding(dp(20), dp(16), dp(20), dp(16))
         }
         val icon = StatusIconView(this, true).apply {
+            style = signalStyle
             color = pal.text
             level = 3
             sim2 = 2
         }
+        dualIcon = icon
         box.addView(icon, LinearLayout.LayoutParams(dp(30), dp(21)).apply { rightMargin = dp(14) })
         val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         text.addView(TextView(this).apply {
@@ -403,7 +410,7 @@ class StatusBarActivity : Activity() {
             setTextColor(pal.text)
         })
         text.addView(TextView(this).apply {
-            this.text = "SIM 1 bars on top, SIM 2 below. Replaces the signal style while two SIMs are on."
+            this.text = "SIM 1 in your signal style on top, SIM 2 below, while two SIMs are on."
             textSize = 12.5f
             setTextColor(pal.sub)
             setPadding(0, dp(2), 0, 0)
