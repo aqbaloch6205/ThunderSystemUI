@@ -280,7 +280,7 @@ class StatusBarActivity : Activity() {
             p.textAlign = Paint.Align.CENTER
             p.textSize = dp(12).toFloat() * (resources.configuration.fontScale.coerceAtMost(1.2f))
             p.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            c.drawText(SignalArt.name(style), w / 2f, h - dp(14).toFloat(), p)
+            c.drawText(SignalArt.name(style, mobile), w / 2f, h - dp(14).toFloat(), p)
         }
     }
 

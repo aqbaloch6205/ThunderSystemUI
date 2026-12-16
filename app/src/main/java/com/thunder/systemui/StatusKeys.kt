@@ -8,8 +8,8 @@ import android.provider.Settings
  * Same pattern as the unlock style keys of Thunder Styles.
  */
 object StatusKeys {
-    const val SIGNAL_STYLE = "thunder_sb_signal_style"   // 0 Stock, 1 Bars, 2 Wedge, 3 Fan, 4 Dots
-    const val WIFI_STYLE = "thunder_sb_wifi_style"       // same ids
+    const val SIGNAL_STYLE = "thunder_sb_signal_style"   // 0 Stock, 1 iOS, 2 One UI, 3 HyperOS, 4 Dots, 5 Nothing
+    const val WIFI_STYLE = "thunder_sb_wifi_style"       // 0 Stock, 1 iOS, 2 Pixel, 3 One UI, 4 HyperOS, 5 Nothing
     const val DIM_EMPTY = "thunder_sb_dim_empty"         // 0 / 1, default 1
 
     fun int(cr: ContentResolver, key: String, def: Int): Int =

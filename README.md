@@ -9,13 +9,13 @@ First target: **signal and Wi-Fi icons**. More status bar items follow the same 
 
 ## Page
 Preview (status bar mock with a moving signal, Dark / Light switch), **Signal icon** and **Wi-Fi icon** tiles
-(Stock, Bars, Wedge, Fan, Dots), **Show empty levels** switch. Same glass controls as Styles / Lock Styles
+(each has its own list, see below), **Show empty levels** switch. Same glass controls as Styles / Lock Styles
 (`Controls.kt`, `GlassControls.kt`, `Liquid.kt` are copies, keep in sync).
 
 | Key (Settings.System) | Meaning |
 |---|---|
-| `thunder_sb_signal_style` | 0 Stock, 1 Bars, 2 Wedge, 3 Fan, 4 Dots |
-| `thunder_sb_wifi_style` | same ids |
+| `thunder_sb_signal_style` | 0 Stock (AOSP wedge), 1 iOS, 2 One UI, 3 HyperOS, 4 Dots, 5 Nothing |
+| `thunder_sb_wifi_style` | 0 Stock (AOSP fan), 1 iOS, 2 Pixel, 3 One UI, 4 HyperOS, 5 Nothing |
 | `thunder_sb_dim_empty` | 1 = unused levels faded (default), 0 = not drawn |
 
 Stock (0) means SystemUI is untouched. Needs `WRITE_SETTINGS`: platform key, or on a test install the page opens
