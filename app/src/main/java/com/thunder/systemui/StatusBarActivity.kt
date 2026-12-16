@@ -140,6 +140,8 @@ class StatusBarActivity : Activity() {
         pinCard = toggleCard("Percentage inside battery", batteryPin, StatusKeys.BATTERY_PIN) { batteryPin = it }
         batteryPage.addView(pinCard, LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
         batteryPage.addView(batteryGrid(), LinearLayout.LayoutParams(full, wrap))
+        batteryPage.addView(batteryEditor(this, pal) { applyPreview(); pBattery.requestLayout(); pBattery.invalidate() },
+            LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         val grids = listOf(signalPage, styleGrid(mobile = false), batteryPage)
         grids.forEachIndexed { i, g ->
             g.visibility = if (i == tab) View.VISIBLE else View.GONE

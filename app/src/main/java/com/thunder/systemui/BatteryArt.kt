@@ -16,6 +16,9 @@ object BatteryArt {
     const val STOCK = 0
     const val THUNDER = 1 // default
     const val HEIGHT = 16f // dp, the whole box; only the upright battery uses all of it
+    @Volatile var custom = BatteryCustom()
+    private val scale get() = custom.size / 100f
+    val height get() = HEIGHT * scale
     private const val BODY = 13f
 
     private val NAMES = arrayOf("Stock", "Thunder", "iOS", "One UI", "Ring", "Vertical", "HyperOS", "Text", "Dots", "Blocks", "Classic", "Glow Pill", "Squircle", "Hexagon", "Underline", "Segments", "Slant", "Gauge", "Stairs", "Tag", "Liquid", "Orb", "Dot Ring", "Strike", "Bracket")
@@ -60,34 +63,40 @@ object BatteryArt {
     }
 
     /** Width in dp the icon needs. */
-    fun width(style: Int, charging: Boolean, percent: Boolean, pin: Boolean = true, fast: Boolean = false): Float =
+    fun width(style: Int, charging: Boolean, percent: Boolean, pin: Boolean = true, fast: Boolean = false): Float = baseWidth(style, charging, percent, pin, fast) * scale
+
+    private fun baseWidth(style: Int, charging: Boolean, percent: Boolean, pin: Boolean, fast: Boolean): Float =
         (if (outside(style, percent, pin)) 19f else 0f) + bodyWidth(style, percent, pin) + badge(style, charging, fast)
 
     /** Draws into (0,0)-(width(..) * d, HEIGHT * d); [d] = pixels per dp, [level] 0..100. */
-    fun draw(c: Canvas, style: Int, level: Int, charging: Boolean, saver: Boolean, percent: Boolean, d: Float, color: Int, p: Paint, pin: Boolean = true, fast: Boolean = false) {
+    fun draw(c: Canvas, style: Int, level: Int, charging: Boolean, saver: Boolean, percent: Boolean, dp: Float, color: Int, p: Paint, pin: Boolean = true, fast: Boolean = false) {
         val lv = level.coerceIn(0, 100)
+        val cu = custom
+        val d = dp * cu.size / 100f
+        fun or(v: Int, def: Int) = if (v != 0) v else def
+        val ink = or(cu.text, color)
         val h = (if (style == 5) HEIGHT else BODY) * d
         val f = lv / 100f
         val darkIcons = !light(color) // dark icons: the bar behind them is bright
         val accent = when {
-            charging -> if (darkIcons) 0xFF1FA85A.toInt() else 0xFF3DDC84.toInt()
-            saver -> YELLOW
-            lv <= 20 -> if (darkIcons) 0xFFE53935.toInt() else 0xFFFF5252.toInt()
-            else -> color
+            charging -> or(cu.charge, if (darkIcons) 0xFF1FA85A.toInt() else 0xFF3DDC84.toInt())
+            saver -> or(cu.saver, YELLOW)
+            lv <= cu.lowAt -> or(cu.low, if (darkIcons) 0xFFE53935.toInt() else 0xFFFF5252.toInt())
+            else -> or(cu.fill, color)
         }
         val colored = accent != color
-        val dim = (color and 0x00FFFFFF) or (if (darkIcons) 0x45000000 else 0x4D000000)
+        val dim = or(cu.empty, (color and 0x00FFFFFF) or (if (darkIcons) 0x45000000 else 0x4D000000))
         p.reset()
         p.isAntiAlias = true
         p.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         // nothing is ever painted outside the width and height that were measured
         c.save()
-        c.clipRect(0f, 0f, width(style, charging, percent, pin, fast) * d, HEIGHT * d)
+        c.clipRect(0f, 0f, baseWidth(style, charging, percent, pin, fast) * d, HEIGHT * d)
         c.translate(0f, (HEIGHT * d - h) / 2f)
         var x = 0f
         val out = outside(style, percent, pin)
         if (out) {
-            text(c, lv.toString(), 17f * d, h / 2f, BODY * d * 0.8f, color, Paint.Align.RIGHT, p, 17f * d)
+            text(c, lv.toString(), 17f * d, h / 2f, BODY * d * 0.8f, ink, Paint.Align.RIGHT, p, 17f * d)
             x = 19f * d
         }
         val inNum = percent && !out
@@ -102,7 +111,7 @@ object BatteryArt {
                 c.clipRect(0f, h - h * f, w, h)
                 fill(c, accent, p)
                 c.restore()
-                if (percent) text(c, lv.toString(), 9.8f * d, h / 2f, h * 0.8f, color, Paint.Align.LEFT, p, w - 9.8f * d)
+                if (percent) text(c, lv.toString(), 9.8f * d, h / 2f, h * 0.8f, ink, Paint.Align.LEFT, p, w - 9.8f * d)
             }
             4, 17 -> { // ring, or an open gauge
                 val sw = h * 0.14f
@@ -117,7 +126,7 @@ object BatteryArt {
                 p.color = accent
                 c.drawArc(rect, start, sweep * f, false, p)
                 p.style = Paint.Style.FILL
-                if (percent) text(c, lv.toString(), h / 2f, h / 2f, h * 0.5f, color, Paint.Align.CENTER, p, h * 0.64f)
+                if (percent) text(c, lv.toString(), h / 2f, h / 2f, h * 0.5f, ink, Paint.Align.CENTER, p, h * 0.64f)
             }
             5 -> if (inNum) {
                 val top = 2f * d
@@ -134,7 +143,7 @@ object BatteryArt {
                 p.color = accent
                 c.drawRoundRect(rect, 2.6f * d, 2.6f * d, p)
                 c.restore()
-                number(c, lv, w / 2f, (top + h) / 2f, 8.6f * d, w - 1.6f * d, 0f, fillTop, w, h, colored, color, p)
+                number(c, lv, w / 2f, (top + h) / 2f, 8.6f * d, w - 1.6f * d, 0f, fillTop, w, h, colored, ink, p)
                 c.restoreToCount(layer)
             } else { // upright battery: cap on top, outline, fill from the bottom
                 p.color = dim
@@ -151,7 +160,7 @@ object BatteryArt {
                 rect.set(1.7f * d, bottom - (bottom - top) * f, w - 1.7f * d, bottom)
                 c.drawRoundRect(rect, d * 0.7f, d * 0.7f, p)
             }
-            6 -> if (inNum) pill(c, lv, f, w - 3f * d, h * 0.22f, h, dim, accent, colored, color, true, p).also { cap(c, w - 3f * d, d, h, dim, p) }
+            6 -> if (inNum) pill(c, lv, f, w - 3f * d, h * 0.22f, h, dim, accent, colored, ink, true, p).also { cap(c, w - 3f * d, d, h, dim, p) }
             else {
                 val body = w - 3f * d
                 p.style = Paint.Style.STROKE
@@ -175,7 +184,7 @@ object BatteryArt {
                 rect.set(i * 4.1f * d, h * 0.14f, i * 4.1f * d + 3.2f * d, h * 0.86f)
                 c.drawRoundRect(rect, d, d, p)
             }
-            11 -> pill(c, lv, f, w, h / 2f, h, dim, accent, colored, color, inNum, p)
+            11 -> pill(c, lv, f, w, h / 2f, h, dim, accent, colored, ink, inNum, p)
             12, 13, 16, 19 -> {
                 shape(style, w, h)
                 val layer = c.saveLayer(0f, 0f, w, h, null)
@@ -184,7 +193,7 @@ object BatteryArt {
                 c.clipRect(0f, 0f, w * f, h)
                 fill(c, accent, p)
                 c.restore()
-                if (inNum) number(c, lv, w / 2f, h / 2f, h * 0.86f, w * 0.7f, 0f, 0f, w * f, h, colored, color, p)
+                if (inNum) number(c, lv, w / 2f, h / 2f, h * 0.86f, w * 0.7f, 0f, 0f, w * f, h, colored, ink, p)
                 c.restoreToCount(layer)
             }
             20 -> { // capsule with a wavy liquid surface
@@ -204,7 +213,7 @@ object BatteryArt {
                 path.lineTo(0f, h)
                 path.close()
                 fill(c, accent, p)
-                if (inNum) number(c, lv, w / 2f, h / 2f, h * 0.86f, w * 0.7f, 0f, 0f, e, h, colored, color, p)
+                if (inNum) number(c, lv, w / 2f, h / 2f, h * 0.86f, w * 0.7f, 0f, 0f, e, h, colored, ink, p)
                 c.restoreToCount(layer)
             }
             21 -> { // disc filling from the bottom
@@ -217,7 +226,7 @@ object BatteryArt {
                 p.color = accent
                 c.drawCircle(w / 2f, h / 2f, h / 2f, p)
                 c.restore()
-                if (percent) number(c, lv, w / 2f, h / 2f, h * 0.58f, w * 0.78f, 0f, t, w, h, colored, color, p)
+                if (percent) number(c, lv, w / 2f, h / 2f, h * 0.58f, w * 0.78f, 0f, t, w, h, colored, ink, p)
                 c.restoreToCount(layer)
             }
             22 -> { // twelve dots around the number
@@ -226,7 +235,7 @@ object BatteryArt {
                     p.color = if (lv > i * 100 / 12) accent else dim
                     c.drawCircle(w / 2f + (w / 2f - d) * Math.cos(a).toFloat(), h / 2f + (h / 2f - d) * Math.sin(a).toFloat(), d * 0.95f, p)
                 }
-                if (percent) text(c, lv.toString(), w / 2f, h / 2f, h * 0.44f, color, Paint.Align.CENTER, p, w * 0.6f)
+                if (percent) text(c, lv.toString(), w / 2f, h / 2f, h * 0.44f, ink, Paint.Align.CENTER, p, w * 0.6f)
             }
             23 -> for (i in 0 until 5) { // five slanted strokes
                 val l = i * 4.4f * d
@@ -252,10 +261,10 @@ object BatteryArt {
                 c.clipRect(0f, h - h * f, w, h)
                 brackets(accent)
                 c.restore()
-                if (percent) text(c, lv.toString(), w / 2f, h / 2f, h * 0.72f, color, Paint.Align.CENTER, p, w - 6f * d)
+                if (percent) text(c, lv.toString(), w / 2f, h / 2f, h * 0.72f, ink, Paint.Align.CENTER, p, w - 6f * d)
             }
             14 -> {
-                if (percent) text(c, lv.toString(), w / 2f, h * 0.37f, h * 0.76f, color, Paint.Align.CENTER, p, w)
+                if (percent) text(c, lv.toString(), w / 2f, h * 0.37f, h * 0.76f, ink, Paint.Align.CENTER, p, w)
                 p.color = dim
                 rect.set(0f, h * 0.8f, w, h)
                 c.drawRoundRect(rect, d, d, p)
@@ -279,7 +288,7 @@ object BatteryArt {
             else -> { // Stock preview, iOS, One UI, Classic
                 val body = if (style == 3) w else w - (if (style == 10) h / 6f else 3f * d)
                 val r = when (style) { 3 -> h / 2f; 10 -> h * 0.4f; else -> h * 0.3f }
-                pill(c, lv, f, body, r, h, dim, accent, colored, color, inNum, p)
+                pill(c, lv, f, body, r, h, dim, accent, colored, ink, inNum, p)
                 if (style == 10) {
                     p.color = dim
                     rect.set(body + h * 0.056f, h * 0.292f, w, h * 0.708f)
@@ -292,12 +301,12 @@ object BatteryArt {
             val bx = x + w + 1.2f * d
             if (fast && style != THUNDER) { // two bolts = fast charging
                 bolt(bx, h * 0.12f, 5f * d, h * 0.76f)
-                fill(c, color, p)
+                fill(c, or(cu.charge, color), p)
                 bolt(bx + 3.4f * d, h * 0.12f, 5f * d, h * 0.76f)
-                fill(c, color, p)
+                fill(c, or(cu.charge, color), p)
             } else {
                 bolt(bx, h * 0.12f, (if (fast) 4.6f else 5.4f) * d, h * 0.76f)
-                fill(c, color, p)
+                fill(c, or(cu.charge, color), p)
             }
         }
         c.restore()

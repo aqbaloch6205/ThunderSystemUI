@@ -67,6 +67,7 @@ internal class BatteryIconView private constructor(ctx: Context, private val ori
         style = int(StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER)
         percent = int(StatusKeys.BATTERY_PERCENT, 1) != 0
         pin = int(StatusKeys.BATTERY_PIN, 1) != 0
+        BatteryArt.custom = com.thunder.systemui.BatteryCustom.load(context.contentResolver)
         val ours = style in 1 until BatteryArt.count
         visibility = if (ours) VISIBLE else GONE
         original.visibility = if (ours) GONE else VISIBLE
@@ -76,7 +77,7 @@ internal class BatteryIconView private constructor(ctx: Context, private val ori
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        for (k in listOf(StatusKeys.BATTERY_STYLE, StatusKeys.BATTERY_PERCENT, StatusKeys.BATTERY_PIN)) {
+        for (k in listOf(StatusKeys.BATTERY_STYLE, StatusKeys.BATTERY_PERCENT, StatusKeys.BATTERY_PIN, com.thunder.systemui.BatteryCustom.KEY)) {
             context.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, settings)
         }
         // sticky broadcast: the current state comes back at once
@@ -96,7 +97,7 @@ internal class BatteryIconView private constructor(ctx: Context, private val ori
         val d = resources.displayMetrics.density
         setMeasuredDimension(
             (BatteryArt.width(style, charging, percent, pin, fast) * d).toInt(),
-            resolveSize((BatteryArt.HEIGHT * d).toInt(), heightMeasureSpec)
+            resolveSize((BatteryArt.height * d).toInt(), heightMeasureSpec)
         )
     }
 
@@ -104,7 +105,7 @@ internal class BatteryIconView private constructor(ctx: Context, private val ori
         val d = resources.displayMetrics.density
         val saver = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
         c.save()
-        c.translate(0f, (height - BatteryArt.HEIGHT * d) / 2f)
+        c.translate(0f, (height - BatteryArt.height * d) / 2f)
         BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, pin, fast)
         c.restore()
     }

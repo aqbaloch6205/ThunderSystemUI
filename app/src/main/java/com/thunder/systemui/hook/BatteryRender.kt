@@ -40,7 +40,7 @@ internal object BatteryRender {
         val settings = object : ContentObserver(handler) {
             override fun onChange(selfChange: Boolean) { load(ctx); redraw(ctx) }
         }
-        for (k in listOf(StatusKeys.BATTERY_STYLE, StatusKeys.BATTERY_PERCENT, StatusKeys.BATTERY_PIN)) {
+        for (k in listOf(StatusKeys.BATTERY_STYLE, StatusKeys.BATTERY_PERCENT, StatusKeys.BATTERY_PIN, com.thunder.systemui.BatteryCustom.KEY)) {
             ctx.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, settings)
         }
         val receiver = object : BroadcastReceiver() {
@@ -56,6 +56,7 @@ internal object BatteryRender {
 
     private fun load(ctx: Context) {
         fun int(k: String, def: Int) = try { Settings.System.getInt(ctx.contentResolver, k, def) } catch (_: Throwable) { def }
+        BatteryArt.custom = com.thunder.systemui.BatteryCustom.load(ctx.contentResolver)
         style = int(StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER)
         percent = int(StatusKeys.BATTERY_PERCENT, 1) != 0
         pin = int(StatusKeys.BATTERY_PIN, 1) != 0
@@ -113,7 +114,7 @@ internal object BatteryRender {
                 val need = BatteryArt.width(style, charging, percent, pin, fast) * d
                 val k = if (have > 0 && need > have) have / need else 1f
                 android.util.Log.d("ThunderBattery", "need=$need have=$have")
-                c.translate(0f, ((a[4] as Int) - BatteryArt.HEIGHT * d * k) / 2f)
+                c.translate(0f, ((a[4] as Int) - BatteryArt.height * d * k) / 2f)
                 c.scale(k, k)
                 BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, pin, fast)
                 c.restore()
