@@ -105,6 +105,8 @@ internal object BatteryRender {
             // the ROM only uses bw:bh as a ratio and fits it into its 13dp high slot, so report the
             // 13dp body (16dp for the upright battery, which is taller) to get the preview's size
             "bh" -> if (ours) (if (style == 5) BatteryArt.HEIGHT else 13f) * d else null
+            // size for the patched BatteryMeasurePolicy, which makes the slot this much taller
+            "bs" -> if (ours) BatteryArt.custom.size / 100f else null
             "bdraw" -> if (!ours) null else {
                 val c = a[2] as Canvas
                 val saver = ctx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
@@ -112,7 +114,11 @@ internal object BatteryRender {
                 // the ROM can give less room than "bw" asked for: shrink to fit instead of being cut off
                 val have = a[3] as Int
                 val need = BatteryArt.width(style, charging, percent, pin, fast) * d
-                val k = if (have > 0 && need > have) have / need else 1f
+                // without that patch the slot stays 13dp high: shrink rather than let the ROM cut it
+                val body = (if (style == 5) BatteryArt.height else 13f * BatteryArt.custom.size / 100f) * d
+                var k = if (have > 0 && need > have + 1) have / need else 1f
+                val room = a[4] as Int
+                if (room > 0 && body > room + 1) k = minOf(k, room / body)
                 android.util.Log.d("ThunderBattery", "need=$need have=$have")
                 c.translate(0f, ((a[4] as Int) - BatteryArt.height * d * k) / 2f)
                 c.scale(k, k)
