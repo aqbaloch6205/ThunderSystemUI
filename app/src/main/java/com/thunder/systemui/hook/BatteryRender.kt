@@ -25,6 +25,7 @@ internal object BatteryRender {
     private var pin = true
     private var level = 100
     private var charging = false
+    private var fast = false
     private var color = 0xFFFFFFFF.toInt()
 
     @Synchronized
@@ -63,6 +64,14 @@ internal object BatteryRender {
         val s = i.getIntExtra(BatteryManager.EXTRA_STATUS, 0)
         charging = s == BatteryManager.BATTERY_STATUS_CHARGING ||
             (s == BatteryManager.BATTERY_STATUS_FULL && i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0)
+        fast = charging && isFast(i)
+    }
+
+    /** 15 W or more, from the charger limits the system reports (microamps, microvolts). */
+    fun isFast(i: Intent): Boolean {
+        val ua = i.getIntExtra("max_charging_current", 0)
+        val uv = i.getIntExtra("max_charging_voltage", 0).let { if (it > 0) it else 5_000_000 }
+        return ua / 1000L * (uv / 1000L) >= 15_000_000L
     }
 
     /** ThunderRenderer.bump() makes the Compose battery measure and draw again. */
@@ -81,17 +90,19 @@ internal object BatteryRender {
         return when (a[0]) {
             "btint" -> {
                 val c = a[2] as Int
-                if (c != color) { color = c; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
+                // the ROM tints its battery green while charging: our number and bolt follow only black/white tints
+                val rgb = intArrayOf(c shr 16 and 255, c shr 8 and 255, c and 255)
+                if (rgb.max() - rgb.min() < 60 && c != color) { color = c; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
                 null
             }
-            "bw" -> if (ours) BatteryArt.width(style, charging, percent, pin) * d else null
+            "bw" -> if (ours) BatteryArt.width(style, charging, percent, pin, fast) * d else null
             "bh" -> if (ours) BatteryArt.HEIGHT * d else null
             "bdraw" -> if (!ours) null else {
                 val c = a[2] as Canvas
                 val saver = ctx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
                 c.save()
                 c.translate(0f, ((a[4] as Int) - BatteryArt.HEIGHT * d) / 2f)
-                BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, green, pin)
+                BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, green, pin, fast)
                 c.restore()
                 true
             }

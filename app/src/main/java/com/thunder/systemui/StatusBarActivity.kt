@@ -69,6 +69,7 @@ class StatusBarActivity : Activity() {
             charge = if (charge <= 10) 100 else charge - 10
             pBattery.level = charge
             pBattery.charging = (step / 8) % 2 == 1
+            pBattery.fast = (step / 16) % 2 == 1
             step++
             handler.postDelayed(this, 750)
         }

@@ -15,13 +15,13 @@ import android.graphics.Typeface
 object BatteryArt {
     const val STOCK = 0
     const val THUNDER = 1 // default
-    const val HEIGHT = 12.3f // dp
+    const val HEIGHT = 13.5f // dp
 
     private val NAMES = arrayOf("Stock", "Thunder", "iOS", "One UI", "Ring", "Vertical", "HyperOS", "Text", "Dots", "Blocks", "Classic", "Glow Pill", "Squircle", "Hexagon", "Underline", "Segments", "Slant", "Gauge", "Stairs", "Tag")
     val count get() = NAMES.size
     fun name(style: Int): String = NAMES.getOrElse(style) { "Stock" }
 
-    private const val GREY = 0xFF8E8E93.toInt()
+    private const val TRACK = 0x99808088.toInt()
     private const val GREEN = 0xFF30D158.toInt()
     private const val RED = 0xFFFF453A.toInt()
     private const val YELLOW = 0xFFFFC400.toInt()
@@ -31,16 +31,16 @@ object BatteryArt {
     private val clear = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
 
     /** Styles with a body that can hold the number; only these show the "Percentage inside" switch. */
-    fun canPin(style: Int) = style == 0 || style == 2 || style == 3 || style == 6 ||
+    fun canPin(style: Int) = style == 0 || style == 2 || style == 3 || style == 5 || style == 6 ||
         style in 10..13 || style == 16 || style == 19
 
     private fun outside(style: Int, percent: Boolean, pin: Boolean) = percent &&
-        (style == 5 || style == 8 || style == 9 || style == 15 || style == 18 || (!pin && canPin(style)))
+        (style == 8 || style == 9 || style == 15 || style == 18 || (!pin && canPin(style)))
 
-    private fun bodyWidth(style: Int, percent: Boolean): Float = when (style) {
+    private fun bodyWidth(style: Int, percent: Boolean, pin: Boolean): Float = when (style) {
         1 -> if (percent) 28f else 8.5f
         4, 17 -> HEIGHT
-        5 -> 8f
+        5 -> if (percent && pin) 14f else 8f
         7 -> 29f
         8 -> 22f
         9, 15 -> 20f
@@ -52,12 +52,19 @@ object BatteryArt {
         else -> 24f
     }
 
+    private fun badge(style: Int, charging: Boolean, fast: Boolean): Float = when {
+        !charging -> 0f
+        style == THUNDER -> if (fast) 6f else 0f
+        fast -> 10f
+        else -> 7f
+    }
+
     /** Width in dp the icon needs. */
-    fun width(style: Int, charging: Boolean, percent: Boolean, pin: Boolean = true): Float =
-        (if (outside(style, percent, pin)) 19f else 0f) + bodyWidth(style, percent) + (if (charging && style != THUNDER) 7f else 0f)
+    fun width(style: Int, charging: Boolean, percent: Boolean, pin: Boolean = true, fast: Boolean = false): Float =
+        (if (outside(style, percent, pin)) 19f else 0f) + bodyWidth(style, percent, pin) + badge(style, charging, fast)
 
     /** Draws into (0,0)-(width(..) * d, HEIGHT * d); [d] = pixels per dp, [level] 0..100. */
-    fun draw(c: Canvas, style: Int, level: Int, charging: Boolean, saver: Boolean, percent: Boolean, d: Float, color: Int, p: Paint, green: Boolean = true, pin: Boolean = true) {
+    fun draw(c: Canvas, style: Int, level: Int, charging: Boolean, saver: Boolean, percent: Boolean, d: Float, color: Int, p: Paint, green: Boolean = true, pin: Boolean = true, fast: Boolean = false) {
         val lv = level.coerceIn(0, 100)
         val h = HEIGHT * d
         val f = lv / 100f
@@ -70,7 +77,7 @@ object BatteryArt {
         }
         val colored = accent != color
         // a coloured fill gets a solid grey track and a white number, so it stays readable on any wallpaper
-        val dim = if (colored) GREY else (color and 0x00FFFFFF) or ((((color ushr 24) * 0.35f).toInt()) shl 24)
+        val dim = if (colored) TRACK else (color and 0x00FFFFFF) or ((((color ushr 24) * 0.35f).toInt()) shl 24)
         p.reset()
         p.isAntiAlias = true
         p.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -81,7 +88,7 @@ object BatteryArt {
             x = 19f * d
         }
         val inNum = percent && !out
-        val w = bodyWidth(style, percent) * d
+        val w = bodyWidth(style, percent, pin) * d
         c.save()
         c.translate(x, 0f)
         when (style) {
@@ -109,7 +116,24 @@ object BatteryArt {
                 p.style = Paint.Style.FILL
                 if (percent) text(c, lv.toString(), h / 2f, h / 2f, h * (if (lv == 100) 0.36f else 0.48f), color, Paint.Align.CENTER, p)
             }
-            5 -> { // upright battery: cap on top, outline, fill from the bottom
+            5 -> if (inNum) {
+                p.color = dim
+                rect.set(w * 0.3f, 0f, w * 0.7f, h * 0.13f)
+                c.drawRoundRect(rect, d * 0.6f, d * 0.6f, p)
+                val top = h * 0.1f
+                val layer = c.saveLayer(0f, top, w, h, null)
+                rect.set(0f, top, w, h)
+                c.drawRoundRect(rect, 3f * d, 3f * d, p)
+                c.save()
+                c.clipRect(0f, h - (h - top) * f, w, h)
+                p.color = accent
+                c.drawRoundRect(rect, 3f * d, 3f * d, p)
+                c.restore()
+                if (!colored) p.xfermode = clear
+                text(c, lv.toString(), w / 2f, (top + h) / 2f, h * (if (lv == 100) 0.5f else 0.68f), -1, Paint.Align.CENTER, p)
+                p.xfermode = null
+                c.restoreToCount(layer)
+            } else { // upright battery: cap on top, outline, fill from the bottom
                 p.color = dim
                 rect.set(w * 0.3f, 0f, w * 0.7f, h * 0.16f)
                 c.drawRoundRect(rect, d * 0.6f, d * 0.6f, p)
@@ -194,9 +218,17 @@ object BatteryArt {
             }
         }
         c.restore()
-        if (charging && style != THUNDER) {
-            bolt(x + w + 1.2f * d, h * 0.1f, 5.4f * d, h * 0.8f)
-            fill(c, accent, p)
+        if (charging && (style != THUNDER || fast)) {
+            val bx = x + w + 1.2f * d
+            if (fast && style != THUNDER) { // two bolts = fast charging
+                bolt(bx, h * 0.12f, 5f * d, h * 0.76f)
+                fill(c, color, p)
+                bolt(bx + 3.4f * d, h * 0.12f, 5f * d, h * 0.76f)
+                fill(c, color, p)
+            } else {
+                bolt(bx, h * 0.12f, (if (fast) 4.6f else 5.4f) * d, h * 0.76f)
+                fill(c, color, p)
+            }
         }
     }
 
@@ -218,7 +250,7 @@ object BatteryArt {
     /** White on a coloured fill, cut out of a plain one. */
     private fun number(c: Canvas, lv: Int, cx: Float, h: Float, colored: Boolean, p: Paint) {
         if (!colored) p.xfermode = clear
-        text(c, lv.toString(), cx, h / 2f, h * 0.84f, -1, Paint.Align.CENTER, p)
+        text(c, lv.toString(), cx, h / 2f, h * 0.88f, -1, Paint.Align.CENTER, p)
         p.xfermode = null
     }
 

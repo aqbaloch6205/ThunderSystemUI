@@ -30,6 +30,7 @@ internal class BatteryIconView private constructor(ctx: Context, private val ori
     private var pin = true
     private var level = 100
     private var charging = false
+    private var fast = false
     private var color = 0xFFFFFFFF.toInt()
 
     private val settings = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -55,6 +56,7 @@ internal class BatteryIconView private constructor(ctx: Context, private val ori
         val status = i.getIntExtra(BatteryManager.EXTRA_STATUS, 0)
         charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             (status == BatteryManager.BATTERY_STATUS_FULL && i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0)
+        fast = charging && BatteryRender.isFast(i)
         requestLayout()
         invalidate()
     }
@@ -95,7 +97,7 @@ internal class BatteryIconView private constructor(ctx: Context, private val ori
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val d = resources.displayMetrics.density
         setMeasuredDimension(
-            (BatteryArt.width(style, charging, percent, pin) * d).toInt(),
+            (BatteryArt.width(style, charging, percent, pin, fast) * d).toInt(),
             resolveSize((BatteryArt.HEIGHT * d).toInt(), heightMeasureSpec)
         )
     }
@@ -105,7 +107,7 @@ internal class BatteryIconView private constructor(ctx: Context, private val ori
         val saver = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
         c.save()
         c.translate(0f, (height - BatteryArt.HEIGHT * d) / 2f)
-        BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, green, pin)
+        BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, green, pin, fast)
         c.restore()
     }
 
