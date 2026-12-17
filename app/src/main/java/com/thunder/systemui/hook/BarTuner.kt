@@ -30,6 +30,27 @@ internal object BarTuner {
     fun install(root: View) {
         synchronized(seen) { if (seen.put(root, true) != null) return }
         val lock = root.javaClass.name.contains("Keyguard")
+        if (!lock) {
+            // follow the Wi-Fi / signal tint of this bar for the battery drawn inside the ROM's slot
+            val ids = listOf("wifi_signal", "mobile_signal")
+                .map { root.resources.getIdentifier(it, "id", "com.android.systemui") }.filter { it != 0 }
+            val watch = android.view.ViewTreeObserver.OnPreDrawListener {
+                for (id in ids) {
+                    val icon = root.findViewById<View>(id) as? android.widget.ImageView ?: continue
+                    val tint = icon.imageTintList ?: continue
+                    if (icon.isShown) {
+                        BatteryRender.barTint(tint.getColorForState(icon.drawableState, tint.defaultColor))
+                        break
+                    }
+                }
+                true
+            }
+            root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = v.viewTreeObserver.addOnPreDrawListener(watch)
+                override fun onViewDetachedFromWindow(v: View) = v.viewTreeObserver.removeOnPreDrawListener(watch)
+            })
+            if (root.isAttachedToWindow) root.viewTreeObserver.addOnPreDrawListener(watch)
+        }
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean, uri: Uri?) {
                 if (uri != null && PADDING_KEYS.any { uri.lastPathSegment == it }) refreshPaddings(root, lock)

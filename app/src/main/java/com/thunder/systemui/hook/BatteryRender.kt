@@ -30,6 +30,21 @@ internal object BatteryRender {
     private var fast = false
     private var tall = false // the patched SystemUI asked for "bs", so the slot can grow in height
     private var color = 0xFFFFFFFF.toInt()
+    private var barColor: Int? = null // Wi-Fi / signal tint of the home bar, the best source
+
+    /** Black, white or grey. The ROM's battery colour is green / yellow / red in some states: never use that as ink. */
+    private fun neutral(c: Int): Boolean {
+        val r = c shr 16 and 255
+        val g = c shr 8 and 255
+        val b = c and 255
+        return maxOf(r, g, b) - minOf(r, g, b) < 48
+    }
+
+    fun barTint(c: Int) {
+        if (c == barColor) return
+        barColor = c
+        app?.let { ctx -> Handler(Looper.getMainLooper()).post { redraw(ctx) } }
+    }
 
     @Synchronized
     private fun start(ctx: Context) {
@@ -94,7 +109,7 @@ internal object BatteryRender {
      * wallpaper. While the keyguard is up the other lock screen icons are white, so the battery is white too.
      */
     private fun tint(ctx: Context): Int =
-        if (ctx.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) WHITE else color
+        if (ctx.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) WHITE else barColor ?: color
 
     private val ours get() = style in 1 until BatteryArt.count
 
@@ -107,7 +122,7 @@ internal object BatteryRender {
                 // the very tint the signal and Wi-Fi icons get (colour and alpha, in every state: dark/light bar,
                 // dark-intensity fade, charging, lock screen), not a snapped white or black
                 val c = a[2] as Int
-                if (c != color) { color = c; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
+                if (neutral(c) && c != color) { color = c; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
                 null
             }
             // without the patch only the width could grow past 100%: keep it at 100% then

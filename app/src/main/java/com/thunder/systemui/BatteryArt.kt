@@ -180,7 +180,7 @@ object BatteryArt {
                 c.drawRoundRect(rect, h * 0.15f, h * 0.15f, p)
                 cap(c, body, d, h, dim, p)
             }
-            7 -> text(c, "$lv%", w / 2f, h / 2f, h * 0.85f, accent, Paint.Align.CENTER, p, w)
+            7 -> text(c, "$lv%", w / 2f, h / 2f, h * 0.85f, if (charging) ink else accent, Paint.Align.CENTER, p, w)
             8 -> for (i in 0 until 5) {
                 p.color = if (lv > i * 20) accent else dim
                 c.drawCircle(2f * d + i * 4.5f * d, h / 2f, 1.9f * d, p)
