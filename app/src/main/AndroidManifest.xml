@@ -8,20 +8,32 @@
     <!-- "Restart SystemUI" button on the page (platform key only; without it the page asks for a reboot) -->
     <uses-permission android:name="android.permission.FORCE_STOP_PACKAGES" />
 
-    <!-- System app, no app-drawer icon: opened from the Status bar card in Thunder Styles.
-         Manual: adb shell am start -a com.thunder.systemui.action.OPEN -->
+    <!-- System app, no app-drawer icon: opened from the System UI card in Thunder Styles.
+         Manual: adb shell am start -a com.thunder.systemui.action.OPEN
+         (the Status bar page alone: adb shell am start -a com.thunder.systemui.action.STATUS_BAR) -->
     <application
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:allowBackup="false">
 
+        <!-- System UI hub: the list of every System UI option (Status bar first, more follow) -->
+        <activity
+            android:name=".SystemUiActivity"
+            android:exported="true"
+            android:theme="@style/Theme.SystemUi">
+            <intent-filter>
+                <action android:name="com.thunder.systemui.action.OPEN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".StatusBarActivity"
             android:exported="true"
             android:theme="@style/Theme.SystemUi">
             <intent-filter>
-                <action android:name="com.thunder.systemui.action.OPEN" />
+                <action android:name="com.thunder.systemui.action.STATUS_BAR" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

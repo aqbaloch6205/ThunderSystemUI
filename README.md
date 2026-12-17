@@ -1,11 +1,18 @@
 # Thunder SystemUI
 
-`com.thunder.systemui`: settings page and SystemUI hooks for the Thunder OS status bar (Android 17 AOSP).
+`com.thunder.systemui`: System UI settings (hub page + Status bar page) and SystemUI hooks for the Thunder OS status bar (Android 17 AOSP).
 First target: **signal and Wi-Fi icons**. More status bar items follow the same pattern.
 
-**System app, no app-drawer icon.** The "Status bar" card in Thunder Styles opens it
+**System app, no app-drawer icon.** The "System UI" card in Thunder Styles opens it
 (`com.thunder.systemui.action.OPEN`, Styles has `<queries>` for this package). Manual:
 `adb shell am start -a com.thunder.systemui.action.OPEN`.
+
+## System UI hub (`SystemUiActivity.kt`)
+`OPEN` shows the **System UI** list: grouped rows (Status bar / Notifications and panels / System). Status bar is live and
+opens `StatusBarActivity` (also reachable alone: `adb shell am start -a com.thunder.systemui.action.STATUS_BAR`).
+Notifications, Quick settings, Heads-up and island, Navigation bar, Volume panel and Power menu are "Soon" rows.
+**Add an option = one `Entry(...)` line in `SystemUiActivity.groups`**; give it `target = TheActivity::class.java`
+(and register the activity in the manifest) to make it live, leave `target` out to keep it as "Soon".
 
 ## Page
 A fixed preview at the top (status bar mock with a moving signal, Dark / Light switch), one list of tiles below it,

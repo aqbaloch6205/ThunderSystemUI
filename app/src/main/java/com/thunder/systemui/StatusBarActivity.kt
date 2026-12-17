@@ -26,7 +26,7 @@ import android.widget.TextView
 import android.widget.Toast
 
 /**
- * "Status bar" page (opened from the Status bar card in Thunder Styles). Tap a tile = pick it; the value goes to
+ * "Status bar" page (opened from the System UI list, SystemUiActivity). Tap a tile = pick it; the value goes to
  * Settings.System where SystemUI reads it live. The preview stays at the top (it does not scroll) and plays a signal
  * that goes up and down; the floating Signal / Wi-Fi switch at the bottom picks which list is shown.
  */
