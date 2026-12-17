@@ -33,7 +33,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             "bar" -> { BarTuner.install(a[1] as android.view.View); null }
             "barh" -> { // window height of the status bar: the ROM's value plus the extra dp from the Layout tab
                 val ctx = a[1] as Context
-                (a[2] as Int) + Math.round(com.thunder.systemui.BarLayout.extraHeight(ctx.contentResolver) * ctx.resources.displayMetrics.density)
+                (a[2] as Int) + com.thunder.systemui.BarLayout.extraPx(ctx)
             }
             "stacked" -> { StackedIconView.install(a[1] as android.view.View); null }
             else -> null

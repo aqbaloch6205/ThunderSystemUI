@@ -51,12 +51,33 @@ data class BarLayout(val v: List<Int> = List(18) { if (it % 3 == 0) 100 else 0 }
         fun load(r: ContentResolver): BarLayout = try {
             val l = Settings.System.getString(r, KEY)!!.split(",").map { it.trim().toInt() }
             when (l.size) {
-                18 -> BarLayout(fix(l))
+                18 -> synced(BarLayout(fix(l)))
                 // the older 12 numbers: home left, home right, lock left, lock right; "whole bar" is new
-                12 -> BarLayout(fix(l.subList(0, 6) + listOf(100, 0, 0) + l.subList(6, 12) + listOf(100, 0, 0)))
+                12 -> synced(BarLayout(fix(l.subList(0, 6) + listOf(100, 0, 0) + l.subList(0, 6) + listOf(100, 0, 0))))
                 else -> BarLayout()
             }
         } catch (_: Throwable) { BarLayout() }
+
+        /** Home and lock screen always share the home numbers, so the two bars look the same. */
+        private fun synced(l: BarLayout) = BarLayout(l.v.subList(0, 9) + l.v.subList(0, 9))
+
+        /**
+         * Extra pixels for the status bar window (and the lock screen bar): what the scaled icons and the battery need
+         * on top of the ROM's own height, plus the manual extra from the Layout tab. Home and lock use the same value.
+         */
+        fun extraPx(ctx: android.content.Context): Int {
+            val r = ctx.contentResolver
+            val d = ctx.resources.displayMetrics.density
+            val id = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
+            val h0 = if (id > 0) ctx.resources.getDimension(id) else 24f * d
+            val cfg = load(r)
+            val whole = if (keep(r)) minOf(cfg.get(false, 2, 0), 100) else cfg.get(false, 2, 0)
+            val icons = 18f * d * maxOf(cfg.get(false, 0, 0), cfg.get(false, 1, 0)) / 100f * whole / 100f
+            val battery = 13f * d * BatteryCustom.load(r).size / 100f *
+                (if (StatusKeys.int(r, StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER) == 5) 1.3f else 1f)
+            val auto = (maxOf(icons, battery) + 6f * d - h0).coerceAtLeast(0f)
+            return Math.round(auto + extraHeight(r) * d)
+        }
 
         fun keep(r: ContentResolver) = StatusKeys.int(r, KEEP, 1) != 0
         fun extraHeight(r: ContentResolver) = StatusKeys.int(r, HEIGHT, 0).coerceIn(H_MIN, H_MAX)

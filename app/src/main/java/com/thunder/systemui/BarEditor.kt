@@ -77,18 +77,16 @@ internal fun barEditor(a: Activity, pal: Pal): View {
 
     box.addView(label("Status bar size and position").apply { textSize = 17f; typeface = Typeface.DEFAULT_BOLD })
     box.addView(TextView(a).apply {
-        text = "Left half: clock and notification icons (carrier name on the lock screen). Right half: status icons and battery. Whole bar: both together. Changes show on the real bar at once."
+        text = "Left half: clock and notification icons (carrier name on the lock screen). Right half: status icons and battery. Whole bar: both together. Home and lock screen always use the same numbers. Changes show on the real bar at once."
         textSize = 13f; setTextColor(pal.sub); setPadding(0, dp(4), 0, dp(10))
     })
-    box.addView(Segment(a, listOf("Home screen", "Lock screen"), pal) { lock = it == 1; build() },
-        LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
     box.addView(Segment(a, listOf("Left half", "Right half", "Whole bar"), pal) { part = it; build() })
     box.addView(body)
     // height of the bar window itself: more room above and below the icons
-    val ht = label("Bar height: " + (if (extra > 0) "+$extra dp" else if (extra < 0) "$extra dp" else "as is")).apply { setPadding(0, dp(16), 0, 0) }
+    val ht = label("Extra bar height: " + (if (extra > 0) "+$extra dp" else if (extra < 0) "$extra dp" else "as is")).apply { setPadding(0, dp(16), 0, 0) }
     box.addView(ht)
     box.addView(TextView(a).apply {
-        text = "Makes the status bar itself taller or shorter (apps move down / up with it). Applies after \"Restart SystemUI\"."
+        text = "The bar already grows by itself when the icons or the battery need more room; this adds on top (apps move down with it). Applies after \"Restart SystemUI\"."
         textSize = 12f; setTextColor(pal.sub)
     })
     box.addView(GlassSlider(a).apply {
@@ -99,7 +97,7 @@ internal fun barEditor(a: Activity, pal: Pal): View {
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, p: Int, user: Boolean) {
                 val v = p + BarLayout.H_MIN
-                ht.text = "Bar height: " + (if (v > 0) "+$v dp" else if (v < 0) "$v dp" else "as is")
+                ht.text = "Extra bar height: " + (if (v > 0) "+$v dp" else if (v < 0) "$v dp" else "as is")
             }
             override fun onStartTrackingTouch(s: SeekBar) {}
             override fun onStopTrackingTouch(s: SeekBar) {

@@ -21,6 +21,7 @@ internal object BarTuner {
     private val seen = WeakHashMap<View, Boolean>()
     private val touched = WeakHashMap<View, Boolean>()
     private val watched = WeakHashMap<View, Boolean>()
+    private val origH = WeakHashMap<View, Int>()
     @Volatile private var cfg = BarLayout()
     @Volatile private var keep = true
 
@@ -53,10 +54,21 @@ internal object BarTuner {
                 keep = BarLayout.keep(root.context.contentResolver)
             }
             val (start, end) = halves(root, lock)
+            syncHeight(root, lock)
             attach(root, root, lock, 2)
             attach(start, root, lock, 0)
             attach(end, root, lock, 1)
         } catch (_: Throwable) {}
+    }
+
+    /** The lock screen bar gets the same extra height as the home bar window, so both have the same room. */
+    private fun syncHeight(root: View, lock: Boolean) {
+        if (!lock) return
+        val lp = root.layoutParams ?: return
+        val orig = synchronized(origH) { origH.getOrPut(root) { lp.height } }
+        if (orig <= 0) return // match_parent / wrap_content: nothing to add to
+        val want = orig + BarLayout.extraPx(root.context)
+        if (lp.height != want) { lp.height = want; root.layoutParams = lp }
     }
 
     private fun attach(v: View?, root: View, lock: Boolean, part: Int) {
