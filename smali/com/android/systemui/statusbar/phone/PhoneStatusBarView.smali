@@ -999,6 +999,12 @@
 
     sub-int/2addr v3, v0
 
+    iget-object v4, p0, Landroid/widget/FrameLayout;->mContext:Landroid/content/Context;
+
+    invoke-static {v4, v3}, Lcom/android/systemui/thunder/ThunderHooks;->barHeight(Landroid/content/Context;I)I
+
+    move-result v3
+
     iput v3, v2, Landroid/view/ViewGroup$LayoutParams;->height:I
 
     const v0, 0x7f0b0958
@@ -1018,6 +1024,12 @@
     const v6, 0x7f070c0d
 
     invoke-virtual {v5, v6}, Landroid/content/res/Resources;->getDimensionPixelSize(I)I
+
+    move-result v5
+
+    iget-object v6, p0, Landroid/widget/FrameLayout;->mContext:Landroid/content/Context;
+
+    invoke-static {v6, v5}, Lcom/android/systemui/thunder/ThunderHooks;->barHeight(Landroid/content/Context;I)I
 
     move-result v5
 

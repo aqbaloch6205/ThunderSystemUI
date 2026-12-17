@@ -90,6 +90,13 @@ internal object BarTuner {
             return
         }
         synchronized(touched) { touched[v] = true }
+        // scaled or moved content must never be cut by the bounds of a parent
+        (v as? android.view.ViewGroup)?.let { it.clipChildren = false; it.clipToPadding = false }
+        var up = v.parent
+        for (i in 0 until 4) {
+            (up as? android.view.ViewGroup)?.let { it.clipChildren = false; it.clipToPadding = false }
+            up = up?.parent
+        }
         val d = v.resources.displayMetrics.density
         val rtl = v.layoutDirection == View.LAYOUT_DIRECTION_RTL
         val whole = part == 2
