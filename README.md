@@ -14,8 +14,8 @@ chosen with the floating **Signal / Wi-Fi** switch (each has its own list, see b
 
 | Key (Settings.System) | Meaning |
 |---|---|
-| `thunder_sb_signal_style` | 0 Stock (the ROM's round bars), 1 iOS, 2 One UI, 3 HyperOS, 4 Dots, 5 Nothing, 6 Outline, 7 Stairs, 8 Bubbles, 9 Slant, 10 Pixel, 11 Thunder, 12 Stack, 13 Diamonds, 14 Radar, 15 Equalizer, 16 Ring, 17 Hive, 18 Spikes, 19 Bolt Bars, 20 Storm. Default (key not set): 11 |
-| `thunder_sb_wifi_style` | 0 Stock (exact stock vector), 1 iOS, 2 Pixel, 3 One UI, 4 HyperOS, 5 Nothing, 6 Outline, 7 Flat, 8 Ripple, 9 Blocks, 10 Thunder, 11 Chevron, 12 Stack, 13 Halo, 14 Radio, 15 Heart, 16 Target, 17 Spokes, 18 Surge, 19 Cut. Default (key not set): 10 |
+| `thunder_sb_signal_style` | 0 Stock (the ROM's round bars), 1 iOS, 2 One UI, 3 HyperOS, 4 Dots, 5 Nothing, 6 Outline, 7 Stairs, 8 Bubbles, 9 Slant, 10 Pixel, 11 Thunder, 12 Stack, 13 Diamonds, 14 Radar, 15 Equalizer, 16 Ring, 17 Hive, 18 Spikes, 19 Bolt Bars, 20 Storm, 21 Pulse, 22 Pyramid, 23 Candles, 24 Stars. Default (key not set): 11 |
+| `thunder_sb_wifi_style` | 0 Stock (exact stock vector), 1 iOS, 2 Pixel, 3 One UI, 4 HyperOS, 5 Nothing, 6 Outline, 7 Flat, 8 Ripple, 9 Blocks, 10 Thunder, 11 Chevron, 12 Stack, 13 Halo, 14 Radio, 15 Heart, 16 Target, 17 Spokes, 18 Surge, 19 Cut, 20 Rainbow, 21 Wavy. Default (key not set): 10 |
 | `thunder_sb_bridge_ver` | written by SystemUI (SysUiBridge.init): the code version SystemUI really runs |
 | `thunder_sb_dual_stack` | 1 = with two SIMs, one stacked icon (`hook/DualSim.kt`), default 0 |
 | `thunder_sb_dim_empty` | 1 = unused levels faded (default), 0 = not drawn |

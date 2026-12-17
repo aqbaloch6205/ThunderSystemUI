@@ -51,7 +51,7 @@ object BatteryArt {
         29, 30 -> 14f
         31 -> 22f
         32 -> 28f
-        5 -> if (percent && pin) 10.5f else 9f
+        5 -> 8f
         7 -> 29f
         8 -> 22f
         9, 15 -> 20f
@@ -63,8 +63,8 @@ object BatteryArt {
         else -> 24f
     }
 
-    private fun badge(style: Int, charging: Boolean, fast: Boolean): Float = when {
-        !charging -> 0f
+    private fun badge(style: Int, charging: Boolean, fast: Boolean, inside: Boolean): Float = when {
+        !charging || inside -> 0f
         style == THUNDER -> if (fast) 6f else 0f
         fast -> 10f
         else -> 7f
@@ -74,7 +74,7 @@ object BatteryArt {
     fun width(style: Int, charging: Boolean, percent: Boolean, pin: Boolean = true, fast: Boolean = false): Float = baseWidth(style, charging, percent, pin, fast) * scale
 
     private fun baseWidth(style: Int, charging: Boolean, percent: Boolean, pin: Boolean, fast: Boolean): Float =
-        (if (outside(style, percent, pin)) 19f else 0f) + bodyWidth(style, percent, pin) + badge(style, charging, fast)
+        (if (outside(style, percent, pin)) 19f else 0f) + bodyWidth(style, percent, pin) + badge(style, charging, fast, style == 5 && !(percent && pin))
 
     /** Draws into (0,0)-(width(..) * d, HEIGHT * d); [d] = pixels per dp, [level] 0..100. */
     fun draw(c: Canvas, style: Int, level: Int, charging: Boolean, saver: Boolean, percent: Boolean, dp: Float, color: Int, p: Paint, pin: Boolean = true, fast: Boolean = false) {
@@ -136,44 +136,29 @@ object BatteryArt {
                 p.style = Paint.Style.FILL
                 if (percent) text(c, lv.toString(), h / 2f, h / 2f, h * 0.5f, ink, Paint.Align.CENTER, p, h * 0.64f)
             }
-            5 -> if (inNum) {
-                val top = 2f * d
-                p.color = dim
-                rect.set(w * 0.3f, 0f, w * 0.7f, top + d)
-                c.drawRoundRect(rect, d * 0.9f, d * 0.9f, p)
-                val fillTop = h - (h - top) * f
-                val layer = c.saveLayer(0f, top, w, h, null)
-                rect.set(0f, top, w, h)
-                p.color = dim
-                c.drawRoundRect(rect, 3.2f * d, 3.2f * d, p)
+            5 -> { // the ColorOS vertical battery, drawn on its own 8 x 16 grid (1 unit = 1 dp)
+                path.reset()
+                rect.set(0f, 2.33f * d, 8f * d, 14f * d)
+                path.addRoundRect(rect, 2.56f * d, 2.56f * d, Path.Direction.CW)
+                rect.set(2.5f * d, 1.33f * d, 5.5f * d, 3.33f * d)
+                path.addRoundRect(rect, d, d, Path.Direction.CW)
+                val fillTop = if (lv >= 100) 1.33f * d else 14f * d - 11.67f * d * f
+                val layer = c.saveLayer(0f, 0f, w, h, null)
+                fill(c, dim, p)
                 c.save()
                 c.clipRect(0f, fillTop, w, h)
-                // premium look: the fill is a soft gradient with a glossy edge, like the new vertical battery of OS 17
-                p.shader = LinearGradient(0f, fillTop, 0f, h, mix(accent, -1, 0.30f), accent, Shader.TileMode.CLAMP)
-                c.drawRoundRect(rect, 3.2f * d, 3.2f * d, p)
-                p.shader = null
-                p.color = 0x33FFFFFF
-                rect.set(w * 0.14f, fillTop + d * 0.8f, w * 0.14f + d * 1.1f, h - 1.6f * d)
-                c.drawRoundRect(rect, d * 0.55f, d * 0.55f, p)
-                p.color = accent
+                fill(c, accent, p)
                 c.restore()
-                number(c, lv, w / 2f, (top + h) / 2f, 8.6f * d, w - 1.6f * d, 0f, fillTop, w, h, colored, ink, p)
+                p.color = accent
+                if (inNum) number(c, lv, w / 2f, 8.17f * d, 8.6f * d, w - 0.8f * d, 0f, fillTop, w, h, colored, ink, p)
+                else if (charging) { // the bolt sits inside the body: white on a coloured fill, cut out of a plain one
+                    osBolt(fast, d)
+                    p.style = Paint.Style.FILL
+                    if (colored) p.color = -1 else p.xfermode = clear
+                    c.drawPath(path, p)
+                    p.xfermode = null
+                }
                 c.restoreToCount(layer)
-            } else { // upright battery: cap on top, outline, fill from the bottom
-                p.color = dim
-                rect.set(w * 0.3f, 0f, w * 0.7f, h * 0.16f)
-                c.drawRoundRect(rect, d * 0.6f, d * 0.6f, p)
-                p.style = Paint.Style.STROKE
-                p.strokeWidth = d
-                rect.set(d / 2f, h * 0.12f + d / 2f, w - d / 2f, h - d / 2f)
-                c.drawRoundRect(rect, 2f * d, 2f * d, p)
-                p.style = Paint.Style.FILL
-                val bottom = h - 1.7f * d
-                val top = h * 0.12f + 1.7f * d
-                p.shader = LinearGradient(0f, top, 0f, bottom, mix(accent, -1, 0.30f), accent, Shader.TileMode.CLAMP)
-                rect.set(1.7f * d, bottom - (bottom - top) * f, w - 1.7f * d, bottom)
-                c.drawRoundRect(rect, d * 0.9f, d * 0.9f, p)
-                p.shader = null
             }
             6 -> if (inNum) pill(c, lv, f, w - 3f * d, h * 0.22f, h, dim, accent, colored, ink, true, p).also { cap(c, w - 3f * d, d, h, dim, p) }
             else {
@@ -463,7 +448,7 @@ object BatteryArt {
             }
         }
         c.restore()
-        if (charging && (style != THUNDER || fast)) {
+        if (charging && (style != THUNDER || fast) && !(style == 5 && !inNum)) {
             val bx = x + w + 1.2f * d
             if (fast && style != THUNDER) { // two bolts = fast charging
                 bolt(bx, h * 0.12f, 5f * d, h * 0.76f)
@@ -553,6 +538,44 @@ object BatteryArt {
         val need = p.measureText(s)
         if (need > maxW) p.textSize = size * maxW / need
         c.drawText(s, x, cy - (p.ascent() + p.descent()) / 2f, p)
+    }
+
+    /** ColorOS charging bolts; [fast] is the two-prong one. */
+    private fun osBolt(fast: Boolean, d: Float) {
+        path.reset()
+        val o = -2f
+        fun x(v: Float) = (v + o) * d
+        fun y(v: Float) = v * d
+        if (fast) {
+            path.moveTo(x(3.443f), y(7.723f))
+            path.cubicTo(x(3.354f), y(7.723f), x(3.315f), y(7.612f), x(3.383f), y(7.556f))
+            path.lineTo(x(8.377f), y(3.477f))
+            path.cubicTo(x(8.461f), y(3.409f), x(8.575f), y(3.513f), x(8.515f), y(3.603f))
+            path.lineTo(x(6.626f), y(6.395f))
+            path.lineTo(x(8.606f), y(6.395f))
+            path.cubicTo(x(8.688f), y(6.395f), x(8.731f), y(6.493f), x(8.674f), y(6.553f))
+            path.lineTo(x(6.745f), y(8.607f))
+            path.lineTo(x(8.389f), y(8.607f))
+            path.cubicTo(x(8.478f), y(8.607f), x(8.517f), y(8.718f), x(8.449f), y(8.774f))
+            path.lineTo(x(3.454f), y(12.852f))
+            path.cubicTo(x(3.371f), y(12.921f), x(3.256f), y(12.817f), x(3.317f), y(12.727f))
+            path.lineTo(x(5.249f), y(9.872f))
+            path.lineTo(x(3.488f), y(9.872f))
+            path.cubicTo(x(3.407f), y(9.872f), x(3.364f), y(9.776f), x(3.419f), y(9.715f))
+            path.lineTo(x(5.213f), y(7.723f))
+        } else {
+            path.moveTo(x(3.529f), y(9.072f))
+            path.cubicTo(x(3.504f), y(9.129f), x(3.546f), y(9.193f), x(3.608f), y(9.193f))
+            path.lineTo(x(5.999f), y(9.193f))
+            path.lineTo(x(5.999f), y(12.579f))
+            path.cubicTo(x(5.999f), y(12.673f), x(6.129f), y(12.699f), x(6.165f), y(12.612f))
+            path.lineTo(x(8.472f), y(7.018f))
+            path.cubicTo(x(8.495f), y(6.962f), x(8.453f), y(6.899f), x(8.392f), y(6.899f))
+            path.lineTo(x(5.999f), y(6.899f))
+            path.lineTo(x(5.999f), y(3.751f))
+            path.cubicTo(x(5.999f), y(3.658f), x(5.871f), y(3.631f), x(5.834f), y(3.717f))
+        }
+        path.close()
     }
 
     private fun bolt(x: Float, y: Float, w: Float, h: Float) {

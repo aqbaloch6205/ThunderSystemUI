@@ -33,7 +33,11 @@ import android.graphics.RectF
  *  17 | Hive    (hexagons)       | Spokes  (sun rays)
  *  18 | Spikes  (sharp peaks)    | Surge   (bolt, side waves)
  *  19 | Bolt Bars                | Cut     (bolt cut from fan)
- *  20 | Storm   (one big bolt)   |
+ *  20 | Storm   (one big bolt)   | Rainbow (thick tight arcs)
+ *  21 | Pulse   (heartbeat line) | Wavy    (wavy lines)
+ *  22 | Pyramid (four slices)    |
+ *  23 | Candles (candlesticks)   |
+ *  24 | Stars   (rising stars)   |
  *
  * IDS ARE APPEND-ONLY: they are stored in Settings.System and an older SystemUI process may still run an older copy
  * of this code (it only reloads when SystemUI restarts). New styles go at the END, an unknown id means Stock.
@@ -44,15 +48,15 @@ object SignalArt {
     const val STOCK = 0
     const val THUNDER_SIGNAL = 11 // the default style of a fresh install
     const val THUNDER_WIFI = 10
-    const val COUNT = 21          // the biggest list (signal); use count(mobile)
+    const val COUNT = 25          // the biggest list (signal); use count(mobile)
     const val LEVELS = 4
 
     /** The slot SystemUI gives to the icon is 17.6 x 12.3 dp (the stock Wi-Fi vector), every style is drawn for that box. */
     const val BOX_W = 17.6f
     const val BOX_H = 12.3f
 
-    private val SIGNAL_NAMES = arrayOf("Stock", "iOS", "One UI", "HyperOS", "Dots", "Nothing", "Outline", "Stairs", "Bubbles", "Slant", "Pixel", "Thunder", "Stack", "Diamonds", "Radar", "Equalizer", "Ring", "Hive", "Spikes", "Bolt Bars", "Storm")
-    private val WIFI_NAMES = arrayOf("Stock", "iOS", "Pixel", "One UI", "HyperOS", "Nothing", "Outline", "Flat", "Ripple", "Blocks", "Thunder", "Chevron", "Stack", "Halo", "Radio", "Heart", "Target", "Spokes", "Surge", "Cut")
+    private val SIGNAL_NAMES = arrayOf("Stock", "iOS", "One UI", "HyperOS", "Dots", "Nothing", "Outline", "Stairs", "Bubbles", "Slant", "Pixel", "Thunder", "Stack", "Diamonds", "Radar", "Equalizer", "Ring", "Hive", "Spikes", "Bolt Bars", "Storm", "Pulse", "Pyramid", "Candles", "Stars")
+    private val WIFI_NAMES = arrayOf("Stock", "iOS", "Pixel", "One UI", "HyperOS", "Nothing", "Outline", "Flat", "Ripple", "Blocks", "Thunder", "Chevron", "Stack", "Halo", "Radio", "Heart", "Target", "Spokes", "Surge", "Cut", "Rainbow", "Wavy")
 
     fun count(mobile: Boolean): Int = if (mobile) SIGNAL_NAMES.size else WIFI_NAMES.size
 
@@ -101,6 +105,10 @@ object SignalArt {
                 18 -> spikes(c, lv, w, h, color, dim, dimEmpty, p)
                 19 -> boltBars(c, lv, w, h, color, dim, dimEmpty, p)
                 20 -> storm(c, lv, w, h, color, dim, dimEmpty, p)
+                21 -> pulse(c, lv, w, h, color, dim, dimEmpty, p)
+                22 -> pyramid(c, lv, w, h, color, dim, dimEmpty, p)
+                23 -> candles(c, lv, w, h, color, dim, dimEmpty, p)
+                24 -> stars(c, lv, w, h, color, dim, dimEmpty, p)
                 else -> bars(c, lv, w, h, color, dim, dimEmpty, p, 0.19f, 0.42f, 0.5f)   // Stock: thick round bars
             }
         } else {
@@ -124,6 +132,8 @@ object SignalArt {
                 17 -> spokes(c, lv, w, h, color, dim, dimEmpty, p)
                 18 -> surge(c, lv, w, h, color, dim, dimEmpty, p)
                 19 -> cut(c, lv, w, h, color, dim, dimEmpty, p)
+                20 -> rainbow(c, lv, w, h, color, dim, dimEmpty, p)
+                21 -> wavy(c, lv, w, h, color, dim, dimEmpty, p)
                 else -> stockWifi(c, lv, w, h, color, dim, dimEmpty, p)                  // Stock: the exact AOSP vector
             }
         }
@@ -133,7 +143,7 @@ object SignalArt {
      * Both SIMs in one icon, built to match the picked style:
      *  - Storm, Ring, Radar, Stack: two small copies side by side (SIM 1 left, SIM 2 right);
      *  - Equalizer, Spikes: mirrored, SIM 1 grows up and SIM 2 grows down from a middle line;
-     *  - all others: the style itself for SIM 1, and under it a row of the style's own shape for SIM 2.
+     *  - all others (also Pulse, Pyramid, Candles, Stars): the style itself for SIM 1, and under it a row of the style's own shape for SIM 2.
      */
     fun drawStacked(c: Canvas, style: Int, sim1: Int, sim2: Int, w: Float, h: Float, color: Int, dimEmpty: Boolean, p: Paint) {
         val off = (color and 0x00FFFFFF) or ((((color ushr 24) * 0.32f).toInt()) shl 24)
@@ -269,6 +279,58 @@ object SignalArt {
                     path.lineTo(x + e, cy)
                     path.lineTo(x + e / 2f, cy + q)
                     path.lineTo(x - e / 2f, cy + q)
+                    path.close()
+                    c.drawPath(path, p)
+                }
+                21 -> {                                                         // Pulse: one small peak per column
+                    val bw = w / LEVELS * 0.8f
+                    val x = i * w / LEVELS + (w / LEVELS - bw) / 2f
+                    val sw = rh * 0.26f
+                    p.style = Paint.Style.STROKE
+                    p.strokeWidth = sw
+                    p.strokeCap = Paint.Cap.ROUND
+                    p.strokeJoin = Paint.Join.ROUND
+                    path.reset()
+                    path.moveTo(x + sw / 2f, cy)
+                    path.lineTo(x + bw * 0.3f, cy)
+                    path.lineTo(x + bw * 0.5f, top + sw / 2f)
+                    path.lineTo(x + bw * 0.7f, h - sw / 2f)
+                    path.lineTo(x + bw - sw / 2f, cy)
+                    c.drawPath(path, p)
+                    p.style = Paint.Style.FILL
+                }
+                22 -> {                                                         // Pyramid: a small triangle per column
+                    val bw = w / LEVELS * 0.82f
+                    val x = i * w / LEVELS + (w / LEVELS - bw) / 2f
+                    path.reset()
+                    path.moveTo(x, h)
+                    path.lineTo(x + bw / 2f, top)
+                    path.lineTo(x + bw, h)
+                    path.close()
+                    c.drawPath(path, p)
+                }
+                23 -> {                                                         // Candles: body and wick
+                    val bw = w * 0.17f
+                    val x = colX(0.17f)
+                    val wick = bw * 0.24f
+                    rect.set(x + (bw - wick) / 2f, top, x + (bw + wick) / 2f, h)
+                    c.drawRect(rect, p)
+                    rect.set(x, top + rh * 0.18f, x + bw, h - rh * 0.18f)
+                    c.drawRoundRect(rect, bw * 0.2f, bw * 0.2f, p)
+                }
+                24 -> {                                                         // Stars: a small star per column
+                    val r = rh / 2f * (0.8f + 0.07f * i)
+                    val big = minOf(topH * 0.5f, w * 0.14f)
+                    val small = big * 0.55f
+                    val cx = small + i * (w - small - big) / (LEVELS - 1)
+                    path.reset()
+                    for (k in 0 until 10) {
+                        val rr = if (k % 2 == 0) r else r * 0.45f
+                        val a = Math.toRadians(k * 36.0 - 90.0)
+                        val px = cx + rr * Math.cos(a).toFloat()
+                        val py = cy + rr * Math.sin(a).toFloat() + r * 0.06f
+                        if (k == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                    }
                     path.close()
                     c.drawPath(path, p)
                 }
@@ -578,6 +640,160 @@ object SignalArt {
             path.close()
             c.drawPath(path, p)
         }
+    }
+
+    // ---- newer styles ------------------------------------------------------------------------------------------------
+
+    /** A heartbeat line, lit from the left up to the level. */
+    private fun pulse(c: Canvas, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
+        val sw = h * 0.14f
+        val xs = floatArrayOf(0f, .2f, .3f, .42f, .52f, .64f, .74f, .82f, .9f, 1f)
+        val ys = floatArrayOf(.5f, .5f, .1f, .9f, .5f, .5f, .28f, .72f, .5f, .5f)
+        path.reset()
+        for (i in xs.indices) {
+            val x = sw / 2f + (w - sw) * xs[i]
+            val y = sw / 2f + (h - sw) * ys[i]
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = sw
+        p.strokeCap = Paint.Cap.ROUND
+        p.strokeJoin = Paint.Join.ROUND
+        if (dimEmpty) {
+            p.color = off
+            c.drawPath(path, p)
+        }
+        if (lv > 0) {
+            c.save()
+            c.clipRect(0f, 0f, w * lv / LEVELS, h)
+            p.color = on
+            c.drawPath(path, p)
+            c.restore()
+        }
+        p.style = Paint.Style.FILL
+    }
+
+    /** A triangle cut in four slices, lit from the bottom. */
+    private fun pyramid(c: Canvas, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
+        p.style = Paint.Style.FILL
+        val gap = h * 0.05f
+        for (k in 0 until LEVELS) {
+            val lit = k < lv
+            if (!lit && !dimEmpty) continue
+            p.color = if (lit) on else off
+            val yTop = h * (LEVELS - 1 - k) / LEVELS
+            val yBot = h * (LEVELS - k) / LEVELS - (if (k == 0) 0f else gap)
+            val wt = w * yTop / h
+            val wb = w * yBot / h
+            path.reset()
+            path.moveTo((w - wt) / 2f, yTop)
+            path.lineTo((w + wt) / 2f, yTop)
+            path.lineTo((w + wb) / 2f, yBot)
+            path.lineTo((w - wb) / 2f, yBot)
+            path.close()
+            c.drawPath(path, p)
+        }
+    }
+
+    /** Four candlesticks that climb: a body and a thin wick each. */
+    private fun candles(c: Canvas, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
+        p.style = Paint.Style.FILL
+        val bw = w * 0.17f
+        val gap = (w - bw * LEVELS) / (LEVELS - 1)
+        val wick = bw * 0.24f
+        for (i in 0 until LEVELS) {
+            val lit = i < lv
+            if (!lit && !dimEmpty) continue
+            p.color = if (lit) on else off
+            val x = i * (bw + gap)
+            val yt = h * (0.50f - 0.13f * i)
+            val yb = h * (0.88f - 0.10f * i)
+            rect.set(x + (bw - wick) / 2f, maxOf(0f, yt - h * 0.1f), x + (bw + wick) / 2f, minOf(h, yb + h * 0.1f))
+            c.drawRect(rect, p)
+            rect.set(x, yt, x + bw, yb)
+            c.drawRoundRect(rect, bw * 0.2f, bw * 0.2f, p)
+        }
+    }
+
+    /** Four stars that grow from the bottom left to the top right. */
+    private fun stars(c: Canvas, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
+        p.style = Paint.Style.FILL
+        val rMax = minOf(h * 0.5f, w * 0.14f)
+        val r0 = rMax * 0.55f
+        val dx = (w - r0 - rMax) / (LEVELS - 1)
+        for (i in 0 until LEVELS) {
+            val lit = i < lv
+            if (!lit && !dimEmpty) continue
+            p.color = if (lit) on else off
+            val r = r0 + (rMax - r0) * i / (LEVELS - 1)
+            val cx = r0 + i * dx
+            val cy = (h - r) + (rMax - (h - r)) * i / (LEVELS - 1)
+            path.reset()
+            for (k in 0 until 10) {
+                val rr = if (k % 2 == 0) r else r * 0.45f
+                val a = Math.toRadians(k * 36.0 - 90.0)
+                val px = cx + rr * Math.cos(a).toFloat()
+                val py = cy + rr * Math.sin(a).toFloat() + r * 0.06f
+                if (k == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            path.close()
+            c.drawPath(path, p)
+        }
+    }
+
+    /** A half disc and three thick arcs that touch each other, like a rainbow. */
+    private fun rainbow(c: Canvas, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
+        val cx = w / 2f
+        val big = minOf(h, w / 2f) / 1.1f
+        val sw = big * 0.2f
+        val radii = floatArrayOf(big * 0.28f, big * 0.55f, big * 0.78f, big)
+        for (k in 0 until LEVELS) {
+            val lit = k < lv
+            if (!lit && !dimEmpty) continue
+            p.color = if (lit) on else off
+            val r = radii[k]
+            if (k == 0) {
+                p.style = Paint.Style.FILL
+                rect.set(cx - r, h - r, cx + r, h + r)
+                c.drawArc(rect, 180f, 180f, true, p)
+            } else {
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = sw
+                p.strokeCap = Paint.Cap.BUTT
+                rect.set(cx - r, h - r, cx + r, h + r)
+                c.drawArc(rect, 180f, 180f, false, p)
+            }
+        }
+        p.style = Paint.Style.FILL
+    }
+
+    /** A dot and three wavy lines that get longer. */
+    private fun wavy(c: Canvas, lv: Int, w: Float, h: Float, on: Int, off: Int, dimEmpty: Boolean, p: Paint) {
+        val sw = h * 0.11f
+        for (i in 0 until LEVELS) {
+            val lit = i < lv
+            if (!lit && !dimEmpty) continue
+            p.color = if (lit) on else off
+            if (i == 0) {
+                p.style = Paint.Style.FILL
+                c.drawCircle(w / 2f, h - h * 0.11f, h * 0.11f, p)
+                continue
+            }
+            val y = h * (0.88f - 0.26f * i) - h * 0.02f
+            val lw = w * (0.25f + 0.25f * i)
+            val seg = h * 0.3f
+            val n = maxOf(2, (lw / seg).toInt() / 2 * 2)
+            val sx = (w - n * seg) / 2f
+            val amp = h * 0.09f
+            path.reset()
+            path.moveTo(sx, y)
+            for (j in 0 until n) path.quadTo(sx + seg * (j + 0.5f), y + (if (j % 2 == 0) -amp else amp) * 2f, sx + seg * (j + 1), y)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = sw
+            p.strokeCap = Paint.Cap.ROUND
+            c.drawPath(path, p)
+        }
+        p.style = Paint.Style.FILL
     }
 
     /** Quarter rings around the bottom right corner of a centred square. */
