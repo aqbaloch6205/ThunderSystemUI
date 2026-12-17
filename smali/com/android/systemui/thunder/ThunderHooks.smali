@@ -289,6 +289,43 @@
     return-void
 .end method
 
+.method public static window(Ljava/lang/Object;Landroid/content/Context;)V
+    .registers 6
+
+    :try_start_w
+    invoke-static {p1}, Lcom/android/systemui/thunder/ThunderHooks;->ensure(Landroid/content/Context;)V
+
+    sget-object v0, Lcom/android/systemui/thunder/ThunderHooks;->sBridge:Ljava/util/function/Function;
+
+    if-eqz v0, :cond_w
+
+    const/4 v1, 0x2
+
+    new-array v1, v1, [Ljava/lang/Object;
+
+    const/4 v2, 0x0
+
+    const-string/jumbo v3, "win"
+
+    aput-object v3, v1, v2
+
+    const/4 v2, 0x1
+
+    aput-object p0, v1, v2
+
+    invoke-interface {v0, v1}, Ljava/util/function/Function;->apply(Ljava/lang/Object;)Ljava/lang/Object;
+    :try_end_w
+    .catch Ljava/lang/Throwable; {:try_start_w .. :try_end_w} :catch_w
+
+    :cond_w
+    return-void
+
+    :catch_w
+    move-exception v0
+
+    return-void
+.end method
+
 .method public static barHeight(Landroid/content/Context;I)I
     .registers 6
 

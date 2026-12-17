@@ -71,7 +71,7 @@ internal fun barEditor(a: Activity, pal: Pal): View {
         })
         body.addView(button(if (part == 2) "Reset the whole bar" else "Reset this half") { save(cur.reset(lock, part)); build() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-        body.addView(button("Reset everything") { save(BarLayout()); extra = 0; try { Settings.System.putInt(a.contentResolver, BarLayout.HEIGHT, 0) } catch (_: Throwable) {}; build() },
+        body.addView(button("Reset everything") { save(BarLayout()); extra = BarLayout.DEFAULT_HEIGHT; try { Settings.System.putInt(a.contentResolver, BarLayout.HEIGHT, extra) } catch (_: Throwable) {}; build() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
     }
 
@@ -86,7 +86,7 @@ internal fun barEditor(a: Activity, pal: Pal): View {
     val ht = label("Extra bar height: " + (if (extra > 0) "+$extra dp" else if (extra < 0) "$extra dp" else "as is")).apply { setPadding(0, dp(16), 0, 0) }
     box.addView(ht)
     box.addView(TextView(a).apply {
-        text = "The bar already grows by itself when the icons or the battery need more room; this adds on top (apps move down with it). Applies after \"Restart SystemUI\"."
+        text = "The bar already grows by itself when the icons or the battery need more room; this adds on top (apps move down with it). Applies at once."
         textSize = 12f; setTextColor(pal.sub)
     })
     box.addView(GlassSlider(a).apply {

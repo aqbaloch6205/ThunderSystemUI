@@ -2,6 +2,7 @@ package com.thunder.systemui.hook
 
 import android.content.Context
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -24,16 +25,25 @@ internal object BarTuner {
     private val origH = WeakHashMap<View, Int>()
     @Volatile private var cfg = BarLayout()
     @Volatile private var keep = true
+    @Volatile var controller: java.lang.ref.WeakReference<Any?>? = null
 
     fun install(root: View) {
         synchronized(seen) { if (seen.put(root, true) != null) return }
         val lock = root.javaClass.name.contains("Keyguard")
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) = apply(root, lock)
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                if (uri != null && PADDING_KEYS.any { uri.lastPathSegment == it }) refreshPaddings(root, lock)
+                apply(root, lock)
+            }
         }
         fun register() {
             root.context.contentResolver.registerContentObserver(Settings.System.getUriFor(BarLayout.KEY), false, observer)
-            root.context.contentResolver.registerContentObserver(Settings.System.getUriFor(BarLayout.KEEP), false, observer)
+            // the ROM's own extra paddings of the bar are read once at inflate: watch them too
+            for (k in PADDING_KEYS) root.context.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, observer)
+            // everything the bar height depends on: no restart needed any more
+            for (k in listOf(BarLayout.KEEP, BarLayout.HEIGHT, com.thunder.systemui.BatteryCustom.KEY, com.thunder.systemui.StatusKeys.BATTERY_STYLE)) {
+                root.context.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, observer)
+            }
             apply(root, lock)
         }
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -54,11 +64,34 @@ internal object BarTuner {
                 keep = BarLayout.keep(root.context.contentResolver)
             }
             val (start, end) = halves(root, lock)
+            if (reload) refreshHeight(root, lock)
             syncHeight(root, lock)
             attach(root, root, lock, 2)
             attach(start, root, lock, 0)
             attach(end, root, lock, 1)
         } catch (_: Throwable) {}
+    }
+
+    private val PADDING_KEYS = listOf("statusbar_extra_padding_start", "statusbar_extra_padding_top", "statusbar_extra_padding_end")
+
+    /** The lock screen bar re-reads the paddings (loadDimens), the home bar lays itself out again. */
+    private fun refreshPaddings(root: View, lock: Boolean) {
+        try {
+            if (lock) {
+                root.javaClass.getMethod("loadDimens").invoke(root)
+                root.javaClass.getMethod("updatePaddings").invoke(root)
+            } else {
+                root.javaClass.getMethod("updateStatusBarHeight").invoke(root)
+            }
+            root.requestLayout()
+        } catch (_: Throwable) {}
+    }
+
+    /** A changed height reaches the real window at once: the controller re-reads it, and the home bar view follows. */
+    private fun refreshHeight(root: View, lock: Boolean) {
+        if (lock) return
+        try { controller?.get()?.let { it.javaClass.getMethod("refreshStatusBarHeight").invoke(it) } } catch (_: Throwable) {}
+        try { root.javaClass.getMethod("updateStatusBarHeight").invoke(root) } catch (_: Throwable) {}
     }
 
     /** The lock screen bar gets the same extra height as the home bar window, so both have the same room. */
@@ -83,7 +116,7 @@ internal object BarTuner {
     /** [part]: 0 = left half, 1 = right half, 2 = the whole bar (the root view itself). */
     private fun place(v: View, root: View, lock: Boolean, part: Int) {
         val c = cfg
-        if (c.isDefault(lock, part)) {
+        if (c.isIdentity(lock, part)) {
             if (synchronized(touched) { touched.remove(v) } != null) {
                 v.scaleX = 1f; v.scaleY = 1f; v.translationX = 0f; v.translationY = 0f
             }

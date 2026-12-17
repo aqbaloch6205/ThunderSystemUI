@@ -104,13 +104,10 @@ internal object BatteryRender {
         val d = ctx.resources.displayMetrics.density
         return when (a[0]) {
             "btint" -> {
+                // the very tint the signal and Wi-Fi icons get (colour and alpha, in every state: dark/light bar,
+                // dark-intensity fade, charging, lock screen), not a snapped white or black
                 val c = a[2] as Int
-                val rgb = intArrayOf(c shr 16 and 255, c shr 8 and 255, c and 255)
-                // solid white or black, same as the preview, never the ROM's faded tint. A grey tint is the normal
-                // bar tint. While charging (and on the lock screen) the ROM passes a coloured tint: it used to be
-                // ignored, so the colour stayed stuck on the old theme. Now its brightness decides, too.
-                val solid = if (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114 > 128_000) WHITE else BLACK
-                if (solid != color) { color = solid; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
+                if (c != color) { color = c; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
                 null
             }
             // without the patch only the width could grow past 100%: keep it at 100% then
@@ -130,7 +127,9 @@ internal object BatteryRender {
             "bdraw" -> if (!ours) null else {
                 val c = a[2] as Canvas
                 val saver = ctx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
-                c.save()
+                val ink = tint(ctx)
+                val al = ink ushr 24
+                if (al in 1..254) c.saveLayerAlpha(-4000f, -4000f, 8000f, 8000f, al) else c.save()
                 val have = a[3] as Int
                 val room = a[4] as Int
                 val need = BatteryArt.width(style, charging, percent, pin, fast) * d
@@ -142,7 +141,7 @@ internal object BatteryRender {
                 if (have > 0 && need * k > have + 1) k = have / need
                 c.translate(0f, ((a[4] as Int) - BatteryArt.height * d * k) / 2f)
                 c.scale(k, k)
-                BatteryArt.draw(c, style, level, charging, saver, percent, d, tint(ctx), paint, pin, fast)
+                BatteryArt.draw(c, style, level, charging, saver, percent, d, ink or 0xFF000000.toInt(), paint, pin, fast)
                 c.restore()
                 true
             }

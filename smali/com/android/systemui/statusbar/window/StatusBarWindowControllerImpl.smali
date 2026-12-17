@@ -197,6 +197,8 @@
 
     iget-object v3, p0, Lcom/android/systemui/statusbar/window/StatusBarWindowControllerImpl;->mContext:Landroid/content/Context;
 
+    invoke-static {p0, v3}, Lcom/android/systemui/thunder/ThunderHooks;->window(Ljava/lang/Object;Landroid/content/Context;)V
+
     invoke-static {v3, v1}, Lcom/android/systemui/thunder/ThunderHooks;->barHeight(Landroid/content/Context;I)I
 
     move-result v1

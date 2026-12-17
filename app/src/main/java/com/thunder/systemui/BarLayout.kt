@@ -9,7 +9,7 @@ import android.provider.Settings
  * size %, move x dp, move y dp. Saved as one setting; the SystemUI side (hook/BarTuner) reads the same string.
  * Part: 0 = left half, 1 = right half, 2 = whole bar.
  */
-data class BarLayout(val v: List<Int> = List(18) { if (it % 3 == 0) 100 else 0 }) {
+data class BarLayout(val v: List<Int> = DEFAULT + DEFAULT) {
     private fun at(lock: Boolean, part: Int) = (if (lock) 9 else 0) + part * 3
 
     fun get(lock: Boolean, part: Int, field: Int) = v[at(lock, part) + field]
@@ -19,15 +19,19 @@ data class BarLayout(val v: List<Int> = List(18) { if (it % 3 == 0) 100 else 0 }
 
     fun reset(lock: Boolean, part: Int): BarLayout {
         val l = v.toMutableList()
-        for (k in 0..2) l[at(lock, part) + k] = if (k == 0) 100 else 0
+        for (k in 0..2) l[at(lock, part) + k] = DEFAULT[part * 3 + k]
         return BarLayout(l)
     }
 
-    fun isDefault(lock: Boolean, part: Int) = get(lock, part, 0) == 100 && get(lock, part, 1) == 0 && get(lock, part, 2) == 0
+    /** 100 %, not moved: nothing to apply. */
+    fun isIdentity(lock: Boolean, part: Int) = get(lock, part, 0) == 100 && get(lock, part, 1) == 0 && get(lock, part, 2) == 0
 
     fun encode() = v.joinToString(",")
 
     companion object {
+        /** Left half: 20 dp to the right. Right half: 5 dp to the left. Whole bar: 110 %, 5 dp down. (size %, x dp, y dp) */
+        val DEFAULT = listOf(100, 20, 0, 100, -5, 0, 110, 0, 5)
+        const val DEFAULT_HEIGHT = 10
         const val KEY = "thunder_sb_bar_layout"
         /** 0 / 1, default 1: moving and scaling stop where the icons would be cut off by the bar's edge. */
         const val KEEP = "thunder_sb_bar_keep"
@@ -53,7 +57,7 @@ data class BarLayout(val v: List<Int> = List(18) { if (it % 3 == 0) 100 else 0 }
             when (l.size) {
                 18 -> synced(BarLayout(fix(l)))
                 // the older 12 numbers: home left, home right, lock left, lock right; "whole bar" is new
-                12 -> synced(BarLayout(fix(l.subList(0, 6) + listOf(100, 0, 0) + l.subList(0, 6) + listOf(100, 0, 0))))
+                12 -> synced(BarLayout(fix(l.subList(0, 6) + DEFAULT.subList(6, 9) + l.subList(0, 6) + DEFAULT.subList(6, 9))))
                 else -> BarLayout()
             }
         } catch (_: Throwable) { BarLayout() }
@@ -80,6 +84,6 @@ data class BarLayout(val v: List<Int> = List(18) { if (it % 3 == 0) 100 else 0 }
         }
 
         fun keep(r: ContentResolver) = StatusKeys.int(r, KEEP, 1) != 0
-        fun extraHeight(r: ContentResolver) = StatusKeys.int(r, HEIGHT, 0).coerceIn(H_MIN, H_MAX)
+        fun extraHeight(r: ContentResolver) = StatusKeys.int(r, HEIGHT, DEFAULT_HEIGHT).coerceIn(H_MIN, H_MAX)
     }
 }
