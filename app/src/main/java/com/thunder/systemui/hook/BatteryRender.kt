@@ -1,5 +1,6 @@
 package com.thunder.systemui.hook
 
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -50,7 +51,8 @@ internal object BatteryRender {
                 redraw(ctx)
             }
         }
-        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply { addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) }
+        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply { addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT) }
         ctx.registerReceiver(receiver, filter)?.let { read(it) }
         load(ctx)
     }
@@ -85,6 +87,14 @@ internal object BatteryRender {
             Class.forName("com.android.systemui.thunder.ThunderRenderer", true, ctx.classLoader).getMethod("bump").invoke(null)
         } catch (_: Throwable) {}
     }
+
+    /**
+     * One tint for every bar is not enough: the lock screen bar and the home bar both report their tint into the same
+     * [color], and the home bar (dark icons on a light theme) won, so the lock screen showed a black battery on a dark
+     * wallpaper. While the keyguard is up the other lock screen icons are white, so the battery is white too.
+     */
+    private fun tint(ctx: Context): Int =
+        if (ctx.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) WHITE else color
 
     private val ours get() = style in 1 until BatteryArt.count
 
@@ -131,7 +141,7 @@ internal object BatteryRender {
                 if (have > 0 && need * k > have + 1) k = have / need
                 c.translate(0f, ((a[4] as Int) - BatteryArt.height * d * k) / 2f)
                 c.scale(k, k)
-                BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, pin, fast)
+                BatteryArt.draw(c, style, level, charging, saver, percent, d, tint(ctx), paint, pin, fast)
                 c.restore()
                 true
             }

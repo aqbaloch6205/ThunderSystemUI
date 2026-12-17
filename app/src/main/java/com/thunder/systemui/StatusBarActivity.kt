@@ -37,7 +37,7 @@ class StatusBarActivity : Activity() {
     private var wifiStyle = SignalArt.STOCK
     private var dimEmpty = true
     private var previewDark = true
-    private var tab = 0 // 0 = signal, 1 = Wi-Fi, 2 = battery
+    private var tab = 0 // 0 = signal, 1 = Wi-Fi, 2 = battery, 3 = layout
     private var stacked = false
 
     private lateinit var previewBar: FrameLayout
@@ -142,13 +142,15 @@ class StatusBarActivity : Activity() {
         batteryPage.addView(batteryGrid(), LinearLayout.LayoutParams(full, wrap))
         batteryPage.addView(batteryEditor(this, pal) { applyPreview(); pBattery.requestLayout(); pBattery.invalidate() },
             LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
-        val grids = listOf(signalPage, styleGrid(mobile = false), batteryPage)
+        val layoutPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        layoutPage.addView(barEditor(this, pal), LinearLayout.LayoutParams(full, wrap))
+        val grids = listOf(signalPage, styleGrid(mobile = false), batteryPage, layoutPage)
         grids.forEachIndexed { i, g ->
             g.visibility = if (i == tab) View.VISIBLE else View.GONE
             col.addView(g, LinearLayout.LayoutParams(full, wrap))
         }
         val dimBox = dimCard() // signal / Wi-Fi only
-        dimBox.visibility = if (tab == 2) View.GONE else View.VISIBLE
+        dimBox.visibility = if (tab >= 2) View.GONE else View.VISIBLE
         col.addView(dimBox, LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(18) })
         col.addView(TextView(this).apply {
             text = "Thunder OS  ·  Powered by QcloudFx"
@@ -158,15 +160,15 @@ class StatusBarActivity : Activity() {
             setPadding(0, dp(18), 0, 0)
         })
 
-        val tabs = Segment(this, listOf("Signal", "Wi-Fi", "Battery"), pal) { i ->
+        val tabs = Segment(this, listOf("Signal", "Wi-Fi", "Battery", "Layout"), pal) { i ->
             tab = i
             grids.forEachIndexed { k, g -> g.visibility = if (k == i) View.VISIBLE else View.GONE }
-            dimBox.visibility = if (i == 2) View.GONE else View.VISIBLE
+            dimBox.visibility = if (i >= 2) View.GONE else View.VISIBLE
             scroll.scrollTo(0, 0)
         }
         tabs.select(tab, notify = false)
         tabs.elevation = dp(10).toFloat()
-        val float = FrameLayout.LayoutParams(dp(300), wrap, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+        val float = FrameLayout.LayoutParams(dp(340), wrap, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = dp(16)
         }
         root.addView(tabs, float)

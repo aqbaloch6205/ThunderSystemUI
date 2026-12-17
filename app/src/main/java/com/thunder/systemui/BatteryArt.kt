@@ -34,11 +34,11 @@ object BatteryArt {
     private val clear = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
 
     /** Styles with a body that can hold the number; only these show the "Percentage inside" switch. */
-    fun canPin(style: Int) = style == 0 || style == 2 || style == 3 || style == 5 || style == 6 ||
+    fun canPin(style: Int) = style == 0 || style == 2 || style == 3 || style == 6 ||
         style in 10..13 || style == 16 || style == 19 || style == 20 || style == 25 || style == 28 || style == 29
 
     private fun outside(style: Int, percent: Boolean, pin: Boolean) = percent &&
-        (style == 8 || style == 9 || style == 15 || style == 18 || style == 23 || style == 26 || style == 27 || style == 30 || (!pin && canPin(style)))
+        (style == 5 || style == 8 || style == 9 || style == 15 || style == 18 || style == 23 || style == 26 || style == 27 || style == 30 || (!pin && canPin(style)))
 
     private fun bodyWidth(style: Int, percent: Boolean, pin: Boolean): Float = when (style) {
         1 -> if (percent) 28f else 8.5f
@@ -74,7 +74,7 @@ object BatteryArt {
     fun width(style: Int, charging: Boolean, percent: Boolean, pin: Boolean = true, fast: Boolean = false): Float = baseWidth(style, charging, percent, pin, fast) * scale
 
     private fun baseWidth(style: Int, charging: Boolean, percent: Boolean, pin: Boolean, fast: Boolean): Float =
-        (if (outside(style, percent, pin)) 19f else 0f) + bodyWidth(style, percent, pin) + badge(style, charging, fast, style == 5 && !(percent && pin))
+        (if (outside(style, percent, pin)) 19f else 0f) + bodyWidth(style, percent, pin) + badge(style, charging, fast, style == 5)
 
     /** Draws into (0,0)-(width(..) * d, HEIGHT * d); [d] = pixels per dp, [level] 0..100. */
     fun draw(c: Canvas, style: Int, level: Int, charging: Boolean, saver: Boolean, percent: Boolean, dp: Float, color: Int, p: Paint, pin: Boolean = true, fast: Boolean = false) {
@@ -448,7 +448,7 @@ object BatteryArt {
             }
         }
         c.restore()
-        if (charging && (style != THUNDER || fast) && !(style == 5 && !inNum)) {
+        if (charging && (style != THUNDER || fast) && style != 5) {
             val bx = x + w + 1.2f * d
             if (fast && style != THUNDER) { // two bolts = fast charging
                 bolt(bx, h * 0.12f, 5f * d, h * 0.76f)

@@ -17,6 +17,7 @@ import java.util.function.Function
  *    ThemeIconController.refreshCallbacks is run, so the icons redraw at once.
  *  - `"signal", level, numberOfLevels, context`: a cellular icon drawable, or null = leave it stock.
  *  - `"wifi", drawableRes, context`: a Wi-Fi icon drawable, or null = leave it stock.
+ *  - `"bar", view`: the status bar view (home or lock screen), whose two halves get the size / position of BarLayout.
  * Returning null (or throwing) always means "stock": the smali falls back to the ROM's own ThemeIconController.
  */
 class SysUiBridge : Function<Array<Any?>, Any?> {
@@ -28,6 +29,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             "wifi" -> wifi(a[1] as Int, a[2] as Context)
             "battery" -> { BatteryIconView.install(a[1] as android.view.View); null }
             "bw", "bh", "bs", "bdraw", "btint" -> BatteryRender.call(a)
+            "bar" -> { BarTuner.install(a[1] as android.view.View); null }
             "stacked" -> { StackedIconView.install(a[1] as android.view.View); null }
             else -> null
         }
