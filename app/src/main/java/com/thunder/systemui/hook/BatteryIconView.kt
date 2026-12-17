@@ -1,6 +1,7 @@
 package com.thunder.systemui.hook
 
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -16,6 +17,7 @@ import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.widget.ImageView
 import android.widget.TextView
 import com.thunder.systemui.BatteryArt
 import com.thunder.systemui.StatusKeys
@@ -38,15 +40,41 @@ internal class BatteryIconView private constructor(ctx: Context, private val ori
     private val battery = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) = read(i)
     }
-    // the status bar tint is not passed to us: follow the clock, which is tinted with the other icons
+    // same tint as Wi-Fi / signal: read it from their ImageViews in this bar
+    private val iconIds by lazy {
+        listOf("wifi_signal", "mobile_signal").map { resources.getIdentifier(it, "id", "com.android.systemui") }.filter { it != 0 }
+    }
     private val tintWatch = ViewTreeObserver.OnPreDrawListener {
-        val id = resources.getIdentifier("clock", "id", "com.android.systemui")
-        val c = (if (id != 0) rootView.findViewById<View>(id) as? TextView else null)?.currentTextColor ?: 0xFFFFFFFF.toInt()
+        // SystemUI may show its own battery again: while ours is picked it stays hidden
+        if (visibility == VISIBLE && original.visibility != GONE) original.visibility = GONE
+        val c = iconTint() ?: fallbackTint()
         if (c != color) {
             color = c
             invalidate()
         }
         true
+    }
+
+    /** Nearest bar first: walk up until a shown, tinted Wi-Fi or signal icon is found. */
+    private fun iconTint(): Int? {
+        var up = parent as? View
+        var steps = 0
+        while (up != null && steps++ < 6) {
+            for (id in iconIds) {
+                val icon = up.findViewById<View>(id) as? ImageView ?: continue
+                val tint = icon.imageTintList ?: continue
+                if (icon.isShown) return tint.getColorForState(icon.drawableState, tint.defaultColor)
+            }
+            up = up.parent as? View
+        }
+        return null
+    }
+
+    /** No such icon (airplane mode ...): white on the lock screen, else the clock's colour. */
+    private fun fallbackTint(): Int {
+        if (context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) return -1
+        val id = resources.getIdentifier("clock", "id", "com.android.systemui")
+        return (if (id != 0) rootView.findViewById<View>(id) as? TextView else null)?.currentTextColor ?: -1
     }
 
     private fun read(i: Intent) {
@@ -104,9 +132,11 @@ internal class BatteryIconView private constructor(ctx: Context, private val ori
     override fun onDraw(c: Canvas) {
         val d = resources.displayMetrics.density
         val saver = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
-        c.save()
+        // tint alpha is applied to the whole icon, like on the signal icons
+        val alpha = color ushr 24
+        if (alpha < 255) c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), alpha) else c.save()
         c.translate(0f, (height - BatteryArt.height * d) / 2f)
-        BatteryArt.draw(c, style, level, charging, saver, percent, d, color, paint, pin, fast)
+        BatteryArt.draw(c, style, level, charging, saver, percent, d, color or 0xFF000000.toInt(), paint, pin, fast)
         c.restore()
     }
 
