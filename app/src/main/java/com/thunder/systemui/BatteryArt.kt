@@ -35,10 +35,10 @@ object BatteryArt {
 
     /** Styles with a body that can hold the number; only these show the "Percentage inside" switch. */
     fun canPin(style: Int) = style == 0 || style == 2 || style == 3 || style == 6 ||
-        style in 10..13 || style == 16 || style == 19 || style == 20 || style == 25 || style == 28 || style == 29
+        style == 5 || style in 10..13 || style == 16 || style == 19 || style == 20 || style == 25 || style == 28 || style == 29
 
     private fun outside(style: Int, percent: Boolean, pin: Boolean) = percent &&
-        (style == 5 || style == 8 || style == 9 || style == 15 || style == 18 || style == 23 || style == 26 || style == 27 || style == 30 || (!pin && canPin(style)))
+        (style == 8 || style == 9 || style == 15 || style == 18 || style == 23 || style == 26 || style == 27 || style == 30 || (!pin && canPin(style)))
 
     private fun bodyWidth(style: Int, percent: Boolean, pin: Boolean): Float = when (style) {
         1 -> if (percent) 28f else 8.5f
@@ -51,7 +51,7 @@ object BatteryArt {
         29, 30 -> 14f
         31 -> 22f
         32 -> 28f
-        5 -> 8f
+        5 -> if (percent && pin) 11f else 9f
         7 -> 29f
         8 -> 22f
         9, 15 -> 20f
@@ -74,7 +74,7 @@ object BatteryArt {
     fun width(style: Int, charging: Boolean, percent: Boolean, pin: Boolean = true, fast: Boolean = false): Float = baseWidth(style, charging, percent, pin, fast) * scale
 
     private fun baseWidth(style: Int, charging: Boolean, percent: Boolean, pin: Boolean, fast: Boolean): Float =
-        (if (outside(style, percent, pin)) 19f else 0f) + bodyWidth(style, percent, pin) + badge(style, charging, fast, style == 5)
+        (if (outside(style, percent, pin)) 19f else 0f) + bodyWidth(style, percent, pin) + badge(style, charging, fast, style == 5 && !(percent && pin))
 
     /** Draws into (0,0)-(width(..) * d, HEIGHT * d); [d] = pixels per dp, [level] 0..100. */
     fun draw(c: Canvas, style: Int, level: Int, charging: Boolean, saver: Boolean, percent: Boolean, dp: Float, color: Int, p: Paint, pin: Boolean = true, fast: Boolean = false) {
@@ -136,13 +136,16 @@ object BatteryArt {
                 p.style = Paint.Style.FILL
                 if (percent) text(c, lv.toString(), h / 2f, h / 2f, h * 0.5f, ink, Paint.Align.CENTER, p, h * 0.64f)
             }
-            5 -> { // the ColorOS vertical battery, drawn on its own 8 x 16 grid (1 unit = 1 dp)
+            5 -> { // the ColorOS vertical battery (8 x 16 shape), enlarged to fill the whole 16 dp box
+                val top = 1.5f * d // cap on top, body below
+                val bot = h - 0.3f * d
                 path.reset()
-                rect.set(0f, 2.33f * d, 8f * d, 14f * d)
-                path.addRoundRect(rect, 2.56f * d, 2.56f * d, Path.Direction.CW)
-                rect.set(2.5f * d, 1.33f * d, 5.5f * d, 3.33f * d)
+                rect.set(0f, top, w, bot)
+                val cr = minOf(w * 0.34f, 3.4f * d)
+                path.addRoundRect(rect, cr, cr, Path.Direction.CW)
+                rect.set(w * 0.3f, 0.2f * d, w * 0.7f, top + d)
                 path.addRoundRect(rect, d, d, Path.Direction.CW)
-                val fillTop = if (lv >= 100) 1.33f * d else 14f * d - 11.67f * d * f
+                val fillTop = if (lv >= 100) 0.2f * d else bot - (bot - top) * f
                 val layer = c.saveLayer(0f, 0f, w, h, null)
                 fill(c, dim, p)
                 c.save()
@@ -150,13 +153,16 @@ object BatteryArt {
                 fill(c, accent, p)
                 c.restore()
                 p.color = accent
-                if (inNum) number(c, lv, w / 2f, 8.17f * d, 8.6f * d, w - 0.8f * d, 0f, fillTop, w, h, colored, ink, p)
+                if (inNum) number(c, lv, w / 2f, (top + bot) / 2f, w * 0.78f, w - 1.0f * d, 0f, fillTop, w, h, colored, ink, p)
                 else if (charging) { // the bolt sits inside the body: white on a coloured fill, cut out of a plain one
                     osBolt(fast, d)
+                    c.save()
+                    c.translate(w / 2f - 4f * d, (top + bot) / 2f - 8.2f * d)
                     p.style = Paint.Style.FILL
                     if (colored) p.color = -1 else p.xfermode = clear
                     c.drawPath(path, p)
                     p.xfermode = null
+                    c.restore()
                 }
                 c.restoreToCount(layer)
             }
@@ -448,7 +454,7 @@ object BatteryArt {
             }
         }
         c.restore()
-        if (charging && (style != THUNDER || fast) && style != 5) {
+        if (charging && (style != THUNDER || fast) && (style != 5 || (percent && pin))) {
             val bx = x + w + 1.2f * d
             if (fast && style != THUNDER) { // two bolts = fast charging
                 bolt(bx, h * 0.12f, 5f * d, h * 0.76f)

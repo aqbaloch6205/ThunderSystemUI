@@ -289,6 +289,59 @@
     return-void
 .end method
 
+.method public static barHeight(Landroid/content/Context;I)I
+    .registers 6
+
+    :try_start_0
+    invoke-static {p0}, Lcom/android/systemui/thunder/ThunderHooks;->ensure(Landroid/content/Context;)V
+
+    sget-object v0, Lcom/android/systemui/thunder/ThunderHooks;->sBridge:Ljava/util/function/Function;
+
+    if-eqz v0, :cond_bh
+
+    const/4 v1, 0x3
+
+    new-array v1, v1, [Ljava/lang/Object;
+
+    const/4 v2, 0x0
+
+    const-string/jumbo v3, "barh"
+
+    aput-object v3, v1, v2
+
+    const/4 v2, 0x1
+
+    aput-object p0, v1, v2
+
+    const/4 v2, 0x2
+
+    invoke-static {p1}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+
+    move-result-object v3
+
+    aput-object v3, v1, v2
+
+    invoke-interface {v0, v1}, Ljava/util/function/Function;->apply(Ljava/lang/Object;)Ljava/lang/Object;
+
+    move-result-object v0
+
+    check-cast v0, Ljava/lang/Integer;
+
+    invoke-virtual {v0}, Ljava/lang/Integer;->intValue()I
+
+    move-result p1
+    :try_end_0
+    .catch Ljava/lang/Throwable; {:try_start_0 .. :try_end_0} :catch_bh
+
+    :cond_bh
+    return p1
+
+    :catch_bh
+    move-exception v0
+
+    return p1
+.end method
+
 .method public static statusBar(Landroid/view/View;)V
     .registers 5
 

@@ -17,6 +17,7 @@ import java.util.function.Function
  *    ThemeIconController.refreshCallbacks is run, so the icons redraw at once.
  *  - `"signal", level, numberOfLevels, context`: a cellular icon drawable, or null = leave it stock.
  *  - `"wifi", drawableRes, context`: a Wi-Fi icon drawable, or null = leave it stock.
+ *  - `"barh", context, px`: the status bar window height in px, with the extra height of the Layout tab added.
  *  - `"bar", view`: the status bar view (home or lock screen), whose two halves get the size / position of BarLayout.
  * Returning null (or throwing) always means "stock": the smali falls back to the ROM's own ThemeIconController.
  */
@@ -30,6 +31,10 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             "battery" -> { BatteryIconView.install(a[1] as android.view.View); null }
             "bw", "bh", "bs", "bdraw", "btint" -> BatteryRender.call(a)
             "bar" -> { BarTuner.install(a[1] as android.view.View); null }
+            "barh" -> { // window height of the status bar: the ROM's value plus the extra dp from the Layout tab
+                val ctx = a[1] as Context
+                (a[2] as Int) + Math.round(com.thunder.systemui.BarLayout.extraHeight(ctx.contentResolver) * ctx.resources.displayMetrics.density)
+            }
             "stacked" -> { StackedIconView.install(a[1] as android.view.View); null }
             else -> null
         }

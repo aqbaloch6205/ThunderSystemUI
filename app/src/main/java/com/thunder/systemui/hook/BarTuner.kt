@@ -22,6 +22,7 @@ internal object BarTuner {
     private val touched = WeakHashMap<View, Boolean>()
     private val watched = WeakHashMap<View, Boolean>()
     @Volatile private var cfg = BarLayout()
+    @Volatile private var keep = true
 
     fun install(root: View) {
         synchronized(seen) { if (seen.put(root, true) != null) return }
@@ -31,6 +32,7 @@ internal object BarTuner {
         }
         fun register() {
             root.context.contentResolver.registerContentObserver(Settings.System.getUriFor(BarLayout.KEY), false, observer)
+            root.context.contentResolver.registerContentObserver(Settings.System.getUriFor(BarLayout.KEEP), false, observer)
             apply(root, lock)
         }
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -46,25 +48,30 @@ internal object BarTuner {
 
     private fun apply(root: View, lock: Boolean, reload: Boolean = true) {
         try {
-            if (reload) cfg = BarLayout.load(root.context.contentResolver)
+            if (reload) {
+                cfg = BarLayout.load(root.context.contentResolver)
+                keep = BarLayout.keep(root.context.contentResolver)
+            }
             val (start, end) = halves(root, lock)
-            attach(start, lock, false)
-            attach(end, lock, true)
+            attach(root, root, lock, 2)
+            attach(start, root, lock, 0)
+            attach(end, root, lock, 1)
         } catch (_: Throwable) {}
     }
 
-    private fun attach(v: View?, lock: Boolean, end: Boolean) {
+    private fun attach(v: View?, root: View, lock: Boolean, part: Int) {
         v ?: return
-        place(v, lock, end)
+        place(v, root, lock, part)
         synchronized(watched) {
             if (watched.put(v, true) != null) return
         }
-        v.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ -> place(view, lock, end) }
+        v.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ -> place(view, root, lock, part) }
     }
 
-    private fun place(v: View, lock: Boolean, end: Boolean) {
+    /** [part]: 0 = left half, 1 = right half, 2 = the whole bar (the root view itself). */
+    private fun place(v: View, root: View, lock: Boolean, part: Int) {
         val c = cfg
-        if (c.isDefault(lock, end)) {
+        if (c.isDefault(lock, part)) {
             if (synchronized(touched) { touched.remove(v) } != null) {
                 v.scaleX = 1f; v.scaleY = 1f; v.translationX = 0f; v.translationY = 0f
             }
@@ -73,14 +80,37 @@ internal object BarTuner {
         synchronized(touched) { touched[v] = true }
         val d = v.resources.displayMetrics.density
         val rtl = v.layoutDirection == View.LAYOUT_DIRECTION_RTL
-        val rightEdge = end != rtl // the half that sits on the physical right
-        v.pivotX = if (rightEdge) v.width.toFloat() else 0f
-        v.pivotY = v.height / 2f
-        val s = c.get(lock, end, 0) / 100f
+        val whole = part == 2
+        val rightEdge = !whole && ((part == 1) != rtl) // the half that sits on the physical right
+        val w = v.width.toFloat()
+        val h = v.height.toFloat()
+        v.pivotX = if (whole) w / 2f else if (rightEdge) w else 0f
+        v.pivotY = h / 2f
+        var s = c.get(lock, part, 0) / 100f
+        var tx = c.get(lock, part, 1) * d
+        var ty = c.get(lock, part, 2) * d
+        if (keep && w > 0f && h > 0f) {
+            // the icons are about 18 dp high: a half may grow until they touch the edge of the bar; the whole bar may
+            // not grow at all, because the window around it is not any bigger (raise the bar height for room)
+            val icon = minOf(h, 18f * d)
+            s = s.coerceAtMost(if (whole) 1f else (h / icon).coerceAtLeast(1f))
+            val room = if (whole) (h - h * s) / 2f else (h - icon * s) / 2f
+            ty = ty.coerceIn(-room.coerceAtLeast(0f), room.coerceAtLeast(0f))
+            val rw = root.width.toFloat()
+            if (whole) {
+                val rx = ((rw - w * s) / 2f).coerceAtLeast(0f)
+                tx = tx.coerceIn(-rx, rx)
+            } else if (rw > 0f) {
+                val lo: Float
+                val hi: Float
+                if (rightEdge) { lo = -(v.right - w * s); hi = rw - v.right } else { lo = -v.left.toFloat(); hi = rw - v.left - w * s }
+                if (lo <= hi) tx = tx.coerceIn(lo, hi)
+            }
+        }
         v.scaleX = s
         v.scaleY = s
-        v.translationX = c.get(lock, end, 1) * d
-        v.translationY = c.get(lock, end, 2) * d
+        v.translationX = tx
+        v.translationY = ty
     }
 
     /** (start half, end half) of the bar: clock side and icon side. */

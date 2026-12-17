@@ -124,7 +124,8 @@ internal object BatteryRender {
             // size for the patched BatteryMeasurePolicy, which makes the slot this much taller
             "bs" -> {
                 if (!tall) { tall = true; Handler(Looper.getMainLooper()).post { redraw(ctx) } }
-                if (ours) (BatteryArt.custom.size / 100f).coerceAtLeast(0.25f) else null
+                // the upright battery gets a taller slot than the flat ones
+                if (ours) (BatteryArt.custom.size / 100f * (if (style == 5) 1.3f else 1f)).coerceAtLeast(0.25f) else null
             }
             "bdraw" -> if (!ours) null else {
                 val c = a[2] as Canvas
