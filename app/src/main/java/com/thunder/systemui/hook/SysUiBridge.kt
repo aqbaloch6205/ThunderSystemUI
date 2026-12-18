@@ -56,10 +56,11 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
     private fun signal(level: Int, levels: Int, ctx: Context): Any? {
         val style = int(ctx, StatusKeys.SIGNAL_STYLE, SignalArt.THUNDER_SIGNAL)
         val stacked = int(ctx, StatusKeys.DUAL_STACK, 0) != 0 && DualSim.subs(ctx).size >= 2
-        val oem = !stacked && int(ctx, StatusKeys.SMALL_TYPE, 1) != 0
+        val oem = Oem.enabled(ctx)
         // the OEM look is our own drawing (type + arrows + bars), whatever the style
         if (oem) return OemSignalDrawable(ctx, style.coerceIn(0, SignalArt.count(true) - 1), int(ctx, StatusKeys.DIM_EMPTY, 1) != 0,
-            Math.round(level.coerceIn(0, (levels - 1).coerceAtLeast(1)) * SignalArt.LEVELS / (levels - 1).coerceAtLeast(1).toFloat()))
+            Math.round(level.coerceIn(0, (levels - 1).coerceAtLeast(1)) * SignalArt.LEVELS / (levels - 1).coerceAtLeast(1).toFloat()),
+            if (stacked) ctx else null).also { if (stacked) DualSim.track(it) }
         // Stock keeps the ROM's icon, except while stacking (that is our own drawing)
         if (!stacked && (style <= 0 || style >= SignalArt.count(true))) return null
         val max = (levels - 1).coerceAtLeast(1)

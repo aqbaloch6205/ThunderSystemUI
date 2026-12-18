@@ -302,10 +302,10 @@ class StatusBarActivity : Activity() {
         // OEM look: the type and the arrows move onto the signal, the separate badge goes away
         pSignal.oem = smallType
         pSignal.layoutParams = (pSignal.layoutParams as LinearLayout.LayoutParams).apply {
-            width = if (smallType && stacked.not()) dp(28) else dp(18)
-            height = if (smallType && stacked.not()) dp(15) else dp(13)
+            width = if (smallType) dp(28) else dp(18)
+            height = dp(13)
         }
-        pData.visibility = if (smallType && stacked.not()) View.GONE else View.VISIBLE
+        pData.visibility = if (smallType) View.GONE else View.VISIBLE
         dataGridBox?.alpha = if (smallType) 0.45f else 1f
         labelNote.text = sample()
         pSignal.color = fg

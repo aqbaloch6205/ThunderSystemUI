@@ -60,7 +60,8 @@ internal class OemSignalDrawable(
     private val ctx: Context,
     private val style: Int,
     private val dimEmpty: Boolean,
-    private val level: Int
+    private val level: Int,
+    private val stack: Context? = null // set = dual SIM stacking is on: the data SIM's icon draws both SIMs
 ) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val density = ctx.resources.displayMetrics.density
@@ -71,6 +72,8 @@ internal class OemSignalDrawable(
     override fun draw(canvas: Canvas) {
         val b = bounds
         if (b.isEmpty) return
+        val role = stack?.let { DualSim.role(this, it) } ?: DualSim.SINGLE
+        if (role == DualSim.SECONDARY) return
         val t = tint
         val base = if (t != null) t.getColorForState(state, t.defaultColor) else 0xFFFFFFFF.toInt()
         val a = (base ushr 24) * alphaValue / 255
@@ -85,7 +88,12 @@ internal class OemSignalDrawable(
         OemArt.draw(canvas, st?.label?.let { DataArt.relabel(it, mode) }, st?.down == true, st?.up == true, colW, h, color, paint)
         val barH = (h * SignalArt.BOX_H / OemArt.BOX_H).coerceAtMost(h)
         canvas.translate(colW, (h - barH) / 2f)
-        SignalArt.draw(canvas, style, true, level, total - colW, barH, color, dimEmpty, paint)
+        if (role == DualSim.PRIMARY) {
+            val (one, two) = DualSim.levels(stack!!)
+            SignalArt.drawStacked(canvas, style, one, two, total - colW, barH, color, dimEmpty, paint)
+        } else {
+            SignalArt.draw(canvas, style, true, level, total - colW, barH, color, dimEmpty, paint)
+        }
         canvas.restore()
     }
 
@@ -108,6 +116,6 @@ internal class OemSignalDrawable(
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
-    override fun getIntrinsicWidth(): Int = Math.ceil(((OemArt.COL_W + OemArt.BAR_W) * density).toDouble()).toInt()
+    override fun getIntrinsicWidth(): Int = if (stack != null && DualSim.role(this, stack) == DualSim.SECONDARY) 1 else Math.ceil(((OemArt.COL_W + OemArt.BAR_W) * density).toDouble()).toInt()
     override fun getIntrinsicHeight(): Int = Math.ceil((OemArt.BOX_H * density).toDouble()).toInt()
 }
