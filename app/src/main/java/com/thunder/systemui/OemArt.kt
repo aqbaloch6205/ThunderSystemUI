@@ -88,27 +88,26 @@ object OemArt {
         val twAdj = p.measureText(label)
         c.drawText(label, w + shift - twAdj + adj.typeX * u, h * 0.44f - lift + adj.typeY * u, p)
 
-        // arrows: two chevrons, lit = data moves that way
-        val dim = (color and 0x00FFFFFF) or ((((color ushr 24) * 0.38f).toInt()) shl 24)
-        val sc = adj.arrowSize / 100f
+        // arrows: two chevrons, lit = data moves that way. The shape is the reference vector (arms 1.155 wide, 1.25 high,
+        // stroke 1.0, 1.9 apart), scaled by ONE factor in both directions, so it is never stretched.
+        val dim = (color and 0x00FFFFFF) or ((((color ushr 24) * 0.30f).toInt()) shl 24)
+        val s = dp * adj.arrowSize / 100f   // 1 vector unit in px
         val cx = x0 + base * 0.36f + adj.arrowX * u
-        val aw = w * 0.20f * sc
-        val th = h * 0.13f * sc
-        val gap = h * 0.08f * sc
         val yc = h * 0.80f - lift + adj.arrowY * u
-        val top = yc - (2 * th + gap) / 2f
+        val hw = 1.155f * s
+        val baseY = 0.95f * s
+        val apexY = 2.20f * s
         p.style = Paint.Style.STROKE
         p.strokeCap = Paint.Cap.ROUND
         p.strokeJoin = Paint.Join.ROUND
-        p.strokeWidth = h * 0.075f * sc.coerceAtLeast(0.8f)
+        p.strokeWidth = s
         p.color = if (up) color else dim
         path.reset()
-        path.moveTo(cx - aw, top + th); path.lineTo(cx, top); path.lineTo(cx + aw, top + th)
+        path.moveTo(cx - hw, yc - baseY); path.lineTo(cx, yc - apexY); path.lineTo(cx + hw, yc - baseY)
         c.drawPath(path, p)
-        val y0 = top + th + gap
         p.color = if (down) color else dim
         path.reset()
-        path.moveTo(cx - aw, y0); path.lineTo(cx, y0 + th); path.lineTo(cx + aw, y0)
+        path.moveTo(cx - hw, yc + baseY); path.lineTo(cx, yc + apexY); path.lineTo(cx + hw, yc + baseY)
         c.drawPath(path, p)
         p.style = Paint.Style.FILL
         p.strokeCap = Paint.Cap.BUTT

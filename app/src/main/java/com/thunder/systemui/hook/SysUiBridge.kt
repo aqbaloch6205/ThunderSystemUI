@@ -97,7 +97,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         val g = Oem.group(v)
         if (g != null) {
             val st = Oem.state(g)
-            if (kind == 1) st.down = visible else st.up = visible
+            if (kind == 1) st.romDown = visible else st.romUp = visible
             st.changed()
         }
         if (g != null && Oem.enabled(v.context)) Oem.tighten(v)

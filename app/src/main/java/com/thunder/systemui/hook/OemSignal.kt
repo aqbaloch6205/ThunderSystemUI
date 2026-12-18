@@ -8,6 +8,9 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.PorterDuff
 import android.graphics.drawable.Drawable
+import android.net.TrafficStats
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import com.thunder.systemui.DataArt
 import com.thunder.systemui.OemAdj
@@ -21,8 +24,12 @@ import java.util.WeakHashMap
 /** What one mobile icon (ModernStatusBarMobileView) knows for the OEM look: type name and the two activity arrows. */
 internal class OemState {
     var label: String? = null // the ROM's name for it (5G, LTE, H+ ...), null = no data type
-    var down = false
-    var up = false
+    var romDown = false   // what the ROM says (kind 1 / 2 of the "arrow" op)
+    var romUp = false
+    var netDown = false   // what the mobile byte counters say (Oem.poll), for ROMs that never report activity
+    var netUp = false
+    val down get() = romDown || netDown
+    val up get() = romUp || netUp
     val signals: MutableSet<OemSignalDrawable> = Collections.newSetFromMap(WeakHashMap<OemSignalDrawable, Boolean>())
 
     fun changed(relayout: Boolean = false) {
@@ -54,6 +61,46 @@ internal object Oem {
     }
 
     fun state(group: View): OemState = states.getOrPut(group) { OemState() }
+
+    // ---- data activity from the mobile byte counters --------------------------------------------------------------
+    // The arrows used to light only when the ROM reported activity, and some ROMs never do: they stayed grey. Now the
+    // counters are read once a second and the arrow of the data SIM lights when bytes moved (ROM OR counters).
+    private val main = Handler(Looper.getMainLooper())
+    private var polling = false
+    private var lastRx = -1L
+    private var lastTx = -1L
+
+    private val poll = object : Runnable {
+        override fun run() {
+            val list = states.values.toList()
+            val rx = TrafficStats.getMobileRxBytes()
+            val tx = TrafficStats.getMobileTxBytes()
+            if (list.isEmpty() || rx < 0 || tx < 0) { // nothing to light, or no counters on this device
+                polling = false
+                lastRx = -1L
+                lastTx = -1L
+                for (st in list) if (st.netDown || st.netUp) { st.netDown = false; st.netUp = false; st.changed() }
+                return
+            }
+            val dn = lastRx >= 0 && rx > lastRx
+            val upl = lastTx >= 0 && tx > lastTx
+            lastRx = rx
+            lastTx = tx
+            for (st in list) {
+                val d = dn && st.label != null // only the SIM that shows a data type
+                val u = upl && st.label != null
+                if (d != st.netDown || u != st.netUp) { st.netDown = d; st.netUp = u; st.changed() }
+            }
+            main.postDelayed(this, 1000)
+        }
+    }
+
+    /** Called whenever an OEM signal draws: makes sure the counters are watched. */
+    fun trackTraffic() {
+        if (polling) return
+        polling = true
+        main.postDelayed(poll, 1000)
+    }
 
     private val tightened = WeakHashMap<View, IntArray>()
 
@@ -193,6 +240,7 @@ internal class OemSignalDrawable(
         val color = (base and 0x00FFFFFF) or (a shl 24)
         val st = (callback as? View)?.let { Oem.group(it) }?.let { Oem.state(it) }
         st?.signals?.add(this)
+        Oem.trackTraffic()
         if (role != DualSim.PRIMARY) Oem.tightGroup((callback as? View)?.let { Oem.group(it) }, callback as? View, 1.7f)
         val total = b.width().toFloat()
         val h = b.height().toFloat()
