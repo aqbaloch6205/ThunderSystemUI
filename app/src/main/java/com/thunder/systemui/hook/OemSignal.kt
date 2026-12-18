@@ -50,6 +50,23 @@ internal object Oem {
     }
 
     fun state(group: View): OemState = states.getOrPut(group) { OemState() }
+
+    /** The ROM's own type / arrow view is 1px wide while the OEM look is on: drop its margins and padding too, so no gap is left. */
+    fun tighten(v: View?) {
+        if (v == null || v.getTag(TIGHT_TAG) != null) return
+        v.setTag(TIGHT_TAG, true)
+        v.post {
+            (v.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let {
+                it.setMargins(0, 0, 0, 0)
+                it.marginStart = 0
+                it.marginEnd = 0
+                v.layoutParams = it
+            }
+            v.setPadding(0, 0, 0, 0)
+        }
+    }
+
+    private const val TIGHT_TAG = 0x7f0b7001
 }
 
 /**

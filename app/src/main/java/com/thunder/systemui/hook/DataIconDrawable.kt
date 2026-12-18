@@ -58,7 +58,8 @@ internal class DataIconDrawable(private val ctx: Context, private val resId: Int
 
     override fun draw(canvas: Canvas) {
         val b = bounds
-        if (b.isEmpty || oem) return
+        if (oem) { Oem.tighten(callback as? android.view.View); return }
+        if (b.isEmpty) return
         if (stockStyle) {
             stock?.let {
                 it.setBounds(b.left, b.top, b.right, b.bottom)

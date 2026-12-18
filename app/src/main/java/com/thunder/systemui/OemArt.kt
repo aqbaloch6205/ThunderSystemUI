@@ -40,10 +40,10 @@ object OemArt {
         c.drawText(label, x, h * 0.50f - lift, p)
 
         val dim = (color and 0x00FFFFFF) or ((((color ushr 24) * 0.38f).toInt()) shl 24)
-        val tri = w * 0.44f
-        val th = h * 0.17f
-        val cx = x + p.measureText(label) / 2f
-        val top = h * 0.62f - lift
+        val tri = w * 0.56f
+        val th = h * 0.19f
+        val cx = x + p.measureText(label) * 0.36f // a little left of the type's centre
+        val top = h * 0.58f - lift
         p.color = if (up) color else dim
         path.reset()
         path.moveTo(cx, top); path.lineTo(cx + tri / 2f, top + th); path.lineTo(cx - tri / 2f, top + th); path.close()

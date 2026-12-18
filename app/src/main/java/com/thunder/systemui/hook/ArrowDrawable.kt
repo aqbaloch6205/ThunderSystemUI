@@ -32,7 +32,8 @@ internal class ArrowDrawable(private val ctx: Context, private val stock: Drawab
 
     override fun draw(canvas: Canvas) {
         val b = bounds
-        if (oem || b.isEmpty) return
+        if (oem) { Oem.tighten(callback as? android.view.View); return }
+        if (b.isEmpty) return
         stock?.let {
             it.setBounds(b.left, b.top, b.right, b.bottom)
             it.setTintList(tint)
