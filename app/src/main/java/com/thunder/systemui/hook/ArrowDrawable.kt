@@ -52,13 +52,20 @@ internal class ArrowDrawable(private val ctx: Context, private val up: Boolean, 
             return
         }
         val s = if (style <= 0 || style >= ArrowArt.count) 1 else style
+        // Same size on Wi-Fi and mobile: the art has one fixed size (ArrowArt.BOX), centred in the slot the ROM gave the
+        // view, so the arrow stays exactly where the stock one was and only its look changes
+        val aw = Math.min(ArrowArt.BOX_W * density, b.width().toFloat())
+        val ah = Math.min(ArrowArt.BOX_H * density, b.height().toFloat())
+        val k = Math.min(aw / (ArrowArt.BOX_W * density), ah / (ArrowArt.BOX_H * density))
+        val w = ArrowArt.BOX_W * density * k
+        val h = ArrowArt.BOX_H * density * k
         val t = tint
         val base = if (t != null) t.getColorForState(state, t.defaultColor) else 0xFFFFFFFF.toInt()
         val a = (base ushr 24) * alphaValue / 255
         val color = (base and 0x00FFFFFF) or (a shl 24)
         canvas.save()
-        canvas.translate(b.left.toFloat(), b.top.toFloat())
-        ArrowArt.draw(canvas, s, up, b.width().toFloat(), b.height().toFloat(), color, paint)
+        canvas.translate(b.left + (b.width() - w) / 2f, b.top + (b.height() - h) / 2f)
+        ArrowArt.draw(canvas, s, up, w, h, color, paint)
         canvas.restore()
     }
 
@@ -82,10 +89,10 @@ internal class ArrowDrawable(private val ctx: Context, private val up: Boolean, 
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
     override fun getIntrinsicWidth(): Int =
-        if (stockStyle) stock?.intrinsicWidth ?: 0 else Math.ceil((ArrowArt.BOX_W * density).toDouble()).toInt()
+        stock?.intrinsicWidth?.takeIf { it > 0 } ?: Math.ceil((ArrowArt.BOX_W * density).toDouble()).toInt()
 
     override fun getIntrinsicHeight(): Int =
-        if (stockStyle) stock?.intrinsicHeight ?: 0 else Math.ceil((ArrowArt.BOX_H * density).toDouble()).toInt()
+        stock?.intrinsicHeight?.takeIf { it > 0 } ?: Math.ceil((ArrowArt.BOX_H * density).toDouble()).toInt()
 
     companion object {
         private val live: MutableSet<ArrowDrawable> = Collections.newSetFromMap(WeakHashMap<ArrowDrawable, Boolean>())
