@@ -26,7 +26,7 @@ import android.widget.TextView
 import android.widget.Toast
 
 /**
- * "Status bar" page (opened from the System UI list, SystemUiActivity). Tap a tile = pick it; the value goes to
+ * "Status bar" page (opened from the Status bar card in Thunder Styles). Tap a tile = pick it; the value goes to
  * Settings.System where SystemUI reads it live. The preview stays at the top (it does not scroll) and plays a signal
  * that goes up and down; the floating Signal / Wi-Fi switch at the bottom picks which list is shown.
  */
@@ -37,7 +37,11 @@ class StatusBarActivity : Activity() {
     private var wifiStyle = SignalArt.STOCK
     private var dimEmpty = true
     private var previewDark = true
-    private var tab = 0 // 0 = signal, 1 = Wi-Fi, 2 = battery, 3 = layout
+    private var tab = 0 // 0 = signal, 1 = Wi-Fi, 2 = data, 3 = battery, 4 = layout
+    private var dataStyle = DataArt.THUNDER
+    private lateinit var pData: DataBadgeView
+    private val dataTiles = ArrayList<View>()
+    private val dataLabels = listOf("5G", "4G", "LTE", "H+", "5G+", "E")
     private var stacked = false
 
     private lateinit var previewBar: FrameLayout
@@ -64,6 +68,7 @@ class StatusBarActivity : Activity() {
             val lv = seq[step % seq.size]
             pSignal.level = lv
             pWifi.level = seq[(step + 2) % seq.size]
+            pData.label = dataLabels[(step / 3) % dataLabels.size]
             if (stacked) pSignal.sim2 = seq[(step + 3) % seq.size]
             charge = if (charge <= 10) 100 else charge - 10
             pBattery.level = charge
@@ -85,6 +90,7 @@ class StatusBarActivity : Activity() {
         previewDark = night
         signalStyle = StatusKeys.int(contentResolver, StatusKeys.SIGNAL_STYLE, SignalArt.THUNDER_SIGNAL).coerceIn(0, SignalArt.count(true) - 1)
         wifiStyle = StatusKeys.int(contentResolver, StatusKeys.WIFI_STYLE, SignalArt.THUNDER_WIFI).coerceIn(0, SignalArt.count(false) - 1)
+        dataStyle = StatusKeys.int(contentResolver, StatusKeys.DATA_STYLE, DataArt.THUNDER).coerceIn(0, DataArt.count - 1)
         dimEmpty = StatusKeys.int(contentResolver, StatusKeys.DIM_EMPTY, 1) != 0
         stacked = StatusKeys.int(contentResolver, StatusKeys.DUAL_STACK, 0) != 0
 
@@ -144,7 +150,9 @@ class StatusBarActivity : Activity() {
             LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         val layoutPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         layoutPage.addView(barEditor(this, pal), LinearLayout.LayoutParams(full, wrap))
-        val grids = listOf(signalPage, styleGrid(mobile = false), batteryPage, layoutPage)
+        val dataPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        dataPage.addView(dataGrid(), LinearLayout.LayoutParams(full, wrap))
+        val grids = listOf(signalPage, styleGrid(mobile = false), dataPage, batteryPage, layoutPage)
         grids.forEachIndexed { i, g ->
             g.visibility = if (i == tab) View.VISIBLE else View.GONE
             col.addView(g, LinearLayout.LayoutParams(full, wrap))
@@ -160,7 +168,7 @@ class StatusBarActivity : Activity() {
             setPadding(0, dp(18), 0, 0)
         })
 
-        val tabs = Segment(this, listOf("Signal", "Wi-Fi", "Battery", "Layout"), pal) { i ->
+        val tabs = Segment(this, listOf("Signal", "Wi-Fi", "Data", "Battery", "Layout"), pal) { i ->
             tab = i
             grids.forEachIndexed { k, g -> g.visibility = if (k == i) View.VISIBLE else View.GONE }
             dimBox.visibility = if (i >= 2) View.GONE else View.VISIBLE
@@ -168,7 +176,7 @@ class StatusBarActivity : Activity() {
         }
         tabs.select(tab, notify = false)
         tabs.elevation = dp(10).toFloat()
-        val float = FrameLayout.LayoutParams(dp(340), wrap, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+        val float = FrameLayout.LayoutParams(dp(360), wrap, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = dp(16)
         }
         root.addView(tabs, float)
@@ -223,9 +231,11 @@ class StatusBarActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        pData = DataBadgeView(this)
         pSignal = StatusIconView(this, true)
         pWifi = StatusIconView(this, false)
         pBattery = BatteryView(this)
+        right.addView(pData, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(13)).apply { rightMargin = dp(3) })
         right.addView(pSignal, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(8) })
         right.addView(pWifi, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(10) })
         right.addView(pBattery, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -264,6 +274,8 @@ class StatusBarActivity : Activity() {
         pSignal.sim2 = if (stacked) (pSignal.sim2 ?: 2) else null
         demoNote.visibility = if (stacked && !twoSims()) View.VISIBLE else View.GONE
         pWifi.style = wifiStyle
+        pData.style = dataStyle
+        pData.color = fg
         pSignal.color = fg
         pWifi.color = fg
         pSignal.dimEmpty = dimEmpty
@@ -275,6 +287,7 @@ class StatusBarActivity : Activity() {
         pinCard?.visibility = if (batteryPercent && BatteryArt.canPin(batteryStyle)) View.VISIBLE else View.GONE
         batteryTiles.forEach { it.invalidate() }
         tiles.forEach { it.invalidate() }
+        dataTiles.forEach { it.invalidate() }
     }
 
     // ---- style pickers ---------------------------------------------------------------------------------------------
@@ -344,6 +357,77 @@ class StatusBarActivity : Activity() {
             p.textSize = dp(12).toFloat() * (resources.configuration.fontScale.coerceAtMost(1.2f))
             p.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             c.drawText(SignalArt.name(style, mobile), w / 2f, h - dp(14).toFloat(), p)
+        }
+    }
+
+    // ---- data (network type badge) ---------------------------------------------------------------------------------
+
+    private fun dataGrid(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = FrostDrawable(this@StatusBarActivity, night, 28)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        for (styles in (0 until DataArt.count).chunked(3)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (k in 0 until 3) {
+                val style = styles.getOrNull(k)
+                val cell = if (style == null) View(this) else DataTile(style).also { dataTiles += it }
+                row.addView(cell, LinearLayout.LayoutParams(0, dp(92), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+            }
+            box.addView(row)
+        }
+        return box
+    }
+
+    private inner class DataTile(val style: Int) : View(this@StatusBarActivity) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val r = RectF()
+
+        init {
+            isClickable = true
+            pressScale()
+            setOnClickListener {
+                if (put(StatusKeys.DATA_STYLE, style)) {
+                    dataStyle = style
+                    performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    applyPreview()
+                }
+            }
+        }
+
+        override fun onDraw(c: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val sel = style == dataStyle
+            r.set(0f, 0f, w, h)
+            p.style = Paint.Style.FILL
+            p.color = if (sel) blend(pal.chip, pal.accent, if (night) 0.30f else 0.14f) else pal.chip
+            c.drawRoundRect(r, dp(20).toFloat(), dp(20).toFloat(), p)
+            if (sel) {
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = dp(2).toFloat()
+                p.color = pal.accent
+                r.inset(dp(1).toFloat(), dp(1).toFloat())
+                c.drawRoundRect(r, dp(19).toFloat(), dp(19).toFloat(), p)
+            }
+            // Stock has no art of its own on the page: the tile shows a plain badge
+            val art = if (style == DataArt.STOCK) 1 else style
+            val bh = dp(18).toFloat()
+            val bw = DataArt.width(art, "5G", bh, p)
+            c.save()
+            c.translate((w - bw) / 2f, dp(20).toFloat())
+            DataArt.draw(c, art, "5G", bw, bh, pal.text, p)
+            c.restore()
+            p.style = Paint.Style.FILL
+            p.xfermode = null
+            p.textSkewX = 0f
+            p.strokeWidth = 0f
+            p.color = if (sel) pal.accent else pal.sub
+            p.textAlign = Paint.Align.CENTER
+            p.textSize = dp(12).toFloat() * (resources.configuration.fontScale.coerceAtMost(1.2f))
+            p.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            c.drawText(DataArt.name(style), w / 2f, h - dp(14).toFloat(), p)
         }
     }
 

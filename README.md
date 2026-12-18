@@ -1,18 +1,11 @@
 # Thunder SystemUI
 
-`com.thunder.systemui`: System UI settings (hub page + Status bar page) and SystemUI hooks for the Thunder OS status bar (Android 17 AOSP).
+`com.thunder.systemui`: settings page and SystemUI hooks for the Thunder OS status bar (Android 17 AOSP).
 First target: **signal and Wi-Fi icons**. More status bar items follow the same pattern.
 
-**System app, no app-drawer icon.** The "System UI" card in Thunder Styles opens it
+**System app, no app-drawer icon.** The "Status bar" card in Thunder Styles opens it
 (`com.thunder.systemui.action.OPEN`, Styles has `<queries>` for this package). Manual:
 `adb shell am start -a com.thunder.systemui.action.OPEN`.
-
-## System UI hub (`SystemUiActivity.kt`)
-`OPEN` shows the **System UI** list: grouped rows (Status bar / Notifications and panels / System). Status bar is live and
-opens `StatusBarActivity` (also reachable alone: `adb shell am start -a com.thunder.systemui.action.STATUS_BAR`).
-Notifications, Quick settings, Heads-up and island, Navigation bar, Volume panel and Power menu are "Soon" rows.
-**Add an option = one `Entry(...)` line in `SystemUiActivity.groups`**; give it `target = TheActivity::class.java`
-(and register the activity in the manifest) to make it live, leave `target` out to keep it as "Soon".
 
 ## Page
 A fixed preview at the top (status bar mock with a moving signal, Dark / Light switch), one list of tiles below it,
@@ -25,6 +18,7 @@ chosen with the floating **Signal / Wi-Fi** switch (each has its own list, see b
 | `thunder_sb_wifi_style` | 0 Stock (exact stock vector), 1 iOS, 2 Pixel, 3 One UI, 4 HyperOS, 5 Nothing, 6 Outline, 7 Flat, 8 Ripple, 9 Blocks, 10 Thunder, 11 Chevron, 12 Stack, 13 Halo, 14 Radio, 15 Heart, 16 Target, 17 Spokes, 18 Surge, 19 Cut, 20 Rainbow, 21 Wavy. Default (key not set): 10 |
 | `thunder_sb_bridge_ver` | written by SystemUI (SysUiBridge.init): the code version SystemUI really runs |
 | `thunder_sb_dual_stack` | 1 = with two SIMs, one stacked icon (`hook/DualSim.kt`), default 0 |
+| `thunder_sb_data_style` | network type badge (5G / 4G / LTE / H+ ...): 0 Stock (the ROM's vector), 1 iOS, 2 One UI, 3 HyperOS, 4 Pill, 5 Outline, 6 Thunder, 7 Underline, 8 Brackets, 9 Tag. Default (key not set): 6. Changes apply live, also back to Stock |
 | `thunder_sb_dim_empty` | 1 = unused levels faded (default), 0 = not drawn |
 
 Stock (0) means SystemUI is untouched. Needs `WRITE_SETTINGS`: platform key, or on a test install the page opens
@@ -61,3 +55,7 @@ page is the stock vector itself (`STOCK_WIFI_DATA`), so the preview matches the 
 the move left / right in dp (-60..60) and the move up / down in dp (-30..30). Default `100,0,0,...`. SystemUI side:
 `hook/BarTuner.kt`, called from the smali `ThunderHooks.statusBar(view)` at the end of `onFinishInflate` of PhoneStatusBarView
 and KeyguardStatusBarView (see `smali/README.md`). Start half = clock side, end half = icon side.
+
+
+## Data badge (v40, page tab "Data")
+`DataArt.kt` draws the badges, `hook/DataIconDrawable.kt` is the drawable SystemUI shows (it reads `thunder_sb_data_style` live, and with Stock it draws the ROM's own vector). Bridge op `"data", drawableRes, context`; the resource entry name (`ic_5g_plus_mobiledata`) gives the text, anything else stays stock. Badge slot height `DataArt.BOX_H` = 12 dp, the width follows the text. Smali: see `smali/README.md` (one patched file + two new methods in ThunderHooks). In/out activity arrows are not touched yet.
