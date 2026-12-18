@@ -17,6 +17,13 @@ class OemAdj(
 ) {
     fun encode() = "$typeSize,$typeX,$typeY,$arrowSize,$arrowX,$arrowY"
 
+    /** Copy with field [i] (0 type size, 1 type x, 2 type y, 3 arrow size, 4 arrow x, 5 arrow y) set. */
+    fun with(i: Int, v: Int): OemAdj {
+        val a = intArrayOf(typeSize, typeX, typeY, arrowSize, arrowX, arrowY)
+        a[i] = v
+        return OemAdj(a[0], a[1], a[2], a[3], a[4], a[5])
+    }
+
     companion object {
         const val UNIT = 0.25f
         const val SIZE_MIN = 60

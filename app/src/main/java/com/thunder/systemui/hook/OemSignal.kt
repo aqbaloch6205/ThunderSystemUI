@@ -25,8 +25,11 @@ internal class OemState {
     var up = false
     val signals: MutableSet<OemSignalDrawable> = Collections.newSetFromMap(WeakHashMap<OemSignalDrawable, Boolean>())
 
-    fun changed() {
-        for (s in signals.toList()) s.invalidateSelf()
+    fun changed(relayout: Boolean = false) {
+        for (s in signals.toList()) {
+            s.invalidateSelf()
+            if (relayout) (s.callback as? View)?.requestLayout()
+        }
     }
 }
 
@@ -52,18 +55,44 @@ internal object Oem {
 
     fun state(group: View): OemState = states.getOrPut(group) { OemState() }
 
-    /** The ROM's own type / arrow view is 1px wide while the OEM look is on: drop its margins and padding too, so no gap is left. */
+    private val tightened = WeakHashMap<View, IntArray>()
+
+    /** The ROM's own type / arrow view draws nothing while the OEM look is on: make it 1x1 px without margins or padding, no room wasted. */
     fun tighten(v: View?) {
-        if (v == null || v.getTag(TIGHT_TAG) != null) return
-        v.setTag(TIGHT_TAG, true)
+        if (v == null || tightened.containsKey(v)) return
+        val lp = v.layoutParams ?: return
+        val m = lp as? android.view.ViewGroup.MarginLayoutParams
+        tightened[v] = intArrayOf(lp.width, lp.height, m?.marginStart ?: 0, m?.marginEnd ?: 0, v.paddingStart, v.paddingEnd)
         v.post {
-            (v.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let {
-                it.setMargins(0, 0, 0, 0)
-                it.marginStart = 0
-                it.marginEnd = 0
+            lp.width = 1
+            lp.height = 1
+            m?.let { it.marginStart = 0; it.marginEnd = 0 }
+            v.layoutParams = lp
+            v.setPaddingRelative(0, v.paddingTop, 0, v.paddingBottom)
+        }
+    }
+
+    /** OEM look switched off: the ROM's view gets its size back. */
+    fun untighten(v: View?) {
+        val o = tightened.remove(v ?: return) ?: return
+        v.post {
+            v.layoutParams?.let {
+                it.width = o[0]
+                it.height = o[1]
+                (it as? android.view.ViewGroup.MarginLayoutParams)?.let { m -> m.marginStart = o[2]; m.marginEnd = o[3] }
                 v.layoutParams = it
             }
-            v.setPadding(0, 0, 0, 0)
+            v.setPaddingRelative(o[4], v.paddingTop, o[5], v.paddingBottom)
+        }
+    }
+
+    /** All the ROM's type / arrow ImageViews inside a mobile icon (they hold our hidden drawables). */
+    fun tightenViews(group: View?) {
+        val g = group as? android.view.ViewGroup ?: return
+        for (i in 0 until g.childCount) {
+            val c = g.getChildAt(i)
+            if (c is android.widget.ImageView && (c.drawable is DataIconDrawable || c.drawable is ArrowDrawable)) tighten(c)
+            else if (c is android.view.ViewGroup) tightenViews(c)
         }
     }
 
@@ -132,7 +161,6 @@ internal object Oem {
     }
 
     private const val GROUP_TAG = 0x7f0b7003
-    private const val TIGHT_TAG = 0x7f0b7001
 }
 
 /**
@@ -166,7 +194,7 @@ internal class OemSignalDrawable(
         if (role != DualSim.PRIMARY) Oem.tightGroup((callback as? View)?.let { Oem.group(it) }, callback as? View, 1.7f)
         val total = b.width().toFloat()
         val h = b.height().toFloat()
-        val colW = total * OemArt.COL_W / (OemArt.COL_W + OemArt.BAR_W)
+        val colW = if (st?.label != null) total * OemArt.COL_W / (OemArt.COL_W + OemArt.BAR_W) else 0f
         canvas.save()
         canvas.translate(b.left.toFloat(), b.top.toFloat())
         OemArt.draw(canvas, st?.label?.let { DataArt.relabel(it, mode) }, st?.down == true, st?.up == true, colW, h, color, paint, role == DualSim.PRIMARY, OemAdj.load(ctx.contentResolver))
@@ -200,6 +228,11 @@ internal class OemSignalDrawable(
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
-    override fun getIntrinsicWidth(): Int = if (stack != null && DualSim.role(this, stack) == DualSim.SECONDARY) 1 else Math.ceil(((OemArt.COL_W + OemArt.BAR_W) * density).toDouble()).toInt()
+    override fun getIntrinsicWidth(): Int {
+        if (stack != null && DualSim.role(this, stack) == DualSim.SECONDARY) return 1
+        // no data type on this SIM (or on Wi-Fi): no empty column, the bars only
+        val col = (callback as? View)?.let { Oem.group(it) }?.let { Oem.state(it) }?.label != null
+        return Math.ceil(((if (col) OemArt.COL_W else 0f) + OemArt.BAR_W) * density.toDouble()).toInt()
+    }
     override fun getIntrinsicHeight(): Int = Math.ceil((OemArt.BOX_H * density).toDouble()).toInt()
 }

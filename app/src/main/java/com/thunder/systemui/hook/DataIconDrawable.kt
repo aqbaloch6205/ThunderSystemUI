@@ -52,6 +52,7 @@ internal class DataIconDrawable(private val ctx: Context, private val resId: Int
             style = s
             mode = m
             oem = o
+            if (!o) Oem.untighten(callback as? android.view.View)
             invalidateSelf()
         }
     }

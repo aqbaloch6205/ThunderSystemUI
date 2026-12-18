@@ -535,13 +535,13 @@ class StatusBarActivity : Activity() {
             val o = oemAdj
             val pm = OemAdj.POS_MAX
             body.addView(TextView(this).apply { text = "Network type (4G)"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD; setTextColor(pal.text); setPadding(0, dp(4), 0, 0) })
-            slider("Size", OemAdj.SIZE_MIN, OemAdj.SIZE_MAX, o.typeSize, size) { OemAdj(it, o.typeX, o.typeY, o.arrowSize, o.arrowX, o.arrowY) }
-            slider("Left / right", -pm, pm, o.typeX, lr) { OemAdj(o.typeSize, it, o.typeY, o.arrowSize, o.arrowX, o.arrowY) }
-            slider("Up / down", -pm, pm, o.typeY, ud) { OemAdj(o.typeSize, o.typeX, it, o.arrowSize, o.arrowX, o.arrowY) }
+            slider("Size", OemAdj.SIZE_MIN, OemAdj.SIZE_MAX, o.typeSize, size) { oemAdj.with(0, it) }
+            slider("Left / right", -pm, pm, o.typeX, lr) { oemAdj.with(1, it) }
+            slider("Up / down", -pm, pm, o.typeY, ud) { oemAdj.with(2, it) }
             body.addView(TextView(this).apply { text = "Arrows"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD; setTextColor(pal.text); setPadding(0, dp(16), 0, 0) })
-            slider("Size", OemAdj.SIZE_MIN, OemAdj.SIZE_MAX, o.arrowSize, size) { OemAdj(o.typeSize, o.typeX, o.typeY, it, o.arrowX, o.arrowY) }
-            slider("Left / right", -pm, pm, o.arrowX, lr) { OemAdj(o.typeSize, o.typeX, o.typeY, o.arrowSize, it, o.arrowY) }
-            slider("Up / down", -pm, pm, o.arrowY, ud) { OemAdj(o.typeSize, o.typeX, o.typeY, o.arrowSize, o.arrowX, it) }
+            slider("Size", OemAdj.SIZE_MIN, OemAdj.SIZE_MAX, o.arrowSize, size) { oemAdj.with(3, it) }
+            slider("Left / right", -pm, pm, o.arrowX, lr) { oemAdj.with(4, it) }
+            slider("Up / down", -pm, pm, o.arrowY, ud) { oemAdj.with(5, it) }
             body.addView(TextView(this).apply {
                 text = "Reset"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
                 setTextColor(pal.text); background = FrostDrawable(this@StatusBarActivity, night, 22); setPadding(0, dp(13), 0, dp(13))

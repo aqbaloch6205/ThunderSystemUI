@@ -85,9 +85,11 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         val label = if (res == -1) null else try { com.thunder.systemui.DataArt.label(v.context.resources.getResourceEntryName(res)) } catch (_: Throwable) { null }
         val st = Oem.state(g)
         if (st.label != label) {
+            val had = st.label != null
             st.label = label
-            st.changed()
+            st.changed(had != (label != null))
         }
+        if (Oem.enabled(v.context)) g.post { Oem.tightenViews(g) }
     }
 
     /** Remembers which arrow is lit for the OEM look, and puts [ArrowDrawable] into the view (acts once per view). */
@@ -98,6 +100,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             if (kind == 1) st.down = visible else st.up = visible
             st.changed()
         }
+        if (g != null && Oem.enabled(v.context)) Oem.tighten(v)
         val cur = v.drawable
         if (cur is ArrowDrawable) return
         v.setImageDrawable(ArrowDrawable(v.context, cur, g != null))

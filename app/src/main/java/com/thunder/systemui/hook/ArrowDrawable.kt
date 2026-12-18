@@ -26,6 +26,7 @@ internal class ArrowDrawable(private val ctx: Context, private val stock: Drawab
         val o = linked && Oem.enabled(ctx)
         if (o != oem) {
             oem = o
+            if (!o) Oem.untighten(callback as? android.view.View)
             invalidateSelf()
         }
     }
