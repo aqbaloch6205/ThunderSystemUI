@@ -15,7 +15,7 @@ object StatusKeys {
     const val SMALL_TYPE = "thunder_sb_small_type"       // 0 / 1, default 1: network type + data arrows on the signal icon (OEM look, OemArt)
     const val DIM_EMPTY = "thunder_sb_dim_empty"         // 0 / 1, default 1
 
-    const val DUAL_STACK = "thunder_sb_dual_stack"       // 0 / 1, default 0: both SIMs in one icon
+    const val DUAL_STACK = "thunder_sb_dual_stack"       // 0 / 1, default 1: both SIMs in one icon
 
     const val BATTERY_STYLE = "thunder_sb_battery_style"     // ids: BatteryArt, default Thunder
     const val BATTERY_PIN = "thunder_sb_battery_pct_inside" // 0 / 1, default 1
@@ -25,7 +25,7 @@ object StatusKeys {
     const val BRIDGE_VER = "thunder_sb_bridge_ver"
 
     /** Bump with every release of the hook / art code. Same number as versionCode in app/build.gradle.kts. */
-    const val VERSION = 43
+    const val VERSION = 44
 
     fun int(cr: ContentResolver, key: String, def: Int): Int =
         try { Settings.System.getInt(cr, key, def) } catch (_: Throwable) { def }

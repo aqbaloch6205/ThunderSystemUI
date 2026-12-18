@@ -62,7 +62,7 @@ internal class StackedIconView private constructor(ctx: Context, private val ori
     private fun refresh() {
         style = int(StatusKeys.SIGNAL_STYLE, SignalArt.THUNDER_SIGNAL)
         dimEmpty = int(StatusKeys.DIM_EMPTY, 1) != 0
-        val wanted = style in 1 until SignalArt.count(true) || int(StatusKeys.DUAL_STACK, 0) != 0
+        val wanted = style in 1 until SignalArt.count(true) || int(StatusKeys.DUAL_STACK, 1) != 0
         val ours = wanted && DualSim.subs(context).size >= 2
         // OEM look on: the data SIM's own icon draws type + arrows + both SIMs (OemSignalDrawable), so this extra icon and the ROM's stay hidden
         val oem = ours && Oem.enabled(context)

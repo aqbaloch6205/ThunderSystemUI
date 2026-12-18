@@ -104,7 +104,7 @@ class StatusBarActivity : Activity() {
         labelMode = StatusKeys.int(contentResolver, StatusKeys.DATA_LABEL, DataArt.LABEL_ROM).coerceIn(0, 2)
         smallType = StatusKeys.int(contentResolver, StatusKeys.SMALL_TYPE, 1) != 0
         dimEmpty = StatusKeys.int(contentResolver, StatusKeys.DIM_EMPTY, 1) != 0
-        stacked = StatusKeys.int(contentResolver, StatusKeys.DUAL_STACK, 0) != 0
+        stacked = StatusKeys.int(contentResolver, StatusKeys.DUAL_STACK, 1) != 0
 
         batteryStyle = StatusKeys.int(contentResolver, StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER).coerceIn(0, BatteryArt.count - 1)
         batteryPercent = StatusKeys.int(contentResolver, StatusKeys.BATTERY_PERCENT, 1) != 0

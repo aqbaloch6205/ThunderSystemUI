@@ -20,7 +20,10 @@ object OemArt {
     private val path = Path()
 
     /** Draws the column into (0,0)-(w,h). [label] null = nothing (no mobile data type). Lit arrow = data moving that way. */
-    fun draw(c: Canvas, label: String?, down: Boolean, up: Boolean, w: Float, h: Float, color: Int, p: Paint) {
+    fun draw(c: Canvas, label: String?, down: Boolean, up: Boolean, w: Float, h: Float, color: Int, p: Paint, stacked: Boolean = false) {
+        // stacked (two SIM rows): the type sits higher and a little further right; single: a little right, close to the bars
+        val lift = if (stacked) h * 0.10f else 0f
+        val shift = w * (if (stacked) 0.22f else 0.14f)
         if (label == null) return
         p.style = Paint.Style.FILL
         p.xfermode = null
@@ -33,14 +36,14 @@ object OemArt {
         val tw = p.measureText(label)
         if (tw > w) { size *= w / tw; p.textSize = size }
         p.color = color
-        val x = w - p.measureText(label) - w * 0.02f // flush to the bars
-        c.drawText(label, x, h * 0.50f, p)
+        val x = w - p.measureText(label) + shift // flush to the bars
+        c.drawText(label, x, h * 0.50f - lift, p)
 
         val dim = (color and 0x00FFFFFF) or ((((color ushr 24) * 0.38f).toInt()) shl 24)
         val tri = w * 0.44f
         val th = h * 0.17f
         val cx = x + p.measureText(label) / 2f
-        val top = h * 0.62f
+        val top = h * 0.62f - lift
         p.color = if (up) color else dim
         path.reset()
         path.moveTo(cx, top); path.lineTo(cx + tri / 2f, top + th); path.lineTo(cx - tri / 2f, top + th); path.close()

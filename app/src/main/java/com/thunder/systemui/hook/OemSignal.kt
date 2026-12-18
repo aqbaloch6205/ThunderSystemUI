@@ -85,7 +85,7 @@ internal class OemSignalDrawable(
         val colW = total * OemArt.COL_W / (OemArt.COL_W + OemArt.BAR_W)
         canvas.save()
         canvas.translate(b.left.toFloat(), b.top.toFloat())
-        OemArt.draw(canvas, st?.label?.let { DataArt.relabel(it, mode) }, st?.down == true, st?.up == true, colW, h, color, paint)
+        OemArt.draw(canvas, st?.label?.let { DataArt.relabel(it, mode) }, st?.down == true, st?.up == true, colW, h, color, paint, role == DualSim.PRIMARY)
         val barH = (h * SignalArt.BOX_H / OemArt.BOX_H).coerceAtMost(h)
         canvas.translate(colW, (h - barH) / 2f)
         if (role == DualSim.PRIMARY) {

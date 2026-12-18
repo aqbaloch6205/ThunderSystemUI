@@ -55,7 +55,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
 
     private fun signal(level: Int, levels: Int, ctx: Context): Any? {
         val style = int(ctx, StatusKeys.SIGNAL_STYLE, SignalArt.THUNDER_SIGNAL)
-        val stacked = int(ctx, StatusKeys.DUAL_STACK, 0) != 0 && DualSim.subs(ctx).size >= 2
+        val stacked = int(ctx, StatusKeys.DUAL_STACK, 1) != 0 && DualSim.subs(ctx).size >= 2
         val oem = Oem.enabled(ctx)
         // the OEM look is our own drawing (type + arrows + bars), whatever the style
         if (oem) return OemSignalDrawable(ctx, style.coerceIn(0, SignalArt.count(true) - 1), int(ctx, StatusKeys.DIM_EMPTY, 1) != 0,
