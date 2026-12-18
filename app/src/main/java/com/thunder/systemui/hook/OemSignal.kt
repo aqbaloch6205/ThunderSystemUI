@@ -10,6 +10,7 @@ import android.graphics.PorterDuff
 import android.graphics.drawable.Drawable
 import android.view.View
 import com.thunder.systemui.DataArt
+import com.thunder.systemui.OemAdj
 import com.thunder.systemui.OemArt
 import com.thunder.systemui.SignalArt
 import com.thunder.systemui.StatusKeys
@@ -66,21 +67,49 @@ internal object Oem {
         }
     }
 
+    /** Groups collapsed by [collapse] with their original width / margins, so they can come back when stacking is switched off. */
+    private val collapsed = WeakHashMap<View, IntArray>()
+
     /** The second SIM's whole icon while stacked: it draws nothing, so take no room at all (no margins, no leftover views). */
     fun collapse(group: View?) {
-        if (group == null || group.getTag(COLLAPSE_TAG) != null) return
-        group.setTag(COLLAPSE_TAG, true)
+        if (group == null || collapsed.containsKey(group)) return
+        val lp = group.layoutParams ?: return
+        val m = lp as? android.view.ViewGroup.MarginLayoutParams
+        collapsed[group] = intArrayOf(lp.width, m?.marginStart ?: 0, m?.marginEnd ?: 0)
         group.post {
-            (group.layoutParams)?.let {
-                it.width = 0
-                (it as? android.view.ViewGroup.MarginLayoutParams)?.let { m -> m.setMargins(0, 0, 0, 0); m.marginStart = 0; m.marginEnd = 0 }
-                group.layoutParams = it
-            }
-            group.setPadding(0, 0, 0, 0)
-            (group as? android.view.ViewGroup)?.let { g ->
-                for (i in 0 until g.childCount) g.getChildAt(i).visibility = View.GONE
+            lp.width = 0
+            m?.let { it.marginStart = 0; it.marginEnd = 0 }
+            group.layoutParams = lp
+            (group as? android.view.ViewGroup)?.clipChildren = true
+        }
+    }
+
+    private fun relayout(v: View) {
+        v.requestLayout()
+        (v as? android.view.ViewGroup)?.let { g -> for (i in 0 until g.childCount) relayout(g.getChildAt(i)) }
+    }
+
+    /** Stacking is off (or one SIM): every collapsed icon gets its room back. */
+    fun restoreAll(ctx: Context) {
+        if (collapsed.isEmpty()) return
+        val stacking = StatusKeys.int(ctx.contentResolver, StatusKeys.DUAL_STACK, 1) != 0 && DualSim.subs(ctx).size >= 2
+        if (stacking) return
+        for ((g, o) in collapsed.entries.toList()) {
+            g.post {
+                g.layoutParams?.let {
+                    it.width = o[0]
+                    (it as? android.view.ViewGroup.MarginLayoutParams)?.let { m -> m.marginStart = o[1]; m.marginEnd = o[2] }
+                    g.layoutParams = it
+                }
+                relayout(g)
             }
         }
+        collapsed.clear()
+    }
+
+    /** The type / arrow tweak changed: every OEM signal redraws. */
+    fun reloadAll() {
+        for (st in states.values.toList()) st.changed()
     }
 
     /** The mobile icon itself (non stacked): the ROM's margins / padding around the signal view are dropped, a small gap of [gapDp] stays between icons. */
@@ -104,7 +133,6 @@ internal object Oem {
 
     private const val GROUP_TAG = 0x7f0b7003
     private const val TIGHT_TAG = 0x7f0b7001
-    private const val COLLAPSE_TAG = 0x7f0b7002
 }
 
 /**
@@ -135,13 +163,13 @@ internal class OemSignalDrawable(
         val color = (base and 0x00FFFFFF) or (a shl 24)
         val st = (callback as? View)?.let { Oem.group(it) }?.let { Oem.state(it) }
         st?.signals?.add(this)
-        if (role != DualSim.PRIMARY) Oem.tightGroup((callback as? View)?.let { Oem.group(it) }, callback as? View, 2f)
+        if (role != DualSim.PRIMARY) Oem.tightGroup((callback as? View)?.let { Oem.group(it) }, callback as? View, 1.7f)
         val total = b.width().toFloat()
         val h = b.height().toFloat()
         val colW = total * OemArt.COL_W / (OemArt.COL_W + OemArt.BAR_W)
         canvas.save()
         canvas.translate(b.left.toFloat(), b.top.toFloat())
-        OemArt.draw(canvas, st?.label?.let { DataArt.relabel(it, mode) }, st?.down == true, st?.up == true, colW, h, color, paint, role == DualSim.PRIMARY)
+        OemArt.draw(canvas, st?.label?.let { DataArt.relabel(it, mode) }, st?.down == true, st?.up == true, colW, h, color, paint, role == DualSim.PRIMARY, OemAdj.load(ctx.contentResolver))
         val barH = (h * SignalArt.BOX_H / OemArt.BOX_H).coerceAtMost(h)
         canvas.translate(colW, (h - barH) / 2f)
         if (role == DualSim.PRIMARY) {

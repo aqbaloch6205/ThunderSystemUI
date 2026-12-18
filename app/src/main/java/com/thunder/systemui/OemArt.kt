@@ -1,13 +1,49 @@
 package com.thunder.systemui
 
+import android.content.ContentResolver
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
+import android.provider.Settings
+
+/**
+ * Person's own tweak of the type and the arrows of the OEM look (Data tab, "Type and arrows"): size in %, position in
+ * steps of [UNIT] dp (x: + right, y: + down). Stored as one string in Settings.System, read live by SystemUI.
+ */
+class OemAdj(
+    val typeSize: Int = 100, val typeX: Int = 0, val typeY: Int = 0,
+    val arrowSize: Int = 100, val arrowX: Int = 0, val arrowY: Int = 0
+) {
+    fun encode() = "$typeSize,$typeX,$typeY,$arrowSize,$arrowX,$arrowY"
+
+    companion object {
+        const val UNIT = 0.25f
+        const val SIZE_MIN = 60
+        const val SIZE_MAX = 180
+        const val POS_MAX = 24 // x UNIT = 6 dp
+
+        private var raw: String? = null
+        private var cached = OemAdj()
+
+        fun parse(s: String?): OemAdj {
+            val a = s?.split(",")?.mapNotNull { it.trim().toIntOrNull() } ?: return OemAdj()
+            if (a.size != 6) return OemAdj()
+            return OemAdj(a[0].coerceIn(SIZE_MIN, SIZE_MAX), a[1].coerceIn(-POS_MAX, POS_MAX), a[2].coerceIn(-POS_MAX, POS_MAX),
+                a[3].coerceIn(SIZE_MIN, SIZE_MAX), a[4].coerceIn(-POS_MAX, POS_MAX), a[5].coerceIn(-POS_MAX, POS_MAX))
+        }
+
+        fun load(cr: ContentResolver): OemAdj {
+            val s = try { Settings.System.getString(cr, StatusKeys.OEM_ADJ) } catch (_: Throwable) { null }
+            if (s != raw) { raw = s; cached = parse(s) }
+            return cached
+        }
+    }
+}
 
 /**
  * "Small icon on signal", the OEM look: the network type (4G) small at the top left of the signal bars and the data
- * activity arrows (up over down) right under it. Used by the page preview and by SystemUI (hook/OemSignalDrawable).
+ * activity arrows (up over down, chevrons) right under it. Used by the page preview and by SystemUI (hook/OemSignalDrawable).
  * The column is [COL_W] x the icon height, the bars next to it are [BAR_W] wide (dp).
  */
 object OemArt {
@@ -20,11 +56,13 @@ object OemArt {
     private val path = Path()
 
     /** Draws the column into (0,0)-(w,h). [label] null = nothing (no mobile data type). Lit arrow = data moving that way. */
-    fun draw(c: Canvas, label: String?, down: Boolean, up: Boolean, w: Float, h: Float, color: Int, p: Paint, stacked: Boolean = false) {
+    fun draw(c: Canvas, label: String?, down: Boolean, up: Boolean, w: Float, h: Float, color: Int, p: Paint, stacked: Boolean = false, adj: OemAdj = OemAdj()) {
+        if (label == null) return
         // stacked (two SIM rows): the type sits higher and a little further right; single: a little right, close to the bars
         val lift = if (stacked) h * 0.10f else 0f
         val shift = w * (if (stacked) 0.22f else 0.14f)
-        if (label == null) return
+        val dp = w / COL_W
+        val u = OemAdj.UNIT * dp
         p.style = Paint.Style.FILL
         p.xfermode = null
         p.textSkewX = 0f
@@ -33,25 +71,40 @@ object OemArt {
         p.typeface = Typeface.create("sans-serif", Typeface.BOLD)
         var size = h * 0.46f
         p.textSize = size
-        val tw = p.measureText(label)
-        if (tw > w) { size *= w / tw; p.textSize = size }
+        val tw0 = p.measureText(label)
+        if (tw0 > w) { size *= w / tw0; p.textSize = size }
+        val base = p.measureText(label)
+        val x0 = w - base + shift
+        // the person's size for the type
+        p.textSize = size * adj.typeSize / 100f
         p.color = color
-        val x = w - p.measureText(label) + shift // flush to the bars
-        c.drawText(label, x, h * 0.44f - lift, p)
+        val twAdj = p.measureText(label)
+        c.drawText(label, w + shift - twAdj + adj.typeX * u, h * 0.44f - lift + adj.typeY * u, p)
 
+        // arrows: two chevrons, lit = data moves that way
         val dim = (color and 0x00FFFFFF) or ((((color ushr 24) * 0.38f).toInt()) shl 24)
-        val tri = w * 0.50f
-        val th = h * 0.16f
-        val cx = x + p.measureText(label) * 0.36f // a little left of the type's centre
-        val top = h * 0.60f - lift
+        val sc = adj.arrowSize / 100f
+        val cx = x0 + base * 0.36f + adj.arrowX * u
+        val aw = w * 0.20f * sc
+        val th = h * 0.13f * sc
+        val gap = h * 0.08f * sc
+        val yc = h * 0.80f - lift + adj.arrowY * u
+        val top = yc - (2 * th + gap) / 2f
+        p.style = Paint.Style.STROKE
+        p.strokeCap = Paint.Cap.ROUND
+        p.strokeJoin = Paint.Join.ROUND
+        p.strokeWidth = h * 0.075f * sc.coerceAtLeast(0.8f)
         p.color = if (up) color else dim
         path.reset()
-        path.moveTo(cx, top); path.lineTo(cx + tri / 2f, top + th); path.lineTo(cx - tri / 2f, top + th); path.close()
+        path.moveTo(cx - aw, top + th); path.lineTo(cx, top); path.lineTo(cx + aw, top + th)
         c.drawPath(path, p)
-        val y0 = top + th + h * 0.08f
+        val y0 = top + th + gap
         p.color = if (down) color else dim
         path.reset()
-        path.moveTo(cx - tri / 2f, y0); path.lineTo(cx + tri / 2f, y0); path.lineTo(cx, y0 + th); path.close()
+        path.moveTo(cx - aw, y0); path.lineTo(cx, y0 + th); path.lineTo(cx + aw, y0)
         c.drawPath(path, p)
+        p.style = Paint.Style.FILL
+        p.strokeCap = Paint.Cap.BUTT
+        p.strokeWidth = 0f
     }
 }

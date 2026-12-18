@@ -103,6 +103,7 @@ class StatusBarActivity : Activity() {
         dataStyle = StatusKeys.int(contentResolver, StatusKeys.DATA_STYLE, DataArt.THUNDER).coerceIn(0, DataArt.count - 1)
         labelMode = StatusKeys.int(contentResolver, StatusKeys.DATA_LABEL, DataArt.LABEL_ROM).coerceIn(0, 2)
         smallType = StatusKeys.int(contentResolver, StatusKeys.SMALL_TYPE, 1) != 0
+        oemAdj = OemAdj.parse(try { Settings.System.getString(contentResolver, StatusKeys.OEM_ADJ) } catch (_: Throwable) { null })
         dimEmpty = StatusKeys.int(contentResolver, StatusKeys.DIM_EMPTY, 1) != 0
         stacked = StatusKeys.int(contentResolver, StatusKeys.DUAL_STACK, 1) != 0
 
@@ -174,6 +175,7 @@ class StatusBarActivity : Activity() {
         dataGridBox = dataGrid()
         dataPage.addView(dataGridBox, LinearLayout.LayoutParams(full, wrap))
         dataPage.addView(labelCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+        dataPage.addView(oemAdjCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         val grids = listOf(signalPage, styleGrid(mobile = false), dataPage, batteryPage, layoutPage)
         grids.forEachIndexed { i, g ->
             g.visibility = if (i == tab) View.VISIBLE else View.GONE
@@ -301,6 +303,7 @@ class StatusBarActivity : Activity() {
         pData.color = fg
         // OEM look: the type and the arrows move onto the signal, the separate badge goes away
         pSignal.oem = smallType
+        pSignal.oemAdj = oemAdj
         pSignal.layoutParams = (pSignal.layoutParams as LinearLayout.LayoutParams).apply {
             width = if (smallType) dp(28) else dp(18)
             height = dp(13)
@@ -492,6 +495,60 @@ class StatusBarActivity : Activity() {
             setTextColor(pal.sub)
             setPadding(0, dp(2), 0, dp(12))
         })
+        return box
+    }
+
+    private var oemAdj = OemAdj()
+
+    /** Size and position of the type (4G) and of the arrows on the signal, each on its own. Saved when the finger lifts. */
+    private fun oemAdjCard(): View {
+        oemAdj = OemAdj.parse(try { Settings.System.getString(contentResolver, StatusKeys.OEM_ADJ) } catch (_: Throwable) { null })
+        val box = sectionCard("Type and arrows", "Make the network type and the arrows bigger, smaller or move them")
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(body)
+        fun save(v: OemAdj) {
+            oemAdj = v
+            val ok = try { Settings.System.putString(contentResolver, StatusKeys.OEM_ADJ, v.encode()) } catch (_: Throwable) { false }
+            if (!ok) Toast.makeText(this, "Allow \"Modify system settings\", then try again", Toast.LENGTH_LONG).show()
+            applyPreview()
+        }
+        fun build() {
+            body.removeAllViews()
+            fun slider(name: String, min: Int, max: Int, now: Int, show: (Int) -> String, set: (Int) -> OemAdj) {
+                val t = TextView(this).apply { text = "$name: ${show(now)}"; textSize = 14f; setTextColor(pal.text); setPadding(0, dp(10), 0, 0) }
+                body.addView(t)
+                body.addView(GlassSlider(this).apply {
+                    accent = pal.accent
+                    setOnTouchListener { v, _ -> v.parent.requestDisallowInterceptTouchEvent(true); false }
+                    this.max = max - min
+                    progress = now - min
+                    setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(s: android.widget.SeekBar, p: Int, user: Boolean) { t.text = "$name: ${show(p + min)}" }
+                        override fun onStartTrackingTouch(s: android.widget.SeekBar) {}
+                        override fun onStopTrackingTouch(s: android.widget.SeekBar) = save(set(s.progress + min))
+                    })
+                })
+            }
+            val size = { v: Int -> "$v%" }
+            val lr = { v: Int -> val d = v * OemAdj.UNIT; if (v < 0) "left ${-d} dp" else if (v > 0) "right $d dp" else "as is" }
+            val ud = { v: Int -> val d = v * OemAdj.UNIT; if (v < 0) "up ${-d} dp" else if (v > 0) "down $d dp" else "as is" }
+            val o = oemAdj
+            val pm = OemAdj.POS_MAX
+            body.addView(TextView(this).apply { text = "Network type (4G)"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD; setTextColor(pal.text); setPadding(0, dp(4), 0, 0) })
+            slider("Size", OemAdj.SIZE_MIN, OemAdj.SIZE_MAX, o.typeSize, size) { OemAdj(it, o.typeX, o.typeY, o.arrowSize, o.arrowX, o.arrowY) }
+            slider("Left / right", -pm, pm, o.typeX, lr) { OemAdj(o.typeSize, it, o.typeY, o.arrowSize, o.arrowX, o.arrowY) }
+            slider("Up / down", -pm, pm, o.typeY, ud) { OemAdj(o.typeSize, o.typeX, it, o.arrowSize, o.arrowX, o.arrowY) }
+            body.addView(TextView(this).apply { text = "Arrows"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD; setTextColor(pal.text); setPadding(0, dp(16), 0, 0) })
+            slider("Size", OemAdj.SIZE_MIN, OemAdj.SIZE_MAX, o.arrowSize, size) { OemAdj(o.typeSize, o.typeX, o.typeY, it, o.arrowX, o.arrowY) }
+            slider("Left / right", -pm, pm, o.arrowX, lr) { OemAdj(o.typeSize, o.typeX, o.typeY, o.arrowSize, it, o.arrowY) }
+            slider("Up / down", -pm, pm, o.arrowY, ud) { OemAdj(o.typeSize, o.typeX, o.typeY, o.arrowSize, o.arrowX, it) }
+            body.addView(TextView(this).apply {
+                text = "Reset"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+                setTextColor(pal.text); background = FrostDrawable(this@StatusBarActivity, night, 22); setPadding(0, dp(13), 0, dp(13))
+                setOnClickListener { save(OemAdj()); build() }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
+        }
+        build()
         return box
     }
 

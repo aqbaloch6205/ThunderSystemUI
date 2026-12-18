@@ -127,11 +127,11 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             try { Settings.System.putInt(app.contentResolver, StatusKeys.BRIDGE_VER, StatusKeys.VERSION) } catch (_: Throwable) {}
             val o = object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
-                    try { DataIconDrawable.reloadAll(); ArrowDrawable.reloadAll() } catch (_: Throwable) {}
+                    try { DataIconDrawable.reloadAll(); ArrowDrawable.reloadAll(); Oem.restoreAll(app); Oem.reloadAll() } catch (_: Throwable) {}
                     for (c in callbacks) (c as? Runnable)?.let { try { it.run() } catch (_: Throwable) {} }
                 }
             }
-            for (k in listOf(StatusKeys.SIGNAL_STYLE, StatusKeys.WIFI_STYLE, StatusKeys.DIM_EMPTY, StatusKeys.DUAL_STACK, StatusKeys.DATA_STYLE, StatusKeys.DATA_LABEL, StatusKeys.SMALL_TYPE)) {
+            for (k in listOf(StatusKeys.SIGNAL_STYLE, StatusKeys.WIFI_STYLE, StatusKeys.DIM_EMPTY, StatusKeys.DUAL_STACK, StatusKeys.DATA_STYLE, StatusKeys.DATA_LABEL, StatusKeys.SMALL_TYPE, StatusKeys.OEM_ADJ)) {
                 app.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, o)
             }
             observer = o

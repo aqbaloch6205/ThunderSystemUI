@@ -26,6 +26,8 @@ internal class StatusIconView(ctx: Context, private val mobile: Boolean) : View(
         set(v) { field = v; invalidate() }
     var oemLabel: String? = null
         set(v) { field = v; invalidate() }
+    var oemAdj = OemAdj()
+        set(v) { field = v; invalidate() }
     var oemDown = false
         set(v) { field = v; invalidate() }
     var oemUp = false
@@ -34,7 +36,7 @@ internal class StatusIconView(ctx: Context, private val mobile: Boolean) : View(
     override fun onDraw(c: Canvas) {
         if (oem && mobile) {
             val colW = width * OemArt.COL_W / (OemArt.COL_W + OemArt.BAR_W)
-            OemArt.draw(c, oemLabel, oemDown, oemUp, colW, height.toFloat(), color, paint, sim2 != null)
+            OemArt.draw(c, oemLabel, oemDown, oemUp, colW, height.toFloat(), color, paint, sim2 != null, oemAdj)
             c.save()
             c.translate(colW, 0f)
             val barH = (height * SignalArt.BOX_H / OemArt.BOX_H).coerceAtMost(height.toFloat())
