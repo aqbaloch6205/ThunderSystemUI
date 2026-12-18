@@ -12,8 +12,8 @@ import android.provider.Settings
  * steps of [UNIT] dp (x: + right, y: + down). Stored as one string in Settings.System, read live by SystemUI.
  */
 class OemAdj(
-    val typeSize: Int = 100, val typeX: Int = 0, val typeY: Int = 0,
-    val arrowSize: Int = 100, val arrowX: Int = 0, val arrowY: Int = 0
+    val typeSize: Int = 105, val typeX: Int = 0, val typeY: Int = -2, // size 105 %, 0.5 dp up
+    val arrowSize: Int = 105, val arrowX: Int = -4, val arrowY: Int = 0 // size 105 %, 1.0 dp left
 ) {
     fun encode() = "$typeSize,$typeX,$typeY,$arrowSize,$arrowX,$arrowY"
 

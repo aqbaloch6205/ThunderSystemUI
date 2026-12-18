@@ -192,7 +192,7 @@ class StatusBarActivity : Activity() {
             setPadding(0, dp(18), 0, 0)
         })
 
-        val tabs = Segment(this, listOf("Signal", "Wi-Fi", "Data", "Battery", "Layout"), pal) { i ->
+        val tabs = Segment(this, listOf("Signal", "Wi-Fi", "Data", "Battery", "Layout"), pal, icons = listOf(10, 11, 12, 13, 14)) { i ->
             tab = i
             grids.forEachIndexed { k, g -> g.visibility = if (k == i) View.VISIBLE else View.GONE }
             dimBox.visibility = if (i >= 2) View.GONE else View.VISIBLE

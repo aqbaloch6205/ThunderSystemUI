@@ -38,6 +38,7 @@ internal class Segment(
     private val pal: Pal,
     fill: Boolean = true,
     track: Int = pal.chip,
+    icons: List<Int>? = null, // TabIcon kinds: icons instead of the words (centred)
     private val onPick: (Int) -> Unit
 ) : LinearLayout(ctx) {
     private val d = resources.displayMetrics.density
@@ -67,9 +68,14 @@ internal class Segment(
         setWillNotDraw(false)
         clipChildren = false
         setPadding(ctx.dp(3), ctx.dp(3), ctx.dp(3), ctx.dp(3))
-        labels.forEach { s ->
+        labels.forEachIndexed { li, s ->
             val t = TextView(ctx).apply {
-                text = s
+                text = if (icons != null) "" else s
+                if (icons != null) {
+                    contentDescription = s
+                    setCompoundDrawables(null, TabIcon(icons[li], d * 0.92f), null, null)
+                    compoundDrawablePadding = 0
+                }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 maxLines = 1
@@ -115,7 +121,9 @@ internal class Segment(
     private fun paintLabels() {
         items.forEachIndexed { i, t ->
             val near = (1f - abs(phys.value - i)).coerceIn(0f, 1f)
-            t.setTextColor(blend(idle, labelAccent(), near))
+            val c = blend(idle, labelAccent(), near)
+            t.setTextColor(c)
+            (t.compoundDrawables[1] as? TabIcon)?.color(c)
         }
     }
 
@@ -179,6 +187,11 @@ internal class Segment(
                     val cy = t.top + t.height / 2f
                     cv.save()
                     cv.scale(sc, sc, cx, cy)
+                    (t.compoundDrawables[1] as? TabIcon)?.let {
+                        it.color(labelAccent())
+                        cv.translate(cx - it.bounds.width() / 2f, cy - it.bounds.height() / 2f)
+                        it.draw(cv)
+                    }
                     cv.drawText(t.text.toString(), cx, cy - (labelPaint.ascent() + labelPaint.descent()) / 2, labelPaint)
                     cv.restore()
                 }

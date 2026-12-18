@@ -104,12 +104,13 @@ internal object Oem {
         if (group == null || collapsed.containsKey(group)) return
         val lp = group.layoutParams ?: return
         val m = lp as? android.view.ViewGroup.MarginLayoutParams
-        collapsed[group] = intArrayOf(lp.width, m?.marginStart ?: 0, m?.marginEnd ?: 0)
+        collapsed[group] = intArrayOf(lp.width, m?.marginStart ?: 0, m?.marginEnd ?: 0, group.visibility)
         group.post {
             lp.width = 0
             m?.let { it.marginStart = 0; it.marginEnd = 0 }
             group.layoutParams = lp
             (group as? android.view.ViewGroup)?.clipChildren = true
+            group.visibility = View.GONE // a visible 0 px icon still gets spacing from the icon container
         }
     }
 
@@ -130,6 +131,7 @@ internal object Oem {
                     (it as? android.view.ViewGroup.MarginLayoutParams)?.let { m -> m.marginStart = o[1]; m.marginEnd = o[2] }
                     g.layoutParams = it
                 }
+                if (o.size > 3) g.visibility = o[3]
                 relayout(g)
             }
         }

@@ -24,6 +24,11 @@ internal class TabIcon(private val kind: Int, private val d: Float) : Drawable()
             1 -> { path.moveTo(12f, 3f); path.cubicTo(12f, 3f, 19f, 10f, 19f, 15f); path.arcTo(5f, 8f, 19f, 22f, 0f, 180f, false); path.cubicTo(5f, 10f, 12f, 3f, 12f, 3f) }
             2 -> { path.moveTo(5f, 19f); path.lineTo(19f, 5f); path.moveTo(11f, 5f); path.lineTo(19f, 5f); path.lineTo(19f, 13f); path.moveTo(5f, 11f); path.lineTo(5f, 19f); path.lineTo(13f, 19f) }
             3 -> { path.addRoundRect(3f, 4f, 21f, 20f, 3f, 3f, Path.Direction.CW); path.moveTo(4f, 17f); path.lineTo(10f, 11f); path.lineTo(14f, 15f); path.lineTo(17f, 12f); path.lineTo(20f, 15f) }
+            10 -> { path.moveTo(5f, 19f); path.lineTo(5f, 16f); path.moveTo(10f, 19f); path.lineTo(10f, 12f); path.moveTo(15f, 19f); path.lineTo(15f, 8f); path.moveTo(20f, 19f); path.lineTo(20f, 4f) }
+            11 -> { for (r in listOf(4f, 8f, 12f)) path.addArc(RectF(12f - r, 20f - r, 12f + r, 20f + r), 225f, 90f); path.moveTo(12f, 19.5f); path.lineTo(12f, 19.6f) }
+            12 -> { path.moveTo(8f, 20f); path.lineTo(8f, 5f); path.moveTo(4f, 9f); path.lineTo(8f, 5f); path.lineTo(12f, 9f); path.moveTo(16f, 4f); path.lineTo(16f, 19f); path.moveTo(12f, 15f); path.lineTo(16f, 19f); path.lineTo(20f, 15f) }
+            13 -> { path.addRoundRect(2f, 7f, 20f, 17f, 2.5f, 2.5f, Path.Direction.CW); path.moveTo(22.5f, 10.5f); path.lineTo(22.5f, 13.5f); path.moveTo(11f, 9.5f); path.lineTo(8.5f, 12.5f); path.lineTo(13.5f, 12.5f); path.lineTo(11f, 15.5f) }
+            14 -> { path.addRoundRect(3f, 4f, 21f, 20f, 3f, 3f, Path.Direction.CW); path.moveTo(3f, 10f); path.lineTo(21f, 10f); path.moveTo(10f, 10f); path.lineTo(10f, 20f) }
             5 -> alignLines(path, 4f, false)
             6 -> alignLines(path, 12f, true)
             7 -> alignLines(path, 20f, false, true)
