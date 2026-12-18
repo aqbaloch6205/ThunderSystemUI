@@ -77,6 +77,9 @@ internal class Segment(
                     compoundDrawablePadding = 0
                 }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                // icon-only tab: the empty text still reserves one line under the icon and pushes it up,
+                // so make that line (almost) zero high and the icon sits in the true middle
+                if (icons != null) { setTextSize(TypedValue.COMPLEX_UNIT_PX, 1f); includeFontPadding = false }
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 maxLines = 1
                 setSingleLine()
