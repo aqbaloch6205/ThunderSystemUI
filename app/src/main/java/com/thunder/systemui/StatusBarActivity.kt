@@ -41,7 +41,13 @@ class StatusBarActivity : Activity() {
     private var dataStyle = DataArt.THUNDER
     private lateinit var pData: DataBadgeView
     private val dataTiles = ArrayList<View>()
-    private val dataLabels = listOf("5G", "4G", "LTE", "H+", "5G+", "E")
+    private val dataLabels = listOf("5G", "4G", "LTE", "H+", "H", "E")
+    private var dataBase = "5G"
+    private var labelMode = DataArt.LABEL_ROM
+    private var arrowStyle = ArrowArt.STOCK
+    private lateinit var pArrows: ArrowPairView
+    private val arrowTiles = ArrayList<View>()
+    private lateinit var labelNote: TextView
     private var stacked = false
 
     private lateinit var previewBar: FrameLayout
@@ -68,7 +74,9 @@ class StatusBarActivity : Activity() {
             val lv = seq[step % seq.size]
             pSignal.level = lv
             pWifi.level = seq[(step + 2) % seq.size]
-            pData.label = dataLabels[(step / 3) % dataLabels.size]
+            dataBase = dataLabels[(step / 3) % dataLabels.size]
+            pData.label = DataArt.relabel(dataBase, labelMode)
+            pArrows.active = step % 3 // both, only in, only out
             if (stacked) pSignal.sim2 = seq[(step + 3) % seq.size]
             charge = if (charge <= 10) 100 else charge - 10
             pBattery.level = charge
@@ -91,6 +99,8 @@ class StatusBarActivity : Activity() {
         signalStyle = StatusKeys.int(contentResolver, StatusKeys.SIGNAL_STYLE, SignalArt.THUNDER_SIGNAL).coerceIn(0, SignalArt.count(true) - 1)
         wifiStyle = StatusKeys.int(contentResolver, StatusKeys.WIFI_STYLE, SignalArt.THUNDER_WIFI).coerceIn(0, SignalArt.count(false) - 1)
         dataStyle = StatusKeys.int(contentResolver, StatusKeys.DATA_STYLE, DataArt.THUNDER).coerceIn(0, DataArt.count - 1)
+        labelMode = StatusKeys.int(contentResolver, StatusKeys.DATA_LABEL, DataArt.LABEL_ROM).coerceIn(0, 2)
+        arrowStyle = StatusKeys.int(contentResolver, StatusKeys.ARROW_STYLE, ArrowArt.STOCK).coerceIn(0, ArrowArt.count - 1)
         dimEmpty = StatusKeys.int(contentResolver, StatusKeys.DIM_EMPTY, 1) != 0
         stacked = StatusKeys.int(contentResolver, StatusKeys.DUAL_STACK, 0) != 0
 
@@ -152,6 +162,8 @@ class StatusBarActivity : Activity() {
         layoutPage.addView(barEditor(this, pal), LinearLayout.LayoutParams(full, wrap))
         val dataPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         dataPage.addView(dataGrid(), LinearLayout.LayoutParams(full, wrap))
+        dataPage.addView(labelCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+        dataPage.addView(arrowGrid(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         val grids = listOf(signalPage, styleGrid(mobile = false), dataPage, batteryPage, layoutPage)
         grids.forEachIndexed { i, g ->
             g.visibility = if (i == tab) View.VISIBLE else View.GONE
@@ -235,8 +247,10 @@ class StatusBarActivity : Activity() {
         pSignal = StatusIconView(this, true)
         pWifi = StatusIconView(this, false)
         pBattery = BatteryView(this)
+        pArrows = ArrowPairView(this)
         right.addView(pData, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(13)).apply { rightMargin = dp(3) })
-        right.addView(pSignal, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(8) })
+        right.addView(pSignal, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(2) })
+        right.addView(pArrows, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(13)).apply { rightMargin = dp(8) })
         right.addView(pWifi, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(10) })
         right.addView(pBattery, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         previewBar.addView(right, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
@@ -275,7 +289,11 @@ class StatusBarActivity : Activity() {
         demoNote.visibility = if (stacked && !twoSims()) View.VISIBLE else View.GONE
         pWifi.style = wifiStyle
         pData.style = dataStyle
+        pData.label = DataArt.relabel(dataBase, labelMode)
         pData.color = fg
+        pArrows.style = arrowStyle
+        pArrows.color = fg
+        labelNote.text = sample()
         pSignal.color = fg
         pWifi.color = fg
         pSignal.dimEmpty = dimEmpty
@@ -288,6 +306,7 @@ class StatusBarActivity : Activity() {
         batteryTiles.forEach { it.invalidate() }
         tiles.forEach { it.invalidate() }
         dataTiles.forEach { it.invalidate() }
+        arrowTiles.forEach { it.invalidate() }
     }
 
     // ---- style pickers ---------------------------------------------------------------------------------------------
@@ -428,6 +447,143 @@ class StatusBarActivity : Activity() {
             p.textSize = dp(12).toFloat() * (resources.configuration.fontScale.coerceAtMost(1.2f))
             p.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             c.drawText(DataArt.name(style), w / 2f, h - dp(14).toFloat(), p)
+        }
+    }
+
+    // ---- 2G / 3G names ---------------------------------------------------------------------------------------------
+
+    private fun sample(): String {
+        val s = listOf("E", "H", "H+", "LTE").joinToString("  ·  ") { DataArt.relabel(it, labelMode) }
+        return when (labelMode) {
+            DataArt.LABEL_NUMBERS -> "E · H · H+ · LTE are shown as:  $s"
+            DataArt.LABEL_LETTERS -> "2G · 3G · 3G+ · 4G are shown as:  " + listOf("2G", "3G", "3G+", "4G").joinToString("  ·  ") { DataArt.relabel(it, labelMode) }
+            else -> "Names stay as the ROM and the operator report them"
+        }
+    }
+
+    private fun sectionCard(title: String, sub: String): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = FrostDrawable(this@StatusBarActivity, night, 28)
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+        }
+        box.addView(TextView(this).apply {
+            text = title
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text)
+        })
+        box.addView(TextView(this).apply {
+            text = sub
+            textSize = 12.5f
+            setTextColor(pal.sub)
+            setPadding(0, dp(2), 0, dp(12))
+        })
+        return box
+    }
+
+    private fun labelCard(): View {
+        val box = sectionCard("2G / 3G / 4G names", "Numbers (2G, 3G) or letters (E, H) for the slow networks")
+        val seg = Segment(this, listOf("As ROM", "Numbers", "Letters"), pal) { i ->
+            if (put(StatusKeys.DATA_LABEL, i)) {
+                labelMode = i
+                applyPreview()
+            }
+        }
+        seg.select(labelMode, notify = false)
+        box.addView(seg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
+        labelNote = TextView(this).apply {
+            textSize = 12.5f
+            setTextColor(pal.sub)
+            setPadding(dp(4), dp(10), 0, 0)
+        }
+        box.addView(labelNote)
+        return box
+    }
+
+    // ---- data activity arrows --------------------------------------------------------------------------------------
+
+    private fun arrowGrid(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = FrostDrawable(this@StatusBarActivity, night, 28)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        box.addView(TextView(this).apply {
+            text = "Data arrows"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text)
+            setPadding(dp(10), dp(6), 0, dp(2))
+        })
+        box.addView(TextView(this).apply {
+            text = "Download and upload arrows next to the signal"
+            textSize = 12.5f
+            setTextColor(pal.sub)
+            setPadding(dp(10), 0, 0, dp(6))
+        })
+        for (styles in (0 until ArrowArt.count).chunked(3)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (k in 0 until 3) {
+                val style = styles.getOrNull(k)
+                val cell = if (style == null) View(this) else ArrowTile(style).also { arrowTiles += it }
+                row.addView(cell, LinearLayout.LayoutParams(0, dp(92), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+            }
+            box.addView(row)
+        }
+        return box
+    }
+
+    private inner class ArrowTile(val style: Int) : View(this@StatusBarActivity) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val r = RectF()
+
+        init {
+            isClickable = true
+            pressScale()
+            setOnClickListener {
+                if (put(StatusKeys.ARROW_STYLE, style)) {
+                    arrowStyle = style
+                    performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    applyPreview()
+                }
+            }
+        }
+
+        override fun onDraw(c: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val sel = style == arrowStyle
+            r.set(0f, 0f, w, h)
+            p.style = Paint.Style.FILL
+            p.color = if (sel) blend(pal.chip, pal.accent, if (night) 0.30f else 0.14f) else pal.chip
+            c.drawRoundRect(r, dp(20).toFloat(), dp(20).toFloat(), p)
+            if (sel) {
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = dp(2).toFloat()
+                p.color = pal.accent
+                r.inset(dp(1).toFloat(), dp(1).toFloat())
+                c.drawRoundRect(r, dp(19).toFloat(), dp(19).toFloat(), p)
+            }
+            // Stock has no art of its own on the page: the tile shows the plain Arrow
+            val art = if (style == ArrowArt.STOCK) 1 else style
+            val aw = dp(12).toFloat()
+            val ah = aw * ArrowArt.BOX_H / ArrowArt.BOX_W
+            val gap = dp(6).toFloat()
+            c.save()
+            c.translate((w - (aw * 2 + gap)) / 2f, dp(18).toFloat())
+            ArrowArt.draw(c, art, false, aw, ah, pal.text, p)
+            c.translate(aw + gap, 0f)
+            ArrowArt.draw(c, art, true, aw, ah, pal.text, p)
+            c.restore()
+            p.style = Paint.Style.FILL
+            p.xfermode = null
+            p.strokeWidth = 0f
+            p.color = if (sel) pal.accent else pal.sub
+            p.textAlign = Paint.Align.CENTER
+            p.textSize = dp(12).toFloat() * (resources.configuration.fontScale.coerceAtMost(1.2f))
+            p.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            c.drawText(ArrowArt.name(style), w / 2f, h - dp(14).toFloat(), p)
         }
     }
 

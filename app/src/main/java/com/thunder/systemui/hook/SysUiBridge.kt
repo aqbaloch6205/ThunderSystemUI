@@ -18,6 +18,7 @@ import java.util.function.Function
  *  - `"signal", level, numberOfLevels, context`: a cellular icon drawable, or null = leave it stock.
  *  - `"wifi", drawableRes, context`: a Wi-Fi icon drawable, or null = leave it stock.
  *  - `"data", drawableRes, context`: the network type badge (5G, LTE ...) drawable, or null = not a badge, leave it stock.
+ *  - `"arrow", imageView, kind, visible`: the data activity arrow (kind 1 = in / down, 2 = out / up) gets our drawable (once per view).
  *  - `"win", controller`: the status bar window controller, so a changed height can be applied without a restart.
  *  - `"barh", context, px`: the status bar window height in px, with the extra height of the Layout tab added.
  *  - `"bar", view`: the status bar view (home or lock screen), whose two halves get the size / position of BarLayout.
@@ -31,6 +32,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             "signal" -> signal(a[1] as Int, a[2] as Int, a[3] as Context)
             "wifi" -> wifi(a[1] as Int, a[2] as Context)
             "data" -> data(a[1] as Int, a[2] as Context)
+            "arrow" -> { arrow(a[1] as android.widget.ImageView, a[2] as Int); null }
             "battery" -> { BatteryIconView.install(a[1] as android.view.View); null }
             "bw", "bh", "bs", "bdraw", "btint" -> BatteryRender.call(a)
             "bar" -> { BarTuner.install(a[1] as android.view.View); null }
@@ -68,6 +70,13 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         return DataIconDrawable(ctx, res, label)
     }
 
+    /** Puts [ArrowDrawable] into the arrow view; the drawable it replaces stays inside as the Stock look. Runs on every update, acts once. */
+    private fun arrow(v: android.widget.ImageView, kind: Int) {
+        val cur = v.drawable
+        if (cur is ArrowDrawable) return
+        v.setImageDrawable(ArrowDrawable(v.context, kind == 2, cur))
+    }
+
     private fun wifi(res: Int, ctx: Context): Any? {
         val style = int(ctx, StatusKeys.WIFI_STYLE, SignalArt.THUNDER_WIFI)
         if (style <= 0 || style >= SignalArt.count(false)) return null
@@ -92,11 +101,11 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             try { Settings.System.putInt(app.contentResolver, StatusKeys.BRIDGE_VER, StatusKeys.VERSION) } catch (_: Throwable) {}
             val o = object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
-                    try { DataIconDrawable.reloadAll() } catch (_: Throwable) {}
+                    try { DataIconDrawable.reloadAll(); ArrowDrawable.reloadAll() } catch (_: Throwable) {}
                     for (c in callbacks) (c as? Runnable)?.let { try { it.run() } catch (_: Throwable) {} }
                 }
             }
-            for (k in listOf(StatusKeys.SIGNAL_STYLE, StatusKeys.WIFI_STYLE, StatusKeys.DIM_EMPTY, StatusKeys.DUAL_STACK, StatusKeys.DATA_STYLE)) {
+            for (k in listOf(StatusKeys.SIGNAL_STYLE, StatusKeys.WIFI_STYLE, StatusKeys.DIM_EMPTY, StatusKeys.DUAL_STACK, StatusKeys.DATA_STYLE, StatusKeys.DATA_LABEL, StatusKeys.ARROW_STYLE)) {
                 app.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, o)
             }
             observer = o

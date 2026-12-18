@@ -24,18 +24,29 @@ internal class DataIconDrawable(private val ctx: Context, private val resId: Int
     private var tint: ColorStateList? = null
     private var alphaValue = 255
     private var style = read()
+    private var mode = readMode()
     private val stock: Drawable? by lazy { try { ctx.getDrawable(resId)?.mutate() } catch (_: Throwable) { null } }
 
     init { live.add(this) }
 
     private fun read(): Int = StatusKeys.int(ctx.contentResolver, StatusKeys.DATA_STYLE, DataArt.THUNDER)
+    private fun readMode(): Int = StatusKeys.int(ctx.contentResolver, StatusKeys.DATA_LABEL, DataArt.LABEL_ROM)
 
-    private val stockStyle get() = style <= 0 || style >= DataArt.count
+    /** The text drawn: the ROM's own name, or E / 2G ... as picked on the page. */
+    private val shown get() = DataArt.relabel(label, mode)
+
+    private val noStyle get() = style <= 0 || style >= DataArt.count
+
+    // the ROM's vector can only say what the ROM says: a renamed badge is drawn as plain text
+    private val stockStyle get() = noStyle && shown == label
+    private val artStyle get() = if (noStyle) 1 else style
 
     fun reload() {
         val s = read()
-        if (s != style) {
+        val m = readMode()
+        if (s != style || m != mode) {
             style = s
+            mode = m
             invalidateSelf()
         }
     }
@@ -58,7 +69,7 @@ internal class DataIconDrawable(private val ctx: Context, private val resId: Int
         val color = (base and 0x00FFFFFF) or (a shl 24)
         canvas.save()
         canvas.translate(b.left.toFloat(), b.top.toFloat())
-        DataArt.draw(canvas, style, label, b.width().toFloat(), b.height().toFloat(), color, paint)
+        DataArt.draw(canvas, artStyle, shown, b.width().toFloat(), b.height().toFloat(), color, paint)
         canvas.restore()
     }
 
@@ -83,7 +94,7 @@ internal class DataIconDrawable(private val ctx: Context, private val resId: Int
 
     override fun getIntrinsicWidth(): Int =
         if (stockStyle) stock?.intrinsicWidth ?: 0
-        else Math.ceil(DataArt.width(style, label, DataArt.BOX_H * density, paint).toDouble()).toInt()
+        else Math.ceil(DataArt.width(artStyle, shown, DataArt.BOX_H * density, paint).toDouble()).toInt()
 
     override fun getIntrinsicHeight(): Int =
         if (stockStyle) stock?.intrinsicHeight ?: 0 else (DataArt.BOX_H * density).toInt()

@@ -48,6 +48,34 @@ object DataArt {
         }
     }
 
+    const val LABEL_ROM = 0
+    const val LABEL_NUMBERS = 1
+    const val LABEL_LETTERS = 2
+
+    /**
+     * Name of the network type as the person wants it: [LABEL_NUMBERS] = E / G / 1X -> 2G, H -> 3G, H+ -> 3G+, LTE -> 4G,
+     * [LABEL_LETTERS] = 2G -> E, 3G -> H, 3G+ -> H+, 4G -> LTE. 5G and everything else stay as they are.
+     */
+    fun relabel(label: String, mode: Int): String = when (mode) {
+        LABEL_NUMBERS -> when (label) {
+            "E", "G", "1X" -> "2G"
+            "H" -> "3G"
+            "H+" -> "3G+"
+            "LTE" -> "4G"
+            "LTE+" -> "4G+"
+            else -> label
+        }
+        LABEL_LETTERS -> when (label) {
+            "2G" -> "E"
+            "3G" -> "H"
+            "3G+" -> "H+"
+            "4G" -> "LTE"
+            "4G+" -> "LTE+"
+            else -> label
+        }
+        else -> label
+    }
+
     private fun font(p: Paint, style: Int, h: Float) {
         p.style = Paint.Style.FILL
         p.textAlign = Paint.Align.LEFT

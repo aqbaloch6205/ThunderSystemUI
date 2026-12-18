@@ -58,4 +58,9 @@ and KeyguardStatusBarView (see `smali/README.md`). Start half = clock side, end 
 
 
 ## Data badge (v40, page tab "Data")
-`DataArt.kt` draws the badges, `hook/DataIconDrawable.kt` is the drawable SystemUI shows (it reads `thunder_sb_data_style` live, and with Stock it draws the ROM's own vector). Bridge op `"data", drawableRes, context`; the resource entry name (`ic_5g_plus_mobiledata`) gives the text, anything else stays stock. Badge slot height `DataArt.BOX_H` = 12 dp, the width follows the text. Smali: see `smali/README.md` (one patched file + two new methods in ThunderHooks). In/out activity arrows are not touched yet.
+`DataArt.kt` draws the badges, `hook/DataIconDrawable.kt` is the drawable SystemUI shows (it reads `thunder_sb_data_style` live, and with Stock it draws the ROM's own vector). Bridge op `"data", drawableRes, context`; the resource entry name (`ic_5g_plus_mobiledata`) gives the text, anything else stays stock. Badge slot height `DataArt.BOX_H` = 12 dp, the width follows the text. Smali: see `smali/README.md` (one patched file + two new methods in ThunderHooks).
+
+## Data names + activity arrows (v36, page tab "Data")
+`thunder_sb_data_label`: 0 As ROM (default), 1 Numbers (E / G / 1X -> 2G, H -> 3G, H+ -> 3G+, LTE -> 4G, LTE+ -> 4G+), 2 Letters (2G -> E, 3G -> H, 3G+ -> H+, 4G -> LTE, 4G+ -> LTE+). 5G never changes. `DataArt.relabel`, read live in `DataIconDrawable` (a renamed badge with Stock style is drawn as plain text, the ROM vector cannot say "2G").
+
+`thunder_sb_arrow_style`: 0 Stock (default, the ROM's own arrows), 1 Arrow, 2 Chevron, 3 Triangle, 4 Bold, 5 Thin, 6 Thunder, 7 Double. `ArrowArt.kt` draws, `hook/ArrowDrawable.kt` is the drawable (keeps the ROM's old drawable inside for Stock, live reload). Bridge op `"arrow", imageView, kind, visible` (kind 1 = in / down, 2 = out / up), called from the smali `ThunderHooks.arrow(ImageView, I, Z)` that `MobileIconBinder$bind$1$2$1$6$1` already calls; it acts once per view.

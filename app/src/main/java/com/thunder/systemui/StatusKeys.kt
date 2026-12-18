@@ -11,6 +11,8 @@ object StatusKeys {
     const val SIGNAL_STYLE = "thunder_sb_signal_style"   // names and ids: SignalArt
     const val WIFI_STYLE = "thunder_sb_wifi_style"       // names and ids: SignalArt
     const val DATA_STYLE = "thunder_sb_data_style"       // names and ids: DataArt, default Thunder
+    const val DATA_LABEL = "thunder_sb_data_label"       // 0 as the ROM, 1 numbers (2G 3G 4G), 2 letters (E H LTE): DataArt.relabel
+    const val ARROW_STYLE = "thunder_sb_arrow_style"     // data activity arrows, ids: ArrowArt, default 0 = stock
     const val DIM_EMPTY = "thunder_sb_dim_empty"         // 0 / 1, default 1
 
     const val DUAL_STACK = "thunder_sb_dual_stack"       // 0 / 1, default 0: both SIMs in one icon
@@ -23,7 +25,7 @@ object StatusKeys {
     const val BRIDGE_VER = "thunder_sb_bridge_ver"
 
     /** Bump with every release of the hook / art code. Same number as versionCode in app/build.gradle.kts. */
-    const val VERSION = 35
+    const val VERSION = 36
 
     fun int(cr: ContentResolver, key: String, def: Int): Int =
         try { Settings.System.getInt(cr, key, def) } catch (_: Throwable) { def }
