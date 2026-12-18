@@ -44,9 +44,8 @@ class StatusBarActivity : Activity() {
     private val dataLabels = listOf("5G", "4G", "LTE", "H+", "H", "E")
     private var dataBase = "5G"
     private var labelMode = DataArt.LABEL_ROM
-    private var arrowStyle = ArrowArt.STOCK
-    private lateinit var pArrows: ArrowPairView
-    private val arrowTiles = ArrayList<View>()
+    private var smallType = true
+    private var dataGridBox: View? = null
     private lateinit var labelNote: TextView
     private var stacked = false
 
@@ -76,7 +75,10 @@ class StatusBarActivity : Activity() {
             pWifi.level = seq[(step + 2) % seq.size]
             dataBase = dataLabels[(step / 3) % dataLabels.size]
             pData.label = DataArt.relabel(dataBase, labelMode)
-            pArrows.active = step % 3 // both, only in, only out
+            val act = step % 3 // 0 both arrows lit, 1 only down, 2 only up
+            pSignal.oemLabel = pData.label
+            pSignal.oemDown = act != 2
+            pSignal.oemUp = act != 1
             if (stacked) pSignal.sim2 = seq[(step + 3) % seq.size]
             charge = if (charge <= 10) 100 else charge - 10
             pBattery.level = charge
@@ -100,7 +102,7 @@ class StatusBarActivity : Activity() {
         wifiStyle = StatusKeys.int(contentResolver, StatusKeys.WIFI_STYLE, SignalArt.THUNDER_WIFI).coerceIn(0, SignalArt.count(false) - 1)
         dataStyle = StatusKeys.int(contentResolver, StatusKeys.DATA_STYLE, DataArt.THUNDER).coerceIn(0, DataArt.count - 1)
         labelMode = StatusKeys.int(contentResolver, StatusKeys.DATA_LABEL, DataArt.LABEL_ROM).coerceIn(0, 2)
-        arrowStyle = StatusKeys.int(contentResolver, StatusKeys.ARROW_STYLE, ArrowArt.STOCK).coerceIn(0, ArrowArt.count - 1)
+        smallType = StatusKeys.int(contentResolver, StatusKeys.SMALL_TYPE, 1) != 0
         dimEmpty = StatusKeys.int(contentResolver, StatusKeys.DIM_EMPTY, 1) != 0
         stacked = StatusKeys.int(contentResolver, StatusKeys.DUAL_STACK, 0) != 0
 
@@ -161,9 +163,17 @@ class StatusBarActivity : Activity() {
         val layoutPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         layoutPage.addView(barEditor(this, pal), LinearLayout.LayoutParams(full, wrap))
         val dataPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        dataPage.addView(dataGrid(), LinearLayout.LayoutParams(full, wrap))
+        dataPage.addView(toggleCard("Small icon on signal", smallType, StatusKeys.SMALL_TYPE) { smallType = it },
+            LinearLayout.LayoutParams(full, wrap))
+        dataPage.addView(TextView(this).apply {
+            text = "Network type and data arrows sit on the signal icon, like OEM ROMs. Turn it off to use the badge styles below."
+            textSize = 12.5f
+            setTextColor(pal.sub)
+            setPadding(dp(8), dp(6), dp(8), dp(10))
+        })
+        dataGridBox = dataGrid()
+        dataPage.addView(dataGridBox, LinearLayout.LayoutParams(full, wrap))
         dataPage.addView(labelCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
-        dataPage.addView(arrowGrid(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         val grids = listOf(signalPage, styleGrid(mobile = false), dataPage, batteryPage, layoutPage)
         grids.forEachIndexed { i, g ->
             g.visibility = if (i == tab) View.VISIBLE else View.GONE
@@ -247,10 +257,8 @@ class StatusBarActivity : Activity() {
         pSignal = StatusIconView(this, true)
         pWifi = StatusIconView(this, false)
         pBattery = BatteryView(this)
-        pArrows = ArrowPairView(this)
         right.addView(pData, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(13)).apply { rightMargin = dp(3) })
-        right.addView(pSignal, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(2) })
-        right.addView(pArrows, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(13)).apply { rightMargin = dp(8) })
+        right.addView(pSignal, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(8) })
         right.addView(pWifi, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(10) })
         right.addView(pBattery, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         previewBar.addView(right, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
@@ -291,8 +299,13 @@ class StatusBarActivity : Activity() {
         pData.style = dataStyle
         pData.label = DataArt.relabel(dataBase, labelMode)
         pData.color = fg
-        pArrows.style = arrowStyle
-        pArrows.color = fg
+        // OEM look: the type and the arrows move onto the signal, the separate badge goes away
+        pSignal.oem = smallType
+        pSignal.layoutParams = (pSignal.layoutParams as LinearLayout.LayoutParams).apply {
+            width = if (smallType && stacked.not()) dp(22) else dp(18)
+        }
+        pData.visibility = if (smallType && stacked.not()) View.GONE else View.VISIBLE
+        dataGridBox?.alpha = if (smallType) 0.45f else 1f
         labelNote.text = sample()
         pSignal.color = fg
         pWifi.color = fg
@@ -306,7 +319,6 @@ class StatusBarActivity : Activity() {
         batteryTiles.forEach { it.invalidate() }
         tiles.forEach { it.invalidate() }
         dataTiles.forEach { it.invalidate() }
-        arrowTiles.forEach { it.invalidate() }
     }
 
     // ---- style pickers ---------------------------------------------------------------------------------------------
@@ -499,92 +511,6 @@ class StatusBarActivity : Activity() {
         }
         box.addView(labelNote)
         return box
-    }
-
-    // ---- data activity arrows --------------------------------------------------------------------------------------
-
-    private fun arrowGrid(): View {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = FrostDrawable(this@StatusBarActivity, night, 28)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-        }
-        box.addView(TextView(this).apply {
-            text = "Data arrows"
-            textSize = 16f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(pal.text)
-            setPadding(dp(10), dp(6), 0, dp(2))
-        })
-        box.addView(TextView(this).apply {
-            text = "Download and upload arrows next to the signal"
-            textSize = 12.5f
-            setTextColor(pal.sub)
-            setPadding(dp(10), 0, 0, dp(6))
-        })
-        for (styles in (0 until ArrowArt.count).chunked(3)) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (k in 0 until 3) {
-                val style = styles.getOrNull(k)
-                val cell = if (style == null) View(this) else ArrowTile(style).also { arrowTiles += it }
-                row.addView(cell, LinearLayout.LayoutParams(0, dp(92), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
-            }
-            box.addView(row)
-        }
-        return box
-    }
-
-    private inner class ArrowTile(val style: Int) : View(this@StatusBarActivity) {
-        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val r = RectF()
-
-        init {
-            isClickable = true
-            pressScale()
-            setOnClickListener {
-                if (put(StatusKeys.ARROW_STYLE, style)) {
-                    arrowStyle = style
-                    performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    applyPreview()
-                }
-            }
-        }
-
-        override fun onDraw(c: Canvas) {
-            val w = width.toFloat()
-            val h = height.toFloat()
-            val sel = style == arrowStyle
-            r.set(0f, 0f, w, h)
-            p.style = Paint.Style.FILL
-            p.color = if (sel) blend(pal.chip, pal.accent, if (night) 0.30f else 0.14f) else pal.chip
-            c.drawRoundRect(r, dp(20).toFloat(), dp(20).toFloat(), p)
-            if (sel) {
-                p.style = Paint.Style.STROKE
-                p.strokeWidth = dp(2).toFloat()
-                p.color = pal.accent
-                r.inset(dp(1).toFloat(), dp(1).toFloat())
-                c.drawRoundRect(r, dp(19).toFloat(), dp(19).toFloat(), p)
-            }
-            // Stock has no art of its own on the page: the tile shows the plain Arrow
-            val art = if (style == ArrowArt.STOCK) 1 else style
-            val aw = dp(12).toFloat()
-            val ah = aw * ArrowArt.BOX_H / ArrowArt.BOX_W
-            val gap = dp(6).toFloat()
-            c.save()
-            c.translate((w - (aw * 2 + gap)) / 2f, dp(18).toFloat())
-            ArrowArt.draw(c, art, false, aw, ah, pal.text, p)
-            c.translate(aw + gap, 0f)
-            ArrowArt.draw(c, art, true, aw, ah, pal.text, p)
-            c.restore()
-            p.style = Paint.Style.FILL
-            p.xfermode = null
-            p.strokeWidth = 0f
-            p.color = if (sel) pal.accent else pal.sub
-            p.textAlign = Paint.Align.CENTER
-            p.textSize = dp(12).toFloat() * (resources.configuration.fontScale.coerceAtMost(1.2f))
-            p.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            c.drawText(ArrowArt.name(style), w / 2f, h - dp(14).toFloat(), p)
-        }
     }
 
     // ---- SystemUI runs the code of the version it started with --------------------------------------------------------

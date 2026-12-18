@@ -25,6 +25,9 @@ internal class DataIconDrawable(private val ctx: Context, private val resId: Int
     private var alphaValue = 255
     private var style = read()
     private var mode = readMode()
+    // the mobile icon this badge sits in (set by the "type" op right before): with the OEM look on, that icon draws the type itself
+    private val linked = Oem.current?.get() != null
+    private var oem = linked && Oem.enabled(ctx)
     private val stock: Drawable? by lazy { try { ctx.getDrawable(resId)?.mutate() } catch (_: Throwable) { null } }
 
     init { live.add(this) }
@@ -44,16 +47,18 @@ internal class DataIconDrawable(private val ctx: Context, private val resId: Int
     fun reload() {
         val s = read()
         val m = readMode()
-        if (s != style || m != mode) {
+        val o = linked && Oem.enabled(ctx)
+        if (s != style || m != mode || o != oem) {
             style = s
             mode = m
+            oem = o
             invalidateSelf()
         }
     }
 
     override fun draw(canvas: Canvas) {
         val b = bounds
-        if (b.isEmpty) return
+        if (b.isEmpty || oem) return
         if (stockStyle) {
             stock?.let {
                 it.setBounds(b.left, b.top, b.right, b.bottom)
@@ -93,11 +98,11 @@ internal class DataIconDrawable(private val ctx: Context, private val resId: Int
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
     override fun getIntrinsicWidth(): Int =
-        if (stockStyle) stock?.intrinsicWidth ?: 0
+        if (oem) 1 else if (stockStyle) stock?.intrinsicWidth ?: 0
         else Math.ceil(DataArt.width(artStyle, shown, DataArt.BOX_H * density, paint).toDouble()).toInt()
 
     override fun getIntrinsicHeight(): Int =
-        if (stockStyle) stock?.intrinsicHeight ?: 0 else (DataArt.BOX_H * density).toInt()
+        if (oem) 1 else if (stockStyle) stock?.intrinsicHeight ?: 0 else (DataArt.BOX_H * density).toInt()
 
     companion object {
         private val live: MutableSet<DataIconDrawable> = Collections.newSetFromMap(WeakHashMap<DataIconDrawable, Boolean>())

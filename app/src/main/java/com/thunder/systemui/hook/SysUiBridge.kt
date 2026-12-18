@@ -18,7 +18,8 @@ import java.util.function.Function
  *  - `"signal", level, numberOfLevels, context`: a cellular icon drawable, or null = leave it stock.
  *  - `"wifi", drawableRes, context`: a Wi-Fi icon drawable, or null = leave it stock.
  *  - `"data", drawableRes, context`: the network type badge (5G, LTE ...) drawable, or null = not a badge, leave it stock.
- *  - `"arrow", imageView, kind, visible`: the data activity arrow (kind 1 = in / down, 2 = out / up) gets our drawable (once per view).
+ *  - `"type", mobileIconView, resId`: the network type icon the ROM shows now (resId, -1 = none); the OEM look draws it on the signal.
+ *  - `"arrow", imageView, kind, visible`: the data activity arrow (kind 1 = in / down, 2 = out / up) turned on / off by the ROM.
  *  - `"win", controller`: the status bar window controller, so a changed height can be applied without a restart.
  *  - `"barh", context, px`: the status bar window height in px, with the extra height of the Layout tab added.
  *  - `"bar", view`: the status bar view (home or lock screen), whose two halves get the size / position of BarLayout.
@@ -32,7 +33,8 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             "signal" -> signal(a[1] as Int, a[2] as Int, a[3] as Context)
             "wifi" -> wifi(a[1] as Int, a[2] as Context)
             "data" -> data(a[1] as Int, a[2] as Context)
-            "arrow" -> { arrow(a[1] as android.widget.ImageView, a[2] as Int); null }
+            "type" -> { type(a[1] as android.view.View, a[2] as Int); null }
+            "arrow" -> { arrow(a[1] as android.widget.ImageView, a[2] as Int, a[3] as Boolean); null }
             "battery" -> { BatteryIconView.install(a[1] as android.view.View); null }
             "bw", "bh", "bs", "bdraw", "btint" -> BatteryRender.call(a)
             "bar" -> { BarTuner.install(a[1] as android.view.View); null }
@@ -54,6 +56,10 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
     private fun signal(level: Int, levels: Int, ctx: Context): Any? {
         val style = int(ctx, StatusKeys.SIGNAL_STYLE, SignalArt.THUNDER_SIGNAL)
         val stacked = int(ctx, StatusKeys.DUAL_STACK, 0) != 0 && DualSim.subs(ctx).size >= 2
+        val oem = !stacked && int(ctx, StatusKeys.SMALL_TYPE, 1) != 0
+        // the OEM look is our own drawing (type + arrows + bars), whatever the style
+        if (oem) return OemSignalDrawable(ctx, style.coerceIn(0, SignalArt.count(true) - 1), int(ctx, StatusKeys.DIM_EMPTY, 1) != 0,
+            Math.round(level.coerceIn(0, (levels - 1).coerceAtLeast(1)) * SignalArt.LEVELS / (levels - 1).coerceAtLeast(1).toFloat()))
         // Stock keeps the ROM's icon, except while stacking (that is our own drawing)
         if (!stacked && (style <= 0 || style >= SignalArt.count(true))) return null
         val max = (levels - 1).coerceAtLeast(1)
@@ -70,11 +76,30 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         return DataIconDrawable(ctx, res, label)
     }
 
-    /** Puts [ArrowDrawable] into the arrow view; the drawable it replaces stays inside as the Stock look. Runs on every update, acts once. */
-    private fun arrow(v: android.widget.ImageView, kind: Int) {
+    /** Remembers the type name for the OEM look and keeps [Oem.current] for the badge drawable that is made next. */
+    private fun type(v: android.view.View, res: Int) {
+        val g = Oem.group(v)
+        Oem.current = g?.let { java.lang.ref.WeakReference(it) }
+        if (g == null) return
+        val label = if (res == -1) null else try { com.thunder.systemui.DataArt.label(v.context.resources.getResourceEntryName(res)) } catch (_: Throwable) { null }
+        val st = Oem.state(g)
+        if (st.label != label) {
+            st.label = label
+            st.changed()
+        }
+    }
+
+    /** Remembers which arrow is lit for the OEM look, and puts [ArrowDrawable] into the view (acts once per view). */
+    private fun arrow(v: android.widget.ImageView, kind: Int, visible: Boolean) {
+        val g = Oem.group(v)
+        if (g != null) {
+            val st = Oem.state(g)
+            if (kind == 1) st.down = visible else st.up = visible
+            st.changed()
+        }
         val cur = v.drawable
         if (cur is ArrowDrawable) return
-        v.setImageDrawable(ArrowDrawable(v.context, kind == 2, cur))
+        v.setImageDrawable(ArrowDrawable(v.context, cur, g != null))
     }
 
     private fun wifi(res: Int, ctx: Context): Any? {
@@ -105,7 +130,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
                     for (c in callbacks) (c as? Runnable)?.let { try { it.run() } catch (_: Throwable) {} }
                 }
             }
-            for (k in listOf(StatusKeys.SIGNAL_STYLE, StatusKeys.WIFI_STYLE, StatusKeys.DIM_EMPTY, StatusKeys.DUAL_STACK, StatusKeys.DATA_STYLE, StatusKeys.DATA_LABEL, StatusKeys.ARROW_STYLE)) {
+            for (k in listOf(StatusKeys.SIGNAL_STYLE, StatusKeys.WIFI_STYLE, StatusKeys.DIM_EMPTY, StatusKeys.DUAL_STACK, StatusKeys.DATA_STYLE, StatusKeys.DATA_LABEL, StatusKeys.SMALL_TYPE)) {
                 app.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, o)
             }
             observer = o

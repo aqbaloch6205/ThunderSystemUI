@@ -21,7 +21,26 @@ internal class StatusIconView(ctx: Context, private val mobile: Boolean) : View(
     var sim2: Int? = null
         set(v) { field = v; invalidate() }
 
+    /** The OEM look: [oemLabel] (type) + arrows in a column on the left, the bars on the right. */
+    var oem = false
+        set(v) { field = v; invalidate() }
+    var oemLabel: String? = null
+        set(v) { field = v; invalidate() }
+    var oemDown = false
+        set(v) { field = v; invalidate() }
+    var oemUp = false
+        set(v) { field = v; invalidate() }
+
     override fun onDraw(c: Canvas) {
+        if (oem && mobile && sim2 == null) {
+            val colW = width * OemArt.COL_W / (OemArt.COL_W + OemArt.BAR_W)
+            OemArt.draw(c, oemLabel, oemDown, oemUp, colW, height.toFloat(), color, paint)
+            c.save()
+            c.translate(colW, 0f)
+            SignalArt.draw(c, style, true, level, width - colW, height.toFloat(), color, dimEmpty, paint)
+            c.restore()
+            return
+        }
         sim2?.let {
             SignalArt.drawStacked(c, style, level, it, width.toFloat(), height.toFloat(), color, dimEmpty, paint)
             return
