@@ -66,7 +66,45 @@ internal object Oem {
         }
     }
 
+    /** The second SIM's whole icon while stacked: it draws nothing, so take no room at all (no margins, no leftover views). */
+    fun collapse(group: View?) {
+        if (group == null || group.getTag(COLLAPSE_TAG) != null) return
+        group.setTag(COLLAPSE_TAG, true)
+        group.post {
+            (group.layoutParams)?.let {
+                it.width = 0
+                (it as? android.view.ViewGroup.MarginLayoutParams)?.let { m -> m.setMargins(0, 0, 0, 0); m.marginStart = 0; m.marginEnd = 0 }
+                group.layoutParams = it
+            }
+            group.setPadding(0, 0, 0, 0)
+            (group as? android.view.ViewGroup)?.let { g ->
+                for (i in 0 until g.childCount) g.getChildAt(i).visibility = View.GONE
+            }
+        }
+    }
+
+    /** The mobile icon itself (non stacked): the ROM's margins / padding around the signal view are dropped, a small gap of [gapDp] stays between icons. */
+    fun tightGroup(group: View?, signalView: View?, gapDp: Float) {
+        if (group == null || group.getTag(GROUP_TAG) != null) return
+        group.setTag(GROUP_TAG, true)
+        val gap = (gapDp * group.resources.displayMetrics.density).toInt()
+        group.post {
+            (group.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let {
+                it.marginStart = gap
+                it.marginEnd = 0
+                group.layoutParams = it
+            }
+            group.setPaddingRelative(0, group.paddingTop, 0, group.paddingBottom)
+            signalView?.let { s ->
+                (s.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { m -> m.marginStart = 0; m.marginEnd = 0; s.layoutParams = m }
+                s.setPaddingRelative(0, s.paddingTop, 0, s.paddingBottom)
+            }
+        }
+    }
+
+    private const val GROUP_TAG = 0x7f0b7003
     private const val TIGHT_TAG = 0x7f0b7001
+    private const val COLLAPSE_TAG = 0x7f0b7002
 }
 
 /**
@@ -90,13 +128,14 @@ internal class OemSignalDrawable(
         val b = bounds
         if (b.isEmpty) return
         val role = stack?.let { DualSim.role(this, it) } ?: DualSim.SINGLE
-        if (role == DualSim.SECONDARY) return
+        if (role == DualSim.SECONDARY) { Oem.collapse((callback as? View)?.let { Oem.group(it) }); return }
         val t = tint
         val base = if (t != null) t.getColorForState(state, t.defaultColor) else 0xFFFFFFFF.toInt()
         val a = (base ushr 24) * alphaValue / 255
         val color = (base and 0x00FFFFFF) or (a shl 24)
         val st = (callback as? View)?.let { Oem.group(it) }?.let { Oem.state(it) }
         st?.signals?.add(this)
+        if (role != DualSim.PRIMARY) Oem.tightGroup((callback as? View)?.let { Oem.group(it) }, callback as? View, 2f)
         val total = b.width().toFloat()
         val h = b.height().toFloat()
         val colW = total * OemArt.COL_W / (OemArt.COL_W + OemArt.BAR_W)

@@ -31,24 +31,24 @@ object OemArt {
         p.strokeWidth = 0f
         p.textAlign = Paint.Align.LEFT
         p.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        var size = h * 0.52f
+        var size = h * 0.46f
         p.textSize = size
         val tw = p.measureText(label)
         if (tw > w) { size *= w / tw; p.textSize = size }
         p.color = color
         val x = w - p.measureText(label) + shift // flush to the bars
-        c.drawText(label, x, h * 0.50f - lift, p)
+        c.drawText(label, x, h * 0.44f - lift, p)
 
         val dim = (color and 0x00FFFFFF) or ((((color ushr 24) * 0.38f).toInt()) shl 24)
-        val tri = w * 0.56f
-        val th = h * 0.19f
+        val tri = w * 0.50f
+        val th = h * 0.16f
         val cx = x + p.measureText(label) * 0.36f // a little left of the type's centre
-        val top = h * 0.58f - lift
+        val top = h * 0.60f - lift
         p.color = if (up) color else dim
         path.reset()
         path.moveTo(cx, top); path.lineTo(cx + tri / 2f, top + th); path.lineTo(cx - tri / 2f, top + th); path.close()
         c.drawPath(path, p)
-        val y0 = top + th + h * 0.04f
+        val y0 = top + th + h * 0.08f
         p.color = if (down) color else dim
         path.reset()
         path.moveTo(cx - tri / 2f, y0); path.lineTo(cx + tri / 2f, y0); path.lineTo(cx, y0 + th); path.close()
