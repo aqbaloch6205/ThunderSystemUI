@@ -77,15 +77,20 @@ internal class Segment(
                     compoundDrawablePadding = 0
                 }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                // icon-only tab: the empty text still reserves one line under the icon and pushes it up,
-                // so make that line (almost) zero high and the icon sits in the true middle
+                // icon-only tab: a TextView draws its top drawable glued to the top padding (not centred), and the
+                // empty text still keeps a line. Shrink that line and push the icon down by hand so it is centred.
                 if (icons != null) { setTextSize(TypedValue.COMPLEX_UNIT_PX, 1f); includeFontPadding = false }
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 maxLines = 1
                 setSingleLine()
                 gravity = Gravity.CENTER
                 minHeight = ctx.dp(38)
-                setPadding(ctx.dp(16), 0, ctx.dp(16), 0)
+                if (icons != null) {
+                    val iconH = 24f * d * 0.92f   // TabIcon height, see setCompoundDrawables above
+                    setPadding(ctx.dp(16), ((ctx.dp(38) - iconH) / 2f).toInt().coerceAtLeast(0), ctx.dp(16), 0)
+                } else {
+                    setPadding(ctx.dp(16), 0, ctx.dp(16), 0)
+                }
             }
             if (fill) addView(t, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             else addView(t, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
