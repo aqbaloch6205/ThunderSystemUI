@@ -37,7 +37,9 @@ internal class StatusIconView(ctx: Context, private val mobile: Boolean) : View(
             OemArt.draw(c, oemLabel, oemDown, oemUp, colW, height.toFloat(), color, paint)
             c.save()
             c.translate(colW, 0f)
-            SignalArt.draw(c, style, true, level, width - colW, height.toFloat(), color, dimEmpty, paint)
+            val barH = (height * SignalArt.BOX_H / OemArt.BOX_H).coerceAtMost(height.toFloat())
+            c.translate(0f, (height - barH) / 2f)
+            SignalArt.draw(c, style, true, level, width - colW, barH, color, dimEmpty, paint)
             c.restore()
             return
         }

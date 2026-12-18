@@ -11,8 +11,11 @@ import android.graphics.Typeface
  * The column is [COL_W] x the icon height, the bars next to it are [BAR_W] wide (dp).
  */
 object OemArt {
-    const val COL_W = 9f
-    const val BAR_W = 13f
+    const val COL_W = 10f
+    /** The bars keep their full normal size (SignalArt.BOX_W x BOX_H), only the column is added on the left. */
+    const val BAR_W = SignalArt.BOX_W
+    /** Icon height: a little taller than the bars so the type + arrows fit; the bars sit in the vertical centre. */
+    const val BOX_H = 15f
 
     private val path = Path()
 
@@ -25,18 +28,18 @@ object OemArt {
         p.strokeWidth = 0f
         p.textAlign = Paint.Align.LEFT
         p.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        var size = h * 0.62f
+        var size = h * 0.46f
         p.textSize = size
         val tw = p.measureText(label)
         if (tw > w) { size *= w / tw; p.textSize = size }
         p.color = color
-        c.drawText(label, (w - p.measureText(label)) / 2f, h * 0.50f, p)
+        c.drawText(label, (w - p.measureText(label)) / 2f, h * 0.42f, p)
 
         val dim = (color and 0x00FFFFFF) or ((((color ushr 24) * 0.38f).toInt()) shl 24)
-        val tri = w * 0.46f
-        val th = h * 0.18f
+        val tri = w * 0.5f
+        val th = h * 0.19f
         val cx = w / 2f
-        val top = h * 0.60f
+        val top = h * 0.55f
         p.color = if (up) color else dim
         path.reset()
         path.moveTo(cx, top); path.lineTo(cx + tri / 2f, top + th); path.lineTo(cx - tri / 2f, top + th); path.close()

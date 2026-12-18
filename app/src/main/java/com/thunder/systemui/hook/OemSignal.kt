@@ -83,8 +83,9 @@ internal class OemSignalDrawable(
         canvas.save()
         canvas.translate(b.left.toFloat(), b.top.toFloat())
         OemArt.draw(canvas, st?.label?.let { DataArt.relabel(it, mode) }, st?.down == true, st?.up == true, colW, h, color, paint)
-        canvas.translate(colW, 0f)
-        SignalArt.draw(canvas, style, true, level, total - colW, h, color, dimEmpty, paint)
+        val barH = (h * SignalArt.BOX_H / OemArt.BOX_H).coerceAtMost(h)
+        canvas.translate(colW, (h - barH) / 2f)
+        SignalArt.draw(canvas, style, true, level, total - colW, barH, color, dimEmpty, paint)
         canvas.restore()
     }
 
@@ -108,5 +109,5 @@ internal class OemSignalDrawable(
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
     override fun getIntrinsicWidth(): Int = Math.ceil(((OemArt.COL_W + OemArt.BAR_W) * density).toDouble()).toInt()
-    override fun getIntrinsicHeight(): Int = Math.ceil((SignalArt.BOX_H * density).toDouble()).toInt()
+    override fun getIntrinsicHeight(): Int = Math.ceil((OemArt.BOX_H * density).toDouble()).toInt()
 }
