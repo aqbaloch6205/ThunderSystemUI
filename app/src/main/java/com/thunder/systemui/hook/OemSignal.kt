@@ -30,8 +30,10 @@ internal class OemState {
     var romUp = false
     var netDown = false   // what the mobile byte counters say (Oem.poll), for ROMs that never report activity
     var netUp = false
-    val down get() = romDown || netDown
-    val up get() = romUp || netUp
+    /** Mobile data is switched off: [label] is the last known type, kept on screen, and the arrows stay dark. */
+    var dataOff = false
+    val down get() = !dataOff && (romDown || netDown)
+    val up get() = !dataOff && (romUp || netUp)
     val signals: MutableSet<OemSignalDrawable> = Collections.newSetFromMap(WeakHashMap<OemSignalDrawable, Boolean>())
 
     fun changed(relayout: Boolean = false) {
@@ -48,7 +50,15 @@ internal object Oem {
     /** The mobile icon the hook is working on right now (set by the "type" op just before the badge drawable is made). */
     @JvmStatic var current: WeakReference<View>? = null
 
-    fun enabled(ctx: Context): Boolean = StatusKeys.int(ctx.contentResolver, StatusKeys.SMALL_TYPE, 1) != 0
+    /** The small type on the signal icon is the only look now (the old on / off switch is gone, a saved 0 is ignored). */
+    @Suppress("UNUSED_PARAMETER")
+    fun enabled(ctx: Context): Boolean = true
+
+    /** Mobile data switched off by the person (not airplane mode): the type stays, only the arrows go. */
+    fun dataOff(ctx: Context): Boolean = try {
+        val cr = ctx.contentResolver
+        android.provider.Settings.Global.getInt(cr, "mobile_data", 1) == 0 && android.provider.Settings.Global.getInt(cr, "airplane_mode_on", 0) == 0
+    } catch (_: Throwable) { false }
 
     /** The ModernStatusBarMobileView above [v] (or [v] itself), null when [v] is not inside one. */
     fun group(v: View?): View? {
@@ -304,7 +314,8 @@ internal class OemSignalDrawable(
             NetSpeedArt.draw(canvas, Oem.speedDown, Oem.speedUp, speedPx - SPEED_GAP * density, h, density, color, speedPaint)
             canvas.translate(speedPx, 0f)
         }
-        OemArt.draw(canvas, st?.label?.let { DataArt.relabel(it, mode) }, st?.down == true, st?.up == true, colW, h, color, paint, role == DualSim.PRIMARY, OemAdj.load(ctx.contentResolver))
+        OemArt.draw(canvas, st?.label?.let { DataArt.relabel(it, mode) }, st?.down == true, st?.up == true, colW, h, color, paint, role == DualSim.PRIMARY, OemAdj.load(ctx.contentResolver),
+            StatusKeys.int(ctx.contentResolver, StatusKeys.DATA_STYLE, DataArt.THUNDER)) // read live: a style change needs no restart
         val barH = (h * SignalArt.BOX_H / OemArt.BOX_H).coerceAtMost(h)
         canvas.translate(colW, (h - barH) / 2f)
         if (role == DualSim.PRIMARY) {

@@ -82,8 +82,12 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         val g = Oem.group(v)
         Oem.current = g?.let { java.lang.ref.WeakReference(it) }
         if (g == null) return
-        val label = if (res == -1) null else try { com.thunder.systemui.DataArt.label(v.context.resources.getResourceEntryName(res)) } catch (_: Throwable) { null }
+        var label = if (res == -1) null else try { com.thunder.systemui.DataArt.label(v.context.resources.getResourceEntryName(res)) } catch (_: Throwable) { null }
         val st = Oem.state(g)
+        // mobile data off: the ROM drops the type; keep the last one on screen and only darken the arrows (like OEM ROMs)
+        val off = label == null && st.label != null && Oem.dataOff(v.context)
+        if (off) label = st.label
+        if (st.dataOff != off) { st.dataOff = off; st.changed() }
         if (st.label != label) {
             val had = st.label != null
             st.label = label

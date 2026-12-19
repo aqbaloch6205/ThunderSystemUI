@@ -44,7 +44,6 @@ class StatusBarActivity : Activity() {
     private val dataLabels = listOf("5G", "4G", "LTE", "H+", "H", "E")
     private var dataBase = "5G"
     private var labelMode = DataArt.LABEL_ROM
-    private var smallType = true
     private var dataGridBox: View? = null
     private lateinit var labelNote: TextView
     private var stacked = false
@@ -104,7 +103,6 @@ class StatusBarActivity : Activity() {
         wifiStyle = StatusKeys.int(contentResolver, StatusKeys.WIFI_STYLE, SignalArt.THUNDER_WIFI).coerceIn(0, SignalArt.count(false) - 1)
         dataStyle = StatusKeys.int(contentResolver, StatusKeys.DATA_STYLE, DataArt.THUNDER).coerceIn(0, DataArt.count - 1)
         labelMode = StatusKeys.int(contentResolver, StatusKeys.DATA_LABEL, DataArt.LABEL_ROM).coerceIn(0, 2)
-        smallType = StatusKeys.int(contentResolver, StatusKeys.SMALL_TYPE, 1) != 0
         oemAdj = OemAdj.parse(try { Settings.System.getString(contentResolver, StatusKeys.OEM_ADJ) } catch (_: Throwable) { null })
         dimEmpty = StatusKeys.int(contentResolver, StatusKeys.DIM_EMPTY, 1) != 0
         speedOn = StatusKeys.int(contentResolver, StatusKeys.SPEED, 1) != 0
@@ -167,26 +165,12 @@ class StatusBarActivity : Activity() {
         val layoutPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         layoutPage.addView(barEditor(this, pal), LinearLayout.LayoutParams(full, wrap))
         val dataPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        dataPage.addView(toggleCard("Small icon on signal", smallType, StatusKeys.SMALL_TYPE) { smallType = it },
-            LinearLayout.LayoutParams(full, wrap))
-        dataPage.addView(TextView(this).apply {
-            text = "Network type and data arrows sit on the signal icon, like OEM ROMs. Turn it off to use the badge styles below."
-            textSize = 12.5f
-            setTextColor(pal.sub)
-            setPadding(dp(8), dp(6), dp(8), dp(10))
-        })
         dataGridBox = dataGrid()
         dataPage.addView(dataGridBox, LinearLayout.LayoutParams(full, wrap))
         dataPage.addView(labelCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         dataPage.addView(oemAdjCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         dataPage.addView(toggleCard("Network speed", speedOn, StatusKeys.SPEED) { speedOn = it },
             LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
-        dataPage.addView(TextView(this).apply {
-            text = "The speed is drawn on the signal icon, so it needs \"Small icon on signal\" above."
-            textSize = 12.5f
-            setTextColor(pal.sub)
-            setPadding(dp(8), dp(6), dp(8), 0)
-        })
         dataPage.addView(toggleCard("Hide speed when idle", StatusKeys.int(contentResolver, StatusKeys.SPEED_IDLE, 0) != 0, StatusKeys.SPEED_IDLE) {},
             LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         val grids = listOf(signalPage, styleGrid(mobile = false), dataPage, batteryPage, layoutPage)
@@ -317,16 +301,16 @@ class StatusBarActivity : Activity() {
         pData.label = DataArt.relabel(dataBase, labelMode)
         pData.color = fg
         pSpeed.color = fg
-        pSpeed.visibility = if (speedOn && smallType) View.VISIBLE else View.GONE
+        pSpeed.visibility = if (speedOn) View.VISIBLE else View.GONE
         // OEM look: the type and the arrows move onto the signal, the separate badge goes away
-        pSignal.oem = smallType
+        pSignal.oem = true
+        pSignal.oemStyle = dataStyle
         pSignal.oemAdj = oemAdj
         pSignal.layoutParams = (pSignal.layoutParams as LinearLayout.LayoutParams).apply {
-            width = if (smallType) dp(28) else dp(18)
+            width = dp(28)
             height = dp(13)
         }
-        pData.visibility = if (smallType) View.GONE else View.VISIBLE
-        dataGridBox?.alpha = if (smallType) 0.45f else 1f
+        pData.visibility = View.GONE
         labelNote.text = sample()
         pSignal.color = fg
         pWifi.color = fg

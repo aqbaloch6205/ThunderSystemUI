@@ -64,8 +64,29 @@ object OemArt {
 
     private val path = Path()
 
+    /**
+     * The type in one of the Data badge styles ([DataArt], Data tab) instead of plain text: same place as the plain text,
+     * right edge at [right], visual centre of the text at [centerY]. Boxed styles (Pill, Outline, Brackets, Tag) are a bit
+     * smaller and never go above the icon; the badge never grows past the left edge of the column.
+     */
+    private fun badge(c: Canvas, style: Int, label: String, right: Float, centerY: Float, h: Float, adj: OemAdj, color: Int, p: Paint) {
+        val boxed = style == 4 || style == 5 || style == 8 || style == 9
+        var bh = h * (if (boxed) 0.50f else 0.55f) * adj.typeSize / 120f
+        var bw = DataArt.width(style, label, bh, p)
+        if (bw > right && right > 0f) { bh *= right / bw; bw = right }
+        var top = centerY - bh / 2f
+        if (boxed && top < 0f) top = 0f
+        c.save()
+        c.translate(right - bw, top)
+        DataArt.draw(c, style, label, bw, bh, color, p)
+        c.restore()
+        p.textSkewX = 0f
+        p.xfermode = null
+        p.style = Paint.Style.FILL
+    }
+
     /** Draws the column into (0,0)-(w,h). [label] null = nothing (no mobile data type). Lit arrow = data moving that way. */
-    fun draw(c: Canvas, label: String?, down: Boolean, up: Boolean, w: Float, h: Float, color: Int, p: Paint, stacked: Boolean = false, adj: OemAdj = OemAdj()) {
+    fun draw(c: Canvas, label: String?, down: Boolean, up: Boolean, w: Float, h: Float, color: Int, p: Paint, stacked: Boolean = false, adj: OemAdj = OemAdj(), style: Int = 0) {
         if (label == null) return
         // stacked (two SIM rows): the type sits higher and a little further right; single: a little right, close to the bars
         val lift = if (stacked) h * 0.10f else 0f
@@ -88,7 +109,11 @@ object OemArt {
         p.textSize = size * adj.typeSize / 100f
         p.color = color
         val twAdj = p.measureText(label)
-        c.drawText(label, w + shift - twAdj + adj.typeX * u, h * 0.44f - lift + adj.typeY * u, p)
+        if (style in 1 until DataArt.count) {
+            badge(c, style, label, w + shift + adj.typeX * u, h * 0.44f - lift + adj.typeY * u - p.textSize * 0.36f, h, adj, color, p)
+        } else {
+            c.drawText(label, w + shift - twAdj + adj.typeX * u, h * 0.44f - lift + adj.typeY * u, p)
+        }
 
         // arrows: two chevrons, lit = data moves that way. The shape is the reference vector (arms 1.155 wide, 1.25 high,
         // stroke 1.0, 1.9 apart), scaled by ONE factor in both directions, so it is never stretched.

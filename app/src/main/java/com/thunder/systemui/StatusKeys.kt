@@ -12,7 +12,7 @@ object StatusKeys {
     const val WIFI_STYLE = "thunder_sb_wifi_style"       // names and ids: SignalArt
     const val DATA_STYLE = "thunder_sb_data_style"       // names and ids: DataArt, default Thunder
     const val DATA_LABEL = "thunder_sb_data_label"       // 0 as the ROM, 1 numbers (2G 3G 4G), 2 letters (E H LTE): DataArt.relabel
-    const val SMALL_TYPE = "thunder_sb_small_type"       // 0 / 1, default 1: network type + data arrows on the signal icon (OEM look, OemArt)
+    const val SMALL_TYPE = "thunder_sb_small_type"       // no longer used (v59): the small type on the signal icon is always on, a saved value is ignored
     const val OEM_ADJ = "thunder_sb_oem_adj"             // "typeSize,typeX,typeY,arrowSize,arrowX,arrowY": OemAdj
     const val SPEED = "thunder_sb_speed"                 // 0 / 1, default 1: network speed on the signal icon (NetSpeedArt); the ROM's own speed view is always hidden
     const val SPEED_IDLE = "thunder_sb_speed_idle"       // 1 = hidden while nothing moves, default 0
@@ -28,7 +28,7 @@ object StatusKeys {
     const val BRIDGE_VER = "thunder_sb_bridge_ver"
 
     /** Bump with every release of the hook / art code. Same number as versionCode in app/build.gradle.kts. */
-    const val VERSION = 58
+    const val VERSION = 59
 
     fun int(cr: ContentResolver, key: String, def: Int): Int =
         try { Settings.System.getInt(cr, key, def) } catch (_: Throwable) { def }
