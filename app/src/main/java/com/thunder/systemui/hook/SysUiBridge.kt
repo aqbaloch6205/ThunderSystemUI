@@ -134,7 +134,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
                     for (c in callbacks) (c as? Runnable)?.let { try { it.run() } catch (_: Throwable) {} }
                 }
             }
-            for (k in listOf(StatusKeys.SIGNAL_STYLE, StatusKeys.WIFI_STYLE, StatusKeys.DIM_EMPTY, StatusKeys.DUAL_STACK, StatusKeys.DATA_STYLE, StatusKeys.DATA_LABEL, StatusKeys.SMALL_TYPE, StatusKeys.OEM_ADJ)) {
+            for (k in listOf(StatusKeys.SIGNAL_STYLE, StatusKeys.WIFI_STYLE, StatusKeys.DIM_EMPTY, StatusKeys.DUAL_STACK, StatusKeys.DATA_STYLE, StatusKeys.DATA_LABEL, StatusKeys.SMALL_TYPE, StatusKeys.OEM_ADJ, StatusKeys.SPEED, StatusKeys.SPEED_IDLE)) {
                 app.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, o)
             }
             observer = o

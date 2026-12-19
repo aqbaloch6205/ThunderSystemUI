@@ -181,6 +181,12 @@ class StatusBarActivity : Activity() {
         dataPage.addView(oemAdjCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         dataPage.addView(toggleCard("Network speed", speedOn, StatusKeys.SPEED) { speedOn = it },
             LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+        dataPage.addView(TextView(this).apply {
+            text = "The speed is drawn on the signal icon, so it needs \"Small icon on signal\" above."
+            textSize = 12.5f
+            setTextColor(pal.sub)
+            setPadding(dp(8), dp(6), dp(8), 0)
+        })
         dataPage.addView(toggleCard("Hide speed when idle", StatusKeys.int(contentResolver, StatusKeys.SPEED_IDLE, 0) != 0, StatusKeys.SPEED_IDLE) {},
             LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         val grids = listOf(signalPage, styleGrid(mobile = false), dataPage, batteryPage, layoutPage)
@@ -267,7 +273,7 @@ class StatusBarActivity : Activity() {
         pWifi = StatusIconView(this, false)
         pBattery = BatteryView(this)
         pSpeed = SpeedPreviewView(this)
-        right.addView(pSpeed, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(26)).apply { rightMargin = dp(8) })
+        right.addView(pSpeed, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(26)).apply { rightMargin = dp(4) })
         right.addView(pData, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(13)).apply { rightMargin = dp(3) })
         right.addView(pSignal, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(8) })
         right.addView(pWifi, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(10) })
@@ -311,7 +317,7 @@ class StatusBarActivity : Activity() {
         pData.label = DataArt.relabel(dataBase, labelMode)
         pData.color = fg
         pSpeed.color = fg
-        pSpeed.visibility = if (speedOn) View.VISIBLE else View.GONE
+        pSpeed.visibility = if (speedOn && smallType) View.VISIBLE else View.GONE
         // OEM look: the type and the arrows move onto the signal, the separate badge goes away
         pSignal.oem = smallType
         pSignal.oemAdj = oemAdj

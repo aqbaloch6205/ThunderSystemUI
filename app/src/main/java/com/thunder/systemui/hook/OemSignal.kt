@@ -11,8 +11,10 @@ import android.graphics.drawable.Drawable
 import android.net.TrafficStats
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import com.thunder.systemui.DataArt
+import com.thunder.systemui.NetSpeedArt
 import com.thunder.systemui.OemAdj
 import com.thunder.systemui.OemArt
 import com.thunder.systemui.SignalArt
@@ -70,27 +72,60 @@ internal object Oem {
     private var lastRx = -1L
     private var lastTx = -1L
 
+    // network speed (all interfaces), shared by every signal icon that draws it
+    @Volatile var speedDown = 0L
+    @Volatile var speedUp = 0L
+    private var lastTRx = -1L
+    private var lastTTx = -1L
+    private var lastTAt = 0L
+
+    /** The one mobile icon that draws the speed: the data SIM's (the one with a type), else the first one. */
+    fun speedOwner(st: OemState): Boolean {
+        val list = states.values.toList()
+        return (list.firstOrNull { it.label != null } ?: list.firstOrNull { it.signals.isNotEmpty() }) === st
+    }
+
     private val poll = object : Runnable {
         override fun run() {
             val list = states.values.toList()
-            val rx = TrafficStats.getMobileRxBytes()
-            val tx = TrafficStats.getMobileTxBytes()
-            if (list.isEmpty() || rx < 0 || tx < 0) { // nothing to light, or no counters on this device
+            if (list.isEmpty()) { // nothing draws: stop, the next draw starts it again
                 polling = false
-                lastRx = -1L
-                lastTx = -1L
-                for (st in list) if (st.netDown || st.netUp) { st.netDown = false; st.netUp = false; st.changed() }
+                lastRx = -1L; lastTx = -1L; lastTRx = -1L; lastTTx = -1L
                 return
             }
-            val dn = lastRx >= 0 && rx > lastRx
-            val upl = lastTx >= 0 && tx > lastTx
-            lastRx = rx
-            lastTx = tx
-            for (st in list) {
-                val d = dn && st.label != null // only the SIM that shows a data type
-                val u = upl && st.label != null
-                if (d != st.netDown || u != st.netUp) { st.netDown = d; st.netUp = u; st.changed() }
+            // speed
+            val now = SystemClock.elapsedRealtime()
+            val trx = TrafficStats.getTotalRxBytes()
+            val ttx = TrafficStats.getTotalTxBytes()
+            var sd = 0L
+            var su = 0L
+            if (trx >= 0 && ttx >= 0 && lastTRx >= 0 && now > lastTAt) {
+                val dt = (now - lastTAt).coerceAtLeast(1)
+                sd = (trx - lastTRx).coerceAtLeast(0) * 1000L / dt
+                su = (ttx - lastTTx).coerceAtLeast(0) * 1000L / dt
             }
+            lastTRx = trx; lastTTx = ttx; lastTAt = now
+            val idleFlip = (speedDown + speedUp == 0L) != (sd + su == 0L)
+            val moved = sd != speedDown || su != speedUp
+            speedDown = sd; speedUp = su
+            // arrows from the mobile counters
+            val rx = TrafficStats.getMobileRxBytes()
+            val tx = TrafficStats.getMobileTxBytes()
+            if (rx < 0 || tx < 0) {
+                for (st in list) if (st.netDown || st.netUp) { st.netDown = false; st.netUp = false; st.changed() }
+            } else {
+                val dn = lastRx >= 0 && rx > lastRx
+                val upl = lastTx >= 0 && tx > lastTx
+                lastRx = rx
+                lastTx = tx
+                for (st in list) {
+                    val d = dn && st.label != null // only the SIM that shows a data type
+                    val u = upl && st.label != null
+                    if (d != st.netDown || u != st.netUp) { st.netDown = d; st.netUp = u; st.changed() }
+                }
+            }
+            // a new speed number (and a changed width when "hide when idle" flips) reaches the icon that draws it
+            if (moved || idleFlip) for (st in list) if (speedOwner(st)) st.changed(relayout = idleFlip)
             main.postDelayed(this, 1000)
         }
     }
@@ -224,10 +259,23 @@ internal class OemSignalDrawable(
     private val stack: Context? = null // set = dual SIM stacking is on: the data SIM's icon draws both SIMs
 ) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val speedPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val density = ctx.resources.displayMetrics.density
+    private val speedOn = StatusKeys.int(ctx.contentResolver, StatusKeys.SPEED, 0) != 0
+    private val hideIdle = StatusKeys.int(ctx.contentResolver, StatusKeys.SPEED_IDLE, 0) != 0
+    private var relaid = false
     private val mode = StatusKeys.int(ctx.contentResolver, StatusKeys.DATA_LABEL, DataArt.LABEL_ROM)
     private var tint: ColorStateList? = null
     private var alphaValue = 255
+
+    /** Width of the speed column on the left of this icon (px, gap included), 0 = this icon does not draw the speed now. */
+    private fun speedPx(): Float {
+        if (!speedOn) return 0f
+        val st = (callback as? View)?.let { Oem.group(it) }?.let { Oem.state(it) } ?: return 0f
+        if (!Oem.speedOwner(st)) return 0f
+        if (hideIdle && Oem.speedDown + Oem.speedUp == 0L) return 0f
+        return (NetSpeedArt.width(density, speedPaint) + SPEED_GAP * density)
+    }
 
     override fun draw(canvas: Canvas) {
         val b = bounds
@@ -242,11 +290,20 @@ internal class OemSignalDrawable(
         st?.signals?.add(this)
         Oem.trackTraffic()
         if (role != DualSim.PRIMARY) Oem.tightGroup((callback as? View)?.let { Oem.group(it) }, callback as? View, 1.7f)
-        val total = b.width().toFloat()
+        val speedPx = speedPx()
+        if (!relaid && b.width() + 1 < intrinsicWidth) { // the column was not known when the ROM measured this icon
+            relaid = true
+            (callback as? View)?.let { v -> v.post { v.requestLayout() } }
+        }
+        val total = b.width().toFloat() - speedPx
         val h = b.height().toFloat()
         val colW = if (st?.label != null) total * OemArt.COL_W / (OemArt.COL_W + OemArt.BAR_W) else 0f
         canvas.save()
         canvas.translate(b.left.toFloat(), b.top.toFloat())
+        if (speedPx > 0f) {
+            NetSpeedArt.draw(canvas, Oem.speedDown, Oem.speedUp, speedPx - SPEED_GAP * density, h, density, color, speedPaint)
+            canvas.translate(speedPx, 0f)
+        }
         OemArt.draw(canvas, st?.label?.let { DataArt.relabel(it, mode) }, st?.down == true, st?.up == true, colW, h, color, paint, role == DualSim.PRIMARY, OemAdj.load(ctx.contentResolver))
         val barH = (h * SignalArt.BOX_H / OemArt.BOX_H).coerceAtMost(h)
         canvas.translate(colW, (h - barH) / 2f)
@@ -282,7 +339,11 @@ internal class OemSignalDrawable(
         if (stack != null && DualSim.role(this, stack) == DualSim.SECONDARY) return 1
         // no data type on this SIM (or on Wi-Fi): no empty column, the bars only
         val col = (callback as? View)?.let { Oem.group(it) }?.let { Oem.state(it) }?.label != null
-        return Math.ceil(((if (col) OemArt.COL_W else 0f) + OemArt.BAR_W) * density.toDouble()).toInt()
+        return Math.ceil(((if (col) OemArt.COL_W else 0f) + OemArt.BAR_W) * density.toDouble() + speedPx()).toInt()
     }
     override fun getIntrinsicHeight(): Int = Math.ceil((OemArt.BOX_H * density).toDouble()).toInt()
+
+    private companion object {
+        const val SPEED_GAP = 6f // dp between the speed and the network type (the stock look)
+    }
 }

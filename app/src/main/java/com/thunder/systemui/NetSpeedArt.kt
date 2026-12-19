@@ -10,15 +10,15 @@ import java.util.Locale
 
 /**
  * Live network speed in the status bar, the OEM way: one number over a small unit ("0.00" over "KB/S"), no arrows,
- * download + upload together. Used by the page preview ([SpeedPreviewView]) and by SystemUI (`hook/NetSpeedView`),
+ * download + upload together. Used by the page preview ([SpeedPreviewView]) and by the signal icon in SystemUI (`OemSignalDrawable`),
  * so both always look the same.
  */
 internal object NetSpeedArt {
     private val MED: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private val BOLD: Typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
 
-    private const val NUM = 11f     // dp
-    private const val UNIT = 7.2f
+    private const val NUM = 10.5f   // dp
+    private const val UNIT = 6.8f
 
     private fun num(v: Double) = when {
         v < 10 -> String.format(Locale.US, "%.2f", v)
@@ -55,7 +55,7 @@ internal object NetSpeedArt {
         val (n, u) = fmt(down + up)
         val ns = NUM * d
         val us = UNIT * d
-        val gap = 1.4f * d
+        val gap = 1.2f * d
         val top = (h - (cap(ns) + gap + cap(us))) / 2f
         p.textAlign = Paint.Align.CENTER
         p.typeface = BOLD; p.textSize = ns; p.color = color

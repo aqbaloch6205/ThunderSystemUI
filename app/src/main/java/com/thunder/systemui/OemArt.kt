@@ -12,7 +12,7 @@ import android.provider.Settings
  * steps of [UNIT] dp (x: + right, y: + down). Stored as one string in Settings.System, read live by SystemUI.
  */
 class OemAdj(
-    val typeSize: Int = 105, val typeX: Int = 0, val typeY: Int = -2, // size 105 %, 0.5 dp up
+    val typeSize: Int = 120, val typeX: Int = 16, val typeY: Int = -5, // size 120 %, 4.0 dp right, 1.25 dp up
     val arrowSize: Int = 110, val arrowX: Int = -4, val arrowY: Int = 2 // size 110 %, 1.0 dp left, 0.5 dp down
 ) {
     fun encode() = "$typeSize,$typeX,$typeY,$arrowSize,$arrowX,$arrowY"
@@ -34,7 +34,8 @@ class OemAdj(
         private var cached = OemAdj()
 
         fun parse(s: String?): OemAdj {
-            if (s?.trim() == "105,0,-2,105,-4,0") return OemAdj() // the old default, saved by an earlier version: take the new one
+            // a default saved by an earlier version (the page's Reset writes it): take the new default
+            if (s?.trim() in listOf("105,0,-2,105,-4,0", "105,0,-2,110,-4,2")) return OemAdj()
             val a = s?.split(",")?.mapNotNull { it.trim().toIntOrNull() } ?: return OemAdj()
             if (a.size != 6) return OemAdj()
             return OemAdj(a[0].coerceIn(SIZE_MIN, SIZE_MAX), a[1].coerceIn(-POS_MAX, POS_MAX), a[2].coerceIn(-POS_MAX, POS_MAX),

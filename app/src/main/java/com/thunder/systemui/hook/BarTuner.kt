@@ -62,7 +62,7 @@ internal object BarTuner {
             // the ROM's own extra paddings of the bar are read once at inflate: watch them too
             for (k in PADDING_KEYS) root.context.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, observer)
             // everything the bar height depends on: no restart needed any more
-            for (k in listOf(BarLayout.KEEP, BarLayout.HEIGHT, com.thunder.systemui.BatteryCustom.KEY, com.thunder.systemui.StatusKeys.BATTERY_STYLE, com.thunder.systemui.StatusKeys.SPEED)) {
+            for (k in listOf(BarLayout.KEEP, BarLayout.HEIGHT, com.thunder.systemui.BatteryCustom.KEY, com.thunder.systemui.StatusKeys.BATTERY_STYLE, com.thunder.systemui.StatusKeys.SPEED, com.thunder.systemui.StatusKeys.SMALL_TYPE)) {
                 root.context.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, observer)
             }
             apply(root, lock)
@@ -86,7 +86,7 @@ internal object BarTuner {
             }
             val (start, end) = halves(root, lock)
             if (reload) refreshHeight(root, lock)
-            if (!lock) NetSpeedView.sync(end, reload) // network speed: home bar only
+            if (!lock) StockSpeed.sync(root) // the ROM's own speed view hides while ours (on the signal icon) is on
             syncHeight(root, lock)
             attach(root, root, lock, 2)
             attach(start, root, lock, 0)
