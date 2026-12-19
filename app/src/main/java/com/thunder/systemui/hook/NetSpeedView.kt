@@ -28,7 +28,6 @@ import com.thunder.systemui.StatusKeys
 internal class NetSpeedView private constructor(ctx: Context) : View(ctx) {
     private val paint = Paint()
     private val main = Handler(Looper.getMainLooper())
-    private var style = NetSpeedArt.NUMBER
     private var hideIdle = false
     private var down = 0L
     private var up = 0L
@@ -37,6 +36,7 @@ internal class NetSpeedView private constructor(ctx: Context) : View(ctx) {
     private var lastAt = 0L
     private var running = false
     private var color = 0xFFFFFFFF.toInt()
+    private var stock: View? = null // the ROM's own speed view (Lineage NetworkTraffic): hidden while ours is on
 
     private val tick = object : Runnable {
         override fun run() {
@@ -53,8 +53,11 @@ internal class NetSpeedView private constructor(ctx: Context) : View(ctx) {
     private val tintWatch = ViewTreeObserver.OnPreDrawListener {
         val c = iconTint() ?: fallbackTint()
         if (c != color) { color = c; invalidate() }
+        stock?.let { if (it.visibility != GONE) it.visibility = GONE }
         true
     }
+
+    private fun findStock(v: View): View? = findIn(v) { it !== this && isStock(it) }
 
     private fun iconTint(): Int? {
         var up = parent as? View
@@ -80,7 +83,6 @@ internal class NetSpeedView private constructor(ctx: Context) : View(ctx) {
         try { Settings.System.getInt(context.contentResolver, key, def) } catch (_: Throwable) { def }
 
     fun refresh() {
-        style = int(StatusKeys.SPEED_STYLE, NetSpeedArt.NUMBER).coerceIn(0, NetSpeedArt.count - 1)
         hideIdle = int(StatusKeys.SPEED_IDLE, 0) != 0
         showIfNeeded()
         requestLayout()
@@ -93,6 +95,7 @@ internal class NetSpeedView private constructor(ctx: Context) : View(ctx) {
     }
 
     private fun sample() {
+        if (stock == null) stock = findStock(rootView)
         val rx = TrafficStats.getTotalRxBytes()
         val tx = TrafficStats.getTotalTxBytes()
         val now = SystemClock.elapsedRealtime()
@@ -122,10 +125,11 @@ internal class NetSpeedView private constructor(ctx: Context) : View(ctx) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        for (k in listOf(StatusKeys.SPEED_STYLE, StatusKeys.SPEED_IDLE)) {
+        for (k in listOf(StatusKeys.SPEED_IDLE)) {
             context.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, settings)
         }
         viewTreeObserver.addOnPreDrawListener(tintWatch)
+        stock = findStock(rootView)
         refresh()
         if (windowVisibility == VISIBLE) start()
     }
@@ -134,6 +138,10 @@ internal class NetSpeedView private constructor(ctx: Context) : View(ctx) {
         stop()
         context.contentResolver.unregisterContentObserver(settings)
         viewTreeObserver.removeOnPreDrawListener(tintWatch)
+        // ours is off again: give the ROM's own view back when its setting (tuner "system:network_traffic_enabled") has it on
+        val enabled = try { Settings.System.getInt(context.contentResolver, "network_traffic_enabled", 0) } catch (_: Throwable) { 0 }
+        stock?.let { if (enabled != 0) it.visibility = VISIBLE }
+        stock = null
         super.onDetachedFromWindow()
     }
 
@@ -146,7 +154,7 @@ internal class NetSpeedView private constructor(ctx: Context) : View(ctx) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val d = resources.displayMetrics.density
         setMeasuredDimension(
-            NetSpeedArt.width(style, d, paint).toInt() + (6 * d).toInt(), // 3 dp room each side
+            NetSpeedArt.width(d, paint).toInt() + (6 * d).toInt(), // 3 dp room each side
             resolveSize((26 * d).toInt(), heightMeasureSpec)
         )
     }
@@ -157,22 +165,40 @@ internal class NetSpeedView private constructor(ctx: Context) : View(ctx) {
         val alpha = color ushr 24
         if (alpha < 255) c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), alpha) else c.save()
         c.translate(3 * d, 0f)
-        NetSpeedArt.draw(c, style, down, up, width - 6 * d, height.toFloat(), d, color or 0xFF000000.toInt(), paint)
+        NetSpeedArt.draw(c, down, up, width - 6 * d, height.toFloat(), d, color or 0xFF000000.toInt(), paint)
         c.restore()
     }
 
     companion object {
-        /** Adds or removes the view in [end] (the icon side of the bar) to match `thunder_sb_speed`. */
+        private fun isStock(v: View) = v.javaClass.simpleName.startsWith("NetworkTraffic")
+
+        private fun findIn(v: View, pred: (View) -> Boolean): View? {
+            if (pred(v)) return v
+            if (v is ViewGroup) for (i in 0 until v.childCount) findIn(v.getChildAt(i), pred)?.let { return it }
+            return null
+        }
+
+        /**
+         * Adds or removes the view to match `thunder_sb_speed`. [end] is the icon half of the bar (a FrameLayout around
+         * the real icon row), so the place is taken from the ROM's own speed view: ours sits right behind it (its holder
+         * `CustomStatusBarItemHolder`), in front of the signal icons, 8 dp from them like the stock one.
+         */
         fun sync(end: View?, refresh: Boolean = true) {
             val g = end as? ViewGroup ?: return
             val ctx = g.context
             val on = try { Settings.System.getInt(ctx.contentResolver, StatusKeys.SPEED, 0) != 0 } catch (_: Throwable) { false }
-            var cur: NetSpeedView? = null
-            for (i in 0 until g.childCount) (g.getChildAt(i) as? NetSpeedView)?.let { cur = it }
-            val have = cur
+            val have = findIn(g) { it is NetSpeedView } as? NetSpeedView
             when {
-                on && have == null -> g.addView(NetSpeedView(ctx), 0, ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                !on && have != null -> g.removeView(have)
+                on && have == null -> {
+                    val stock = findIn(g) { isStock(it) }
+                    val anchor = stock?.let { s -> (s.parent as? View)?.takeIf { it.javaClass.simpleName == "CustomStatusBarItemHolder" } ?: s }
+                    val box = (anchor?.parent as? ViewGroup) ?: (findIn(g) { it is android.widget.LinearLayout } as? ViewGroup) ?: g
+                    val idx = if (anchor != null && anchor.parent === box) box.indexOfChild(anchor) + 1 else 0
+                    val lp = ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    lp.marginEnd = (5 * ctx.resources.displayMetrics.density).toInt() // + the 3 dp inside the view = 8 dp to the signal
+                    box.addView(NetSpeedView(ctx), idx, lp)
+                }
+                !on && have != null -> (have.parent as? ViewGroup)?.removeView(have)
                 have != null && refresh -> have.refresh()
             }
         }

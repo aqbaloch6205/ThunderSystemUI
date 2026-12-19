@@ -13,7 +13,7 @@ import android.provider.Settings
  */
 class OemAdj(
     val typeSize: Int = 105, val typeX: Int = 0, val typeY: Int = -2, // size 105 %, 0.5 dp up
-    val arrowSize: Int = 105, val arrowX: Int = -4, val arrowY: Int = 0 // size 105 %, 1.0 dp left
+    val arrowSize: Int = 110, val arrowX: Int = -4, val arrowY: Int = 2 // size 110 %, 1.0 dp left, 0.5 dp down
 ) {
     fun encode() = "$typeSize,$typeX,$typeY,$arrowSize,$arrowX,$arrowY"
 
@@ -34,6 +34,7 @@ class OemAdj(
         private var cached = OemAdj()
 
         fun parse(s: String?): OemAdj {
+            if (s?.trim() == "105,0,-2,105,-4,0") return OemAdj() // the old default, saved by an earlier version: take the new one
             val a = s?.split(",")?.mapNotNull { it.trim().toIntOrNull() } ?: return OemAdj()
             if (a.size != 6) return OemAdj()
             return OemAdj(a[0].coerceIn(SIZE_MIN, SIZE_MAX), a[1].coerceIn(-POS_MAX, POS_MAX), a[2].coerceIn(-POS_MAX, POS_MAX),
