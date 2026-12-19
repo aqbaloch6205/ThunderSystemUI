@@ -27,7 +27,7 @@ import com.thunder.systemui.StatusKeys
 
 /**
  * Thunder panel, step 1: an empty frosted panel with one text. Runs inside SystemUI (loaded through SysUiBridge).
- *  - [touch] ("ptouch"): called first thing by NotificationShadeWindowView.dispatchTouchEvent. A swipe down that starts in the top
+ *  - [touch] ("ptouch"): called first thing by NotificationShadeWindowView.dispatchTouchEvent and PhoneStatusBarView.dispatchTouchEvent (the status bar is its own window). A swipe down that starts in the top
  *    edge is taken here (the stock shade never sees it): left half of the screen = Notification Center, right half = QS panel.
  *  - [overlay] ("panel"): called by SceneContainerRepository.showOverlay, so the ROM's own "open the shade" requests (dual shade
  *    overlays) open the Thunder panel as well. true = handled, the ROM must not open its shade.
@@ -35,6 +35,8 @@ import com.thunder.systemui.StatusKeys
  */
 internal object ThunderPanel {
     private const val TYPE_STATUS_BAR_PANEL = 2014
+    private const val TYPE_KEYGUARD_DIALOG = 2009
+    private const val FLAG_SHOW_WHEN_LOCKED = 0x00080000
     private val main = Handler(Looper.getMainLooper())
 
     private var root: FrameLayout? = null
@@ -72,8 +74,6 @@ internal object ThunderPanel {
                 if (root != null || e.rawY > 40 * dm.density) return false
                 val ctx = v.context
                 if (!enabled(ctx)) return false
-                val km = ctx.getSystemService(KeyguardManager::class.java)
-                if (km != null && km.isKeyguardLocked) return false // lock screen: stock for now
                 tracking = true
                 downY = e.rawY
                 leftHalf = e.rawX < dm.widthPixels / 2f
@@ -99,10 +99,13 @@ internal object ThunderPanel {
         return tracking
     }
 
-    private fun show(ctx: Context, left: Boolean) {
+    private fun show(base: Context, left: Boolean) {
         if (root != null) return
         try {
+            // the view's own context can be a window context of another type (status bar): a window of ours would be refused
+            val ctx = base.applicationContext ?: base
             val manager = ctx.getSystemService(WindowManager::class.java) ?: return
+            val locked = ctx.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
             val dm = ctx.resources.displayMetrics
             val d = dm.density
             val night = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -145,10 +148,12 @@ internal object ThunderPanel {
                 setMargins(m, sb + (8 * d).toInt(), m, 0)
             })
 
+            // on the lock screen the panel has to sit above the keyguard
             val lp = WindowManager.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, TYPE_STATUS_BAR_PANEL,
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                if (locked) TYPE_KEYGUARD_DIALOG else TYPE_STATUS_BAR_PANEL,
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or FLAG_SHOW_WHEN_LOCKED,
                 PixelFormat.TRANSLUCENT)
             lp.gravity = Gravity.TOP
             lp.blurBehindRadius = (48 * d).toInt() // frosted: the window blurs what is behind it
@@ -177,7 +182,8 @@ internal object ThunderPanel {
                 }, 0x4) // RECEIVER_NOT_EXPORTED
                 receiver = rc
             } catch (_: Throwable) {}
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            android.util.Log.w("ThunderPanel", "show failed", t)
             root = null
             card = null
         }
