@@ -85,13 +85,27 @@ object OemArt {
         p.style = Paint.Style.FILL
     }
 
+    /**
+     * Width in dp of the column when it only holds the badge (no arrows: data off, or not the data SIM): the badge's left
+     * edge sits at 0 and nothing is wasted beside it. The badge hangs [overlap] dp over the bars, like in the normal column.
+     */
+    fun slimCol(label: String, style: Int, stacked: Boolean, adj: OemAdj, density: Float, p: Paint): Float {
+        val look = if (style in 1 until DataArt.count) style else DataArt.THUNDER
+        val boxed = look == 4 || look == 5 || look == 8 || look == 9
+        val bh = BOX_H * density * (if (boxed) 0.50f else 0.55f) * adj.typeSize / 120f
+        val bw = DataArt.width(look, label, bh, p) / density
+        val overlap = COL_W * (if (stacked) 0.22f else 0.14f) + adj.typeX * OemAdj.UNIT
+        return (bw - overlap).coerceIn(2f, COL_W)
+    }
+
     /** Draws the column into (0,0)-(w,h). [label] null = nothing (no mobile data type). Lit arrow = data moving that way. */
-    fun draw(c: Canvas, label: String?, down: Boolean, up: Boolean, w: Float, h: Float, color: Int, p: Paint, stacked: Boolean = false, adj: OemAdj = OemAdj(), style: Int = 0, arrows: Boolean = true) {
+    fun draw(c: Canvas, label: String?, down: Boolean, up: Boolean, w: Float, h: Float, color: Int, p: Paint, stacked: Boolean = false, adj: OemAdj = OemAdj(), style: Int = 0, arrows: Boolean = true, dpPx: Float = 0f) {
         if (label == null) return
         // stacked (two SIM rows): the type sits higher and a little further right; single: a little right, close to the bars
         val lift = if (stacked) h * 0.10f else 0f
-        val shift = w * (if (stacked) 0.22f else 0.14f)
-        val dp = w / COL_W
+        // dpPx > 0: [w] may be narrower than the normal column (badge only), the scale comes from the density then
+        val dp = if (dpPx > 0f) dpPx else w / COL_W
+        val shift = dp * COL_W * (if (stacked) 0.22f else 0.14f)
         val u = OemAdj.UNIT * dp
         p.style = Paint.Style.FILL
         p.xfermode = null
@@ -102,7 +116,7 @@ object OemArt {
         var size = h * 0.46f
         p.textSize = size
         val tw0 = p.measureText(label)
-        if (tw0 > w) { size *= w / tw0; p.textSize = size }
+        if (arrows && tw0 > w) { size *= w / tw0; p.textSize = size }
         val base = p.measureText(label)
         val x0 = w - base + shift
         // the person's size for the type

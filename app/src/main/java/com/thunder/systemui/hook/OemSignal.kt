@@ -30,10 +30,14 @@ internal class OemState {
     var romUp = false
     var netDown = false   // what the mobile byte counters say (Oem.poll), for ROMs that never report activity
     var netUp = false
-    /** Mobile data is switched off: [label] is the last known type, kept on screen, and the arrows stay dark. */
-    var dataOff = false
-    val down get() = !dataOff && (romDown || netDown)
-    val up get() = !dataOff && (romUp || netUp)
+    /** What is drawn: the ROM's [label], or (data off / the SIM that does not carry data) the kept or telephony type. Set by [Oem.refresh]. */
+    var shown: String? = null
+    /** No arrows at all (not even faded): mobile data is off, or this is not the data SIM. The column then only holds the badge. */
+    var noArrows = false
+    /** This icon is the data SIM's (always true with one SIM). */
+    var isData = true
+    val down get() = !noArrows && (romDown || netDown)
+    val up get() = !noArrows && (romUp || netUp)
     val signals: MutableSet<OemSignalDrawable> = Collections.newSetFromMap(WeakHashMap<OemSignalDrawable, Boolean>())
 
     fun changed(relayout: Boolean = false) {
@@ -84,20 +88,38 @@ internal object Oem {
         try { android.provider.Settings.System.putString(ctx.contentResolver, StatusKeys.LAST_TYPE + sub, label) } catch (_: Throwable) {}
     }
 
+    /** 5G -> 5, 4G / LTE -> 4, 3G / H -> 3, E / G / 1X -> 2: same generation = the ROM's more exact name (4G+, 5G+) is kept. */
+    private fun gen(l: String?): Int = when {
+        l == null -> 0
+        l.startsWith("5") -> 5
+        l.startsWith("4") || l.startsWith("LTE") -> 4
+        l.startsWith("3") || l.startsWith("H") -> 3
+        else -> 2
+    }
+
     /**
-     * The type to keep showing while mobile data is off (the ROM drops it): [current] (what the icon had), else the last one
-     * saved for this SIM, else what telephony reports. Null when the SIM has no service at all.
+     * Type for an icon the ROM gives none (mobile data off, or the SIM that does not carry data): what telephony says now;
+     * the name the ROM used before ([keep], or the one saved for this SIM) when it is the same generation, because it is
+     * more exact (4G+). Null = the SIM has no service.
      */
     @android.annotation.SuppressLint("MissingPermission")
-    fun offType(ctx: Context, sub: Int, current: String?): String? {
-        val tm = try { ctx.getSystemService(android.telephony.TelephonyManager::class.java)?.createForSubscriptionId(sub) } catch (_: Throwable) { null }
-        val rat = try { tm?.dataNetworkType ?: android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN } catch (_: Throwable) { android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN }
-        if (rat == android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN || rat == android.telephony.TelephonyManager.NETWORK_TYPE_IWLAN) return null
-        current?.let { return it }
-        lastTypes[sub]?.let { return it }
+    fun offType(ctx: Context, sub: Int, keep: String?): String? {
+        val T = android.telephony.TelephonyManager::class.java
+        var rat = android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN
+        var inService = true // unknown (query failed) = do not hide
+        try {
+            val tm = ctx.getSystemService(T)?.createForSubscriptionId(sub)
+            if (tm != null) {
+                rat = tm.dataNetworkType
+                if (rat == android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN) rat = tm.voiceNetworkType
+                inService = tm.serviceState?.state == android.telephony.ServiceState.STATE_IN_SERVICE
+            }
+        } catch (_: Throwable) {}
+        if (rat == android.telephony.TelephonyManager.NETWORK_TYPE_IWLAN) return null
+        if (rat == android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN && !inService) return null
         val saved = try { android.provider.Settings.System.getString(ctx.contentResolver, StatusKeys.LAST_TYPE + sub) } catch (_: Throwable) { null }
-        if (!saved.isNullOrEmpty()) { lastTypes[sub] = saved; return saved }
-        return when (rat) {
+        val old = keep ?: lastTypes[sub] ?: saved?.takeIf { it.isNotEmpty() }
+        val live = when (rat) {
             20 -> "5G"
             19 -> "4G+"
             13 -> "4G"
@@ -108,7 +130,32 @@ internal object Oem {
             2 -> "E"
             4, 7, 11 -> "1X"
             else -> null
+        } ?: return old
+        return if (old != null && gen(old) == gen(live)) old else live
+    }
+
+    /**
+     * Works out what the icon of [g] draws: the ROM's type, or (the ROM gives none) the type of a SIM with mobile data off, or of
+     * the SIM that does not carry data (non stacked: every SIM shows its own type). Arrows only on the data SIM with data on.
+     * Called when the ROM reports the type and once a second by [poll], so a SystemUI restart or a late telephony state is caught too.
+     */
+    fun refresh(ctx: Context, g: View, st: OemState) {
+        val sub = DualSim.subIdOfView(g) ?: android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
+        val multi = DualSim.subs(ctx).size >= 2
+        val dataSim = isDataSim(ctx, g)
+        val off = dataOff(ctx) && dataSim
+        var shown = st.label
+        var noArrows = off || (multi && !dataSim)
+        if (shown == null && noArrows) {
+            shown = offType(ctx, sub, st.shown)
+            if (shown == null) noArrows = false
         }
+        val old = st.shown
+        val width = (old != null) != (shown != null) || st.noArrows != noArrows
+        st.shown = shown
+        st.noArrows = noArrows
+        st.isData = dataSim
+        if (width) st.changed(true) else if (old != shown) st.changed()
     }
 
     /** The ModernStatusBarMobileView above [v] (or [v] itself), null when [v] is not inside one. */
@@ -144,7 +191,7 @@ internal object Oem {
      * Every icon that shows the network type (the data SIM's) draws the speed: the home bar, the lock screen bar and the
      * shade have each their own icons, so there is no single owner. Stacked or not, the data SIM's icon is the one.
      */
-    fun speedOwner(st: OemState): Boolean = st.label != null
+    fun speedOwner(st: OemState): Boolean = st.shown != null && st.isData
 
     private val poll = object : Runnable {
         override fun run() {
@@ -154,6 +201,8 @@ internal object Oem {
                 lastRx = -1L; lastTx = -1L; lastTRx = -1L; lastTTx = -1L
                 return
             }
+            // what each icon draws (type kept / telephony type, arrows or not): also catches a SystemUI restart and late telephony state
+            appCtx?.let { c -> for (e in states.entries.toList()) { val g = e.key ?: continue; try { refresh(c, g, e.value) } catch (_: Throwable) {} } }
             // speed
             val now = SystemClock.elapsedRealtime()
             val trx = TrafficStats.getTotalRxBytes()
@@ -180,8 +229,8 @@ internal object Oem {
                 lastRx = rx
                 lastTx = tx
                 for (st in list) {
-                    val d = dn && st.label != null // only the SIM that shows a data type
-                    val u = upl && st.label != null
+                    val d = dn && st.shown != null && st.isData // only the data SIM that shows a type
+                    val u = upl && st.shown != null && st.isData
                     if (d != st.netDown || u != st.netUp) { st.netDown = d; st.netUp = u; st.changed() }
                 }
             }
@@ -379,16 +428,23 @@ internal class OemSignalDrawable(
         }
         val total = b.width().toFloat() - speedPx
         val h = b.height().toFloat()
-        val colW = if (st?.label != null) total * OemArt.COL_W / (OemArt.COL_W + OemArt.BAR_W) else 0f
+        val shownLabel = st?.shown?.let { DataArt.relabel(it, mode) }
+        val dStyle = StatusKeys.int(ctx.contentResolver, StatusKeys.DATA_STYLE, DataArt.THUNDER) // read live: a style change needs no restart
+        val adj = OemAdj.load(ctx.contentResolver)
+        // no arrows (data off / not the data SIM): the column only holds the badge, no empty room beside it
+        val colW = when {
+            shownLabel == null -> 0f
+            st?.noArrows == true -> OemArt.slimCol(shownLabel, dStyle, role == DualSim.PRIMARY, adj, density, paint) * density
+            else -> total * OemArt.COL_W / (OemArt.COL_W + OemArt.BAR_W)
+        }
         canvas.save()
         canvas.translate(b.left.toFloat(), b.top.toFloat())
         if (speedPx > 0f) {
             NetSpeedArt.draw(canvas, Oem.speedDown, Oem.speedUp, speedPx - SPEED_GAP * density, h, density, color, speedPaint)
             canvas.translate(speedPx, 0f)
         }
-        OemArt.draw(canvas, st?.label?.let { DataArt.relabel(it, mode) }, st?.down == true, st?.up == true, colW, h, color, paint, role == DualSim.PRIMARY, OemAdj.load(ctx.contentResolver),
-            StatusKeys.int(ctx.contentResolver, StatusKeys.DATA_STYLE, DataArt.THUNDER), // read live: a style change needs no restart
-            st?.dataOff != true) // mobile data off: no arrows at all, not even the faded ones
+        OemArt.draw(canvas, shownLabel, st?.down == true, st?.up == true, colW, h, color, paint, role == DualSim.PRIMARY, adj, dStyle,
+            st?.noArrows != true, density)
         val barH = (h * SignalArt.BOX_H / OemArt.BOX_H).coerceAtMost(h)
         canvas.translate(colW, (h - barH) / 2f)
         if (role == DualSim.PRIMARY) {
@@ -422,8 +478,15 @@ internal class OemSignalDrawable(
     override fun getIntrinsicWidth(): Int {
         if (stack != null && DualSim.role(this, stack) == DualSim.SECONDARY) return 1
         // no data type on this SIM (or on Wi-Fi): no empty column, the bars only
-        val col = (callback as? View)?.let { Oem.group(it) }?.let { Oem.state(it) }?.label != null
-        return Math.ceil(((if (col) OemArt.COL_W else 0f) + OemArt.BAR_W) * density.toDouble() + speedPx()).toInt()
+        val st = (callback as? View)?.let { Oem.group(it) }?.let { Oem.state(it) }
+        val shownLabel = st?.shown?.let { DataArt.relabel(it, mode) }
+        val col = when {
+            shownLabel == null -> 0f
+            st?.noArrows == true -> OemArt.slimCol(shownLabel, StatusKeys.int(ctx.contentResolver, StatusKeys.DATA_STYLE, DataArt.THUNDER),
+                stack != null && DualSim.role(this, stack) == DualSim.PRIMARY, OemAdj.load(ctx.contentResolver), density, paint)
+            else -> OemArt.COL_W
+        }
+        return Math.ceil((col + OemArt.BAR_W) * density.toDouble() + speedPx()).toInt()
     }
     override fun getIntrinsicHeight(): Int = Math.ceil((OemArt.BOX_H * density).toDouble()).toInt()
 

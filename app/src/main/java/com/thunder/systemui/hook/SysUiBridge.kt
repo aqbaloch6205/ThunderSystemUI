@@ -82,21 +82,14 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         val g = Oem.group(v)
         Oem.current = g?.let { java.lang.ref.WeakReference(it) }
         if (g == null) return
-        var label = if (res == -1) null else try { com.thunder.systemui.DataArt.label(v.context.resources.getResourceEntryName(res)) } catch (_: Throwable) { null }
+        val label = if (res == -1) null else try { com.thunder.systemui.DataArt.label(v.context.resources.getResourceEntryName(res)) } catch (_: Throwable) { null }
         val st = Oem.state(g)
-        // mobile data off: the ROM drops the type; keep the last one on screen and only darken the arrows (like OEM ROMs)
         val ctx = v.context
         val sub = DualSim.subIdOfView(v) ?: android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
         if (label != null) Oem.rememberType(ctx, sub, label)
-        val dataOffNow = Oem.dataOff(ctx) && Oem.isDataSim(ctx, v) // stacked or single: only the data SIM's icon
-        if (label == null && dataOffNow) label = Oem.offType(ctx, sub, st.label)
-        val off = dataOffNow && label != null
-        if (st.dataOff != off) { st.dataOff = off; st.changed() }
-        if (st.label != label) {
-            val had = st.label != null
-            st.label = label
-            st.changed(had != (label != null))
-        }
+        st.label = label
+        // what is really drawn (the ROM's type, or the kept / telephony type with no arrows) is worked out in one place
+        Oem.refresh(ctx, g, st)
         if (Oem.enabled(v.context)) g.post { Oem.tightenViews(g) }
     }
 
