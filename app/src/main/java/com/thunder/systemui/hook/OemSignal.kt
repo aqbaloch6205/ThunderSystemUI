@@ -151,13 +151,15 @@ internal object Oem {
         if (appCtx == null) appCtx = ctx.applicationContext ?: ctx
         val subs = DualSim.subs(ctx)
         LiveNet.ensure(ctx, subs) { main.post { refreshAll() } }
-        val sub = DualSim.subIdOfView(g) ?: android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
+        val viewSub = DualSim.subIdOfView(g)
         val multi = subs.size >= 2
+        // dual SIM and this icon's SIM is unknown: never borrow the data SIM's type (it showed 4G+ on a 3G SIM), use the ROM's own
+        val sub = viewSub ?: android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
         val dataSim = isDataSim(ctx, g)
         val off = dataOff(ctx) && dataSim
         var noArrows = off || (multi && !dataSim)
         // live from telephony (the same for home, lock screen and shade); the ROM's own state only when telephony cannot be listened to
-        val live = LiveNet.of(sub)
+        val live = if (viewSub == null && multi) null else LiveNet.of(sub)
         var shown = if (live != null) live.label else st.label
         if (live == null && shown == null && noArrows) shown = offType(ctx, sub, st.shown)
         if (shown == null) noArrows = false

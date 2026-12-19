@@ -53,7 +53,7 @@ internal object DualSim {
                     null
                 }
             }
-            if (id != null) return id
+            if (id != null && id >= 0) return id // -1 = not bound yet (the shade's inner icon): keep looking up the parents
             v = v.parent
         }
         return null

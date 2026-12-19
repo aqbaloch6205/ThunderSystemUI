@@ -40,7 +40,7 @@ internal object LiveNet {
         }
 
         override fun onServiceStateChanged(state: ServiceState) {
-            inService = state.state == ServiceState.STATE_IN_SERVICE && !state.isEmergencyOnly
+            inService = state.state == ServiceState.STATE_IN_SERVICE && !emergencyOnly(state)
             publish()
         }
 
@@ -68,6 +68,11 @@ internal object LiveNet {
             }
         }
     }
+
+    /** ServiceState.isEmergencyOnly() is a hidden API (not in the SDK): call it by reflection, false when it is not there. */
+    private fun emergencyOnly(s: ServiceState): Boolean = try {
+        ServiceState::class.java.getMethod("isEmergencyOnly").invoke(s) as? Boolean ?: false
+    } catch (_: Throwable) { false }
 
     private fun map(r: Int): String? = when (r) {
         13 -> "4G"

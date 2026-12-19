@@ -86,7 +86,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         val st = Oem.state(g)
         val ctx = v.context
         val sub = DualSim.subIdOfView(v) ?: android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
-        if (label != null) Oem.rememberType(ctx, sub, label)
+        if (label != null && (DualSim.subIdOfView(v) != null || DualSim.subs(ctx).size < 2)) Oem.rememberType(ctx, sub, label)
         st.label = label
         // what is really drawn (the ROM's type, or the kept / telephony type with no arrows) is worked out in one place
         Oem.refresh(ctx, g, st)
