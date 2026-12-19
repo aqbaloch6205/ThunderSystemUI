@@ -36,6 +36,7 @@ internal class OemState {
     var noArrows = false
     /** This icon is the data SIM's (always true with one SIM). */
     var isData = true
+    var seen = false // an icon drew it once: its type was worked out (lock screen / shade icons never get the ROM's type call)
     val down get() = !noArrows && (romDown || netDown)
     val up get() = !noArrows && (romUp || netUp)
     val signals: MutableSet<OemSignalDrawable> = Collections.newSetFromMap(WeakHashMap<OemSignalDrawable, Boolean>())
@@ -147,20 +148,18 @@ internal object Oem {
      * by [poll], so a SystemUI restart or a late telephony state is caught too.
      */
     fun refresh(ctx: Context, g: View, st: OemState) {
+        if (appCtx == null) appCtx = ctx.applicationContext ?: ctx
+        val subs = DualSim.subs(ctx)
+        LiveNet.ensure(ctx, subs) { main.post { refreshAll() } }
         val sub = DualSim.subIdOfView(g) ?: android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
-        val multi = DualSim.subs(ctx).size >= 2
+        val multi = subs.size >= 2
         val dataSim = isDataSim(ctx, g)
         val off = dataOff(ctx) && dataSim
-        var shown = st.label
-        if (shown != null) {
-            val r = radio(ctx, sub)
-            if (r != null) {
-                if (!r.inService) shown = null
-                else if (gen(shown) >= 4 && r.rat != 0 && gen(ratName(r.rat)) in 2..3) shown = ratName(r.rat)
-            }
-        }
         var noArrows = off || (multi && !dataSim)
-        if (shown == null && noArrows) shown = offType(ctx, sub, st.shown)
+        // live from telephony (the same for home, lock screen and shade); the ROM's own state only when telephony cannot be listened to
+        val live = LiveNet.of(sub)
+        var shown = if (live != null) live.label else st.label
+        if (live == null && shown == null && noArrows) shown = offType(ctx, sub, st.shown)
         if (shown == null) noArrows = false
         val old = st.shown
         val width = (old != null) != (shown != null) || st.noArrows != noArrows
@@ -168,6 +167,12 @@ internal object Oem {
         st.noArrows = noArrows
         st.isData = dataSim
         if (width) st.changed(true) else if (old != shown) st.changed()
+    }
+
+    /** Every icon again (a SIM's network changed). */
+    fun refreshAll() {
+        val c = appCtx ?: return
+        for (e in states.entries.toList()) { val g = e.key ?: continue; try { refresh(c, g, e.value) } catch (_: Throwable) {} }
     }
 
     /** The ModernStatusBarMobileView above [v] (or [v] itself), null when [v] is not inside one. */
@@ -214,7 +219,7 @@ internal object Oem {
                 return
             }
             // what each icon draws (type kept / telephony type, arrows or not): also catches a SystemUI restart and late telephony state
-            appCtx?.let { c -> for (e in states.entries.toList()) { val g = e.key ?: continue; try { refresh(c, g, e.value) } catch (_: Throwable) {} } }
+            refreshAll()
             // speed
             val now = SystemClock.elapsedRealtime()
             val trx = TrafficStats.getTotalRxBytes()
@@ -431,6 +436,11 @@ internal class OemSignalDrawable(
         val color = (base and 0x00FFFFFF) or (a shl 24)
         val st = (callback as? View)?.let { Oem.group(it) }?.let { Oem.state(it) }
         st?.signals?.add(this)
+        if (st != null && !st.seen) {
+            st.seen = true
+            val gv = (callback as? View)?.let { Oem.group(it) }
+            if (gv != null) gv.post { Oem.refresh(ctx, gv, st) }
+        }
         Oem.trackTraffic(ctx)
         if (role != DualSim.PRIMARY) Oem.tightGroup((callback as? View)?.let { Oem.group(it) }, callback as? View, 1.7f)
         val speedPx = speedPx()
