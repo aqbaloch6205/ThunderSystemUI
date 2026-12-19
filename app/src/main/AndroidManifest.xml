@@ -38,5 +38,16 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- Quick settings page: shade lock toggle -->
+        <activity
+            android:name=".QuickSettingsActivity"
+            android:exported="true"
+            android:theme="@style/Theme.SystemUi">
+            <intent-filter>
+                <action android:name="com.thunder.systemui.action.QUICK_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

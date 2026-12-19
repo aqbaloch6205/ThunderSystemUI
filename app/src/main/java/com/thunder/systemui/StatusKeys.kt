@@ -21,6 +21,7 @@ object StatusKeys {
     const val OEM_ADJ = "thunder_sb_oem_adj"             // "typeSize,typeX,typeY,arrowSize,arrowX,arrowY": OemAdj
     const val SPEED = "thunder_sb_speed"                 // 0 / 1, default 1: network speed on the signal icon (NetSpeedArt); the ROM's own speed view is always hidden
     const val SPEED_IDLE = "thunder_sb_speed_idle"       // 1 = hidden while nothing moves, default 0
+    const val SHADE_BLOCK = "thunder_shade_block"        // 0 / 1, default 1: pulling down the shade / QS is blocked everywhere (lock, home, apps) until this is 0; read live by the patched NotificationPanelViewController.thunderBlocked
     const val DIM_EMPTY = "thunder_sb_dim_empty"         // 0 / 1, default 1
 
     const val DUAL_STACK = "thunder_sb_dual_stack"       // 0 / 1, default 1: both SIMs in one icon

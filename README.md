@@ -5,7 +5,7 @@ First target: **signal and Wi-Fi icons**. More status bar items follow the same 
 
 **System app, no app-drawer icon.** The "Status bar" card in Thunder Styles opens it
 (`com.thunder.systemui.action.OPEN`, Styles has `<queries>` for this package) and lands on the **System UI list**
-(`SystemUiActivity`: Status bar, then Notifications, Quick settings, ... marked "Soon" until they have a page).
+(`SystemUiActivity`: Status bar, then Notifications, Quick settings (shade lock), ... marked "Soon" until they have a page).
 Manual: `adb shell am start -a com.thunder.systemui.action.OPEN`; straight to the Status bar page:
 `adb shell am start -a com.thunder.systemui.action.STATUS_BAR`.
 
@@ -81,3 +81,10 @@ and KeyguardStatusBarView (see `smali/README.md`). Start half = clock side, end 
 The ROM (Infinity X) has its own `com.android.systemui.statusbar.NetworkTraffic` (tuner keys `network_traffic_enabled / _mode / ...`). It is never used: `hook/StockSpeed.kt` (called from `BarTuner.apply`, home and lock bar) keeps that view and its `CustomStatusBarItemHolder` GONE, always, found by class name. The view stays in the layout on purpose (ROM code holds a reference; removing it from `status_bar.xml` could crash SystemUI). The ROM's own Network traffic settings page therefore has no effect.
 
 Defaults of the sliders (`OemAdj`): data type 120 %, 4.0 dp right, 1.25 dp up; data arrows 110 %, 1.0 dp left, 0.5 dp down. The default strings of earlier versions are migrated.
+
+## Shade lock (Quick settings page)
+`thunder_shade_block` (Settings.System, 0 / 1, default **1**): while 1, the notification shade and quick settings cannot be
+pulled down anywhere (lock screen, home, any app) and cannot be opened by status bar taps or commands. Switch it off on the
+**Quick settings** page (System UI list) to get the stock shade back. SystemUI reads it live. Smali (`smali_shade/com/android/systemui/shade/`, replace the two files in the SystemUI smali):
+new `NotificationPanelViewController.thunderBlocked(View)Z`, called at the start of `handleExternalTouch`, `handleExternalInterceptTouch`,
+`expand(Z)`, `expandToNotifications()`, `expandToQs()` and in `NotificationPanelView.onInterceptTouchEvent`.
