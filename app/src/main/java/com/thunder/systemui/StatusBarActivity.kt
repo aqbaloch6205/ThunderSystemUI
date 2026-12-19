@@ -107,7 +107,7 @@ class StatusBarActivity : Activity() {
         smallType = StatusKeys.int(contentResolver, StatusKeys.SMALL_TYPE, 1) != 0
         oemAdj = OemAdj.parse(try { Settings.System.getString(contentResolver, StatusKeys.OEM_ADJ) } catch (_: Throwable) { null })
         dimEmpty = StatusKeys.int(contentResolver, StatusKeys.DIM_EMPTY, 1) != 0
-        speedOn = StatusKeys.int(contentResolver, StatusKeys.SPEED, 0) != 0
+        speedOn = StatusKeys.int(contentResolver, StatusKeys.SPEED, 1) != 0
         stacked = StatusKeys.int(contentResolver, StatusKeys.DUAL_STACK, 1) != 0
 
         batteryStyle = StatusKeys.int(contentResolver, StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER).coerceIn(0, BatteryArt.count - 1)

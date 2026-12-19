@@ -86,7 +86,7 @@ internal object BarTuner {
             }
             val (start, end) = halves(root, lock)
             if (reload) refreshHeight(root, lock)
-            if (!lock) StockSpeed.sync(root) // the ROM's own speed view hides while ours (on the signal icon) is on
+            StockSpeed.sync(root) // the ROM's own speed view never shows: the speed is on the signal icon
             syncHeight(root, lock)
             attach(root, root, lock, 2)
             attach(start, root, lock, 0)

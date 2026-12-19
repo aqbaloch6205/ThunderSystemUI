@@ -1,18 +1,15 @@
 package com.thunder.systemui.hook
 
-import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
-import com.thunder.systemui.StatusKeys
-import java.util.WeakHashMap
 
 /**
- * The ROM has its own speed view (`NetworkTraffic`, tuner key `network_traffic_enabled`). While ours is on, which is drawn
- * on the signal icon ([OemSignalDrawable], so it needs the OEM look), the ROM's one is kept GONE; ours off, it comes back.
+ * The ROM's own speed view (`com.android.systemui.statusbar.NetworkTraffic`, inside a `CustomStatusBarItemHolder`) is not
+ * used any more: the speed is drawn on the signal icon ([OemSignalDrawable]). So it is kept GONE, always, on the home and
+ * the lock screen bar (the view stays in the layout, so the ROM code that holds it keeps working, it just never shows).
+ * [BarTuner.apply] calls this at inflate and on every layout of the bar, so a ROM that makes it visible again is undone at once.
  */
 internal object StockSpeed {
-    private val hidden = WeakHashMap<View, Boolean>()
-
     private fun find(v: View): View? {
         if (v.javaClass.simpleName.startsWith("NetworkTraffic")) return v
         if (v is ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i))?.let { return it }
@@ -20,17 +17,9 @@ internal object StockSpeed {
     }
 
     fun sync(root: View) {
-        val cr = root.context.contentResolver
-        val on = try {
-            Settings.System.getInt(cr, StatusKeys.SPEED, 0) != 0 && Settings.System.getInt(cr, StatusKeys.SMALL_TYPE, 1) != 0
-        } catch (_: Throwable) { false }
         val v = find(root) ?: return
-        if (on) {
-            hidden[v] = true
-            if (v.visibility != View.GONE) v.visibility = View.GONE
-        } else if (hidden.remove(v) != null) {
-            val enabled = try { Settings.System.getInt(cr, "network_traffic_enabled", 0) } catch (_: Throwable) { 0 }
-            if (enabled != 0) v.visibility = View.VISIBLE // the ROM fixes the rest (auto hide) on its next update
-        }
+        val holder = (v.parent as? View)?.takeIf { it.javaClass.simpleName == "CustomStatusBarItemHolder" }
+        if (v.visibility != View.GONE) v.visibility = View.GONE
+        if (holder != null && holder.visibility != View.GONE) holder.visibility = View.GONE
     }
 }

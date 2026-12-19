@@ -261,7 +261,7 @@ internal class OemSignalDrawable(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val speedPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val density = ctx.resources.displayMetrics.density
-    private val speedOn = StatusKeys.int(ctx.contentResolver, StatusKeys.SPEED, 0) != 0
+    private val speedOn = StatusKeys.int(ctx.contentResolver, StatusKeys.SPEED, 1) != 0
     private val hideIdle = StatusKeys.int(ctx.contentResolver, StatusKeys.SPEED_IDLE, 0) != 0
     private var relaid = false
     private val mode = StatusKeys.int(ctx.contentResolver, StatusKeys.DATA_LABEL, DataArt.LABEL_ROM)
