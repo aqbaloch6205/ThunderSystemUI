@@ -108,12 +108,9 @@ object OemArt {
         // the person's size for the type
         p.textSize = size * adj.typeSize / 100f
         p.color = color
-        val twAdj = p.measureText(label)
-        if (style in 1 until DataArt.count) {
-            badge(c, style, label, w + shift + adj.typeX * u, h * 0.44f - lift + adj.typeY * u - p.textSize * 0.36f, h, adj, color, p)
-        } else {
-            c.drawText(label, w + shift - twAdj + adj.typeX * u, h * 0.44f - lift + adj.typeY * u, p)
-        }
+        // Stock / unknown = the Thunder look (the default), so the type is always a badge
+        val look = if (style in 1 until DataArt.count) style else DataArt.THUNDER
+        badge(c, look, label, w + shift + adj.typeX * u, h * 0.44f - lift + adj.typeY * u - p.textSize * 0.36f, h, adj, color, p)
 
         if (!arrows) { p.style = Paint.Style.FILL; return }
 

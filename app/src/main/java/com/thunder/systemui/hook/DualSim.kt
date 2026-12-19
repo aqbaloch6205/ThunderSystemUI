@@ -37,8 +37,11 @@ internal object DualSim {
     }
 
     /** The subId of the mobile icon view this drawable sits in, or null. */
-    private fun subIdOf(d: Drawable): Int? {
-        var v: Any? = d.callback as? View
+    private fun subIdOf(d: Drawable): Int? = subIdOfView(d.callback as? View)
+
+    /** The subId of [view] or the mobile icon view above it, or null. */
+    fun subIdOfView(view: View?): Int? {
+        var v: Any? = view
         var steps = 0
         while (v is View && steps++ < 6) {
             val id = try {

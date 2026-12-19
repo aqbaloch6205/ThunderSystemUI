@@ -54,11 +54,62 @@ internal object Oem {
     @Suppress("UNUSED_PARAMETER")
     fun enabled(ctx: Context): Boolean = true
 
-    /** Mobile data switched off by the person (not airplane mode): the type stays, only the arrows go. */
-    fun dataOff(ctx: Context): Boolean = try {
+    /** Mobile data switched off by the person (not airplane mode): the type stays, the arrows are not drawn. */
+    @android.annotation.SuppressLint("MissingPermission") // SystemUI holds READ_PHONE_STATE
+    fun dataOff(ctx: Context): Boolean {
         val cr = ctx.contentResolver
-        android.provider.Settings.Global.getInt(cr, "mobile_data", 1) == 0 && android.provider.Settings.Global.getInt(cr, "airplane_mode_on", 0) == 0
-    } catch (_: Throwable) { false }
+        try {
+            if (android.provider.Settings.Global.getInt(cr, "airplane_mode_on", 0) != 0) return false
+            // the real switch (the Settings key is "mobile_data<subId>" on dual SIM phones, so it cannot be read alone)
+            ctx.getSystemService(android.telephony.TelephonyManager::class.java)?.let { return !it.isDataEnabled }
+        } catch (_: Throwable) {}
+        return try { android.provider.Settings.Global.getInt(cr, "mobile_data", 1) == 0 } catch (_: Throwable) { false }
+    }
+
+    /** True for the icon of the SIM that carries mobile data (the only one that shows a type). */
+    fun isDataSim(ctx: Context, v: View): Boolean {
+        val subs = DualSim.subs(ctx)
+        if (subs.size < 2) return true
+        val id = DualSim.subIdOfView(v) ?: return false
+        val data = android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
+        return id == (if (data in subs) data else subs[0])
+    }
+
+    // last type per SIM, kept in Settings.System so it survives a SystemUI restart (data off at boot still shows the type)
+    private val lastTypes = java.util.HashMap<Int, String>()
+
+    fun rememberType(ctx: Context, sub: Int, label: String) {
+        if (lastTypes[sub] == label) return
+        lastTypes[sub] = label
+        try { android.provider.Settings.System.putString(ctx.contentResolver, StatusKeys.LAST_TYPE + sub, label) } catch (_: Throwable) {}
+    }
+
+    /**
+     * The type to keep showing while mobile data is off (the ROM drops it): [current] (what the icon had), else the last one
+     * saved for this SIM, else what telephony reports. Null when the SIM has no service at all.
+     */
+    @android.annotation.SuppressLint("MissingPermission")
+    fun offType(ctx: Context, sub: Int, current: String?): String? {
+        val tm = try { ctx.getSystemService(android.telephony.TelephonyManager::class.java)?.createForSubscriptionId(sub) } catch (_: Throwable) { null }
+        val rat = try { tm?.dataNetworkType ?: android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN } catch (_: Throwable) { android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN }
+        if (rat == android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN || rat == android.telephony.TelephonyManager.NETWORK_TYPE_IWLAN) return null
+        current?.let { return it }
+        lastTypes[sub]?.let { return it }
+        val saved = try { android.provider.Settings.System.getString(ctx.contentResolver, StatusKeys.LAST_TYPE + sub) } catch (_: Throwable) { null }
+        if (!saved.isNullOrEmpty()) { lastTypes[sub] = saved; return saved }
+        return when (rat) {
+            20 -> "5G"
+            19 -> "4G+"
+            13 -> "4G"
+            15 -> "H+"
+            8, 9, 10 -> "H"
+            3, 5, 6, 12, 14, 17 -> "3G"
+            1 -> "G"
+            2 -> "E"
+            4, 7, 11 -> "1X"
+            else -> null
+        }
+    }
 
     /** The ModernStatusBarMobileView above [v] (or [v] itself), null when [v] is not inside one. */
     fun group(v: View?): View? {

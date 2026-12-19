@@ -85,8 +85,12 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         var label = if (res == -1) null else try { com.thunder.systemui.DataArt.label(v.context.resources.getResourceEntryName(res)) } catch (_: Throwable) { null }
         val st = Oem.state(g)
         // mobile data off: the ROM drops the type; keep the last one on screen and only darken the arrows (like OEM ROMs)
-        val off = label == null && st.label != null && Oem.dataOff(v.context)
-        if (off) label = st.label
+        val ctx = v.context
+        val sub = DualSim.subIdOfView(v) ?: android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
+        if (label != null) Oem.rememberType(ctx, sub, label)
+        val dataOffNow = Oem.dataOff(ctx) && Oem.isDataSim(ctx, v) // stacked or single: only the data SIM's icon
+        if (label == null && dataOffNow) label = Oem.offType(ctx, sub, st.label)
+        val off = dataOffNow && label != null
         if (st.dataOff != off) { st.dataOff = off; st.changed() }
         if (st.label != label) {
             val had = st.label != null
