@@ -86,7 +86,7 @@ object OemArt {
     }
 
     /** Draws the column into (0,0)-(w,h). [label] null = nothing (no mobile data type). Lit arrow = data moving that way. */
-    fun draw(c: Canvas, label: String?, down: Boolean, up: Boolean, w: Float, h: Float, color: Int, p: Paint, stacked: Boolean = false, adj: OemAdj = OemAdj(), style: Int = 0) {
+    fun draw(c: Canvas, label: String?, down: Boolean, up: Boolean, w: Float, h: Float, color: Int, p: Paint, stacked: Boolean = false, adj: OemAdj = OemAdj(), style: Int = 0, arrows: Boolean = true) {
         if (label == null) return
         // stacked (two SIM rows): the type sits higher and a little further right; single: a little right, close to the bars
         val lift = if (stacked) h * 0.10f else 0f
@@ -114,6 +114,8 @@ object OemArt {
         } else {
             c.drawText(label, w + shift - twAdj + adj.typeX * u, h * 0.44f - lift + adj.typeY * u, p)
         }
+
+        if (!arrows) { p.style = Paint.Style.FILL; return }
 
         // arrows: two chevrons, lit = data moves that way. The shape is the reference vector (arms 1.155 wide, 1.25 high,
         // stroke 1.0, 1.9 apart), scaled by ONE factor in both directions, so it is never stretched.

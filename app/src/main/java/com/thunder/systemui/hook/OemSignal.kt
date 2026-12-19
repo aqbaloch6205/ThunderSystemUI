@@ -134,16 +134,37 @@ internal object Oem {
                     if (d != st.netDown || u != st.netUp) { st.netDown = d; st.netUp = u; st.changed() }
                 }
             }
+            // Wi-Fi / mobile data gone or back: the speed column appears / disappears (width changes)
+            val on = checkOnline()
+            val onlineFlip = on != online
+            online = on
             // a new speed number (and a changed width when "hide when idle" flips) reaches the icon that draws it
-            if (moved || idleFlip) for (st in list) if (speedOwner(st)) st.changed(relayout = idleFlip) // all bars
+            if (moved || idleFlip || onlineFlip) for (st in list) if (speedOwner(st)) st.changed(relayout = idleFlip || onlineFlip) // all bars
             main.postDelayed(this, 1000)
         }
     }
 
+    /** Some network (Wi-Fi or mobile data) is connected: without one the speed is not shown and takes no room. */
+    @Volatile var online = true
+    private var appCtx: Context? = null
+
+    private fun checkOnline(): Boolean {
+        val c = appCtx ?: return true
+        return try {
+            val cm = c.getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET))
+        } catch (_: Throwable) { true }
+    }
+
     /** Called whenever an OEM signal draws: makes sure the counters are watched. */
-    fun trackTraffic() {
+    fun trackTraffic(ctx: Context) {
         if (polling) return
         polling = true
+        appCtx = ctx.applicationContext ?: ctx
+        online = checkOnline()
         main.postDelayed(poll, 1000)
     }
 
@@ -280,7 +301,7 @@ internal class OemSignalDrawable(
 
     /** Width of the speed column on the left of this icon (px, gap included), 0 = this icon does not draw the speed now. */
     private fun speedPx(): Float {
-        if (!speedOn) return 0f
+        if (!speedOn || !Oem.online) return 0f
         val st = (callback as? View)?.let { Oem.group(it) }?.let { Oem.state(it) } ?: return 0f
         if (!Oem.speedOwner(st)) return 0f
         if (hideIdle && Oem.speedDown + Oem.speedUp == 0L) return 0f
@@ -298,7 +319,7 @@ internal class OemSignalDrawable(
         val color = (base and 0x00FFFFFF) or (a shl 24)
         val st = (callback as? View)?.let { Oem.group(it) }?.let { Oem.state(it) }
         st?.signals?.add(this)
-        Oem.trackTraffic()
+        Oem.trackTraffic(ctx)
         if (role != DualSim.PRIMARY) Oem.tightGroup((callback as? View)?.let { Oem.group(it) }, callback as? View, 1.7f)
         val speedPx = speedPx()
         if (!relaid && b.width() + 1 < intrinsicWidth) { // the column was not known when the ROM measured this icon
@@ -315,7 +336,8 @@ internal class OemSignalDrawable(
             canvas.translate(speedPx, 0f)
         }
         OemArt.draw(canvas, st?.label?.let { DataArt.relabel(it, mode) }, st?.down == true, st?.up == true, colW, h, color, paint, role == DualSim.PRIMARY, OemAdj.load(ctx.contentResolver),
-            StatusKeys.int(ctx.contentResolver, StatusKeys.DATA_STYLE, DataArt.THUNDER)) // read live: a style change needs no restart
+            StatusKeys.int(ctx.contentResolver, StatusKeys.DATA_STYLE, DataArt.THUNDER), // read live: a style change needs no restart
+            st?.dataOff != true) // mobile data off: no arrows at all, not even the faded ones
         val barH = (h * SignalArt.BOX_H / OemArt.BOX_H).coerceAtMost(h)
         canvas.translate(colW, (h - barH) / 2f)
         if (role == DualSim.PRIMARY) {
