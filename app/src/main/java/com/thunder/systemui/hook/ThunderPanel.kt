@@ -17,13 +17,15 @@ import android.widget.TextView
 import com.thunder.systemui.StatusKeys
 
 /**
- * Thunder panel, step 2: the panel lives INSIDE the stock shade window. Gestures, finger following, lock screen, back and closing stay
+ * Thunder panel, step 1 (empty panel): the panel lives INSIDE the stock shade window. Gestures, finger following, lock screen, back and closing stay
  * stock; we only put a frosted view on top of the stock content while the stock shade is open. Runs inside SystemUI (SysUiBridge).
  *  - [shade] ("pshade"): NotificationShadeWindowControllerImpl.apply tells us the window root view and whether the shade or QS is
  *    expanded. Expanded: the host is added as the last child of the window and fades in. Closed: it fades out.
  *  - [touch] ("ptouch") and [overlay] ("panel"): only remember which side the shade was pulled from (left half = Notification Center,
  *    right half = QS panel). They never take a touch and never stop the ROM (always false).
  * The host does not take touches (not clickable), so every touch falls through to the stock shade below it.
+ * While the panel is shown the stock children of the window are set to alpha 0 (touches still reach them), so only the panel is seen.
+ * On the lock screen the smali hook passes expanded = false, so the stock shade is used there.
  * Switch: Settings.System thunder_panel_enabled (0 = stock, the host is removed).
  */
 internal object ThunderPanel {
@@ -32,6 +34,7 @@ internal object ThunderPanel {
     private var host: FrameLayout? = null
     private var title: TextView? = null
     private var shown = false
+    private val hidden = LinkedHashMap<View, Float>() // stock child -> its own alpha, restored when the panel closes
 
     private var leftHalf = false
     private var overlaySideAt = 0L
@@ -65,6 +68,7 @@ internal object ThunderPanel {
             val g = window as? ViewGroup ?: return
             if (!enabled(g.context)) {
                 if (host != null) remove()
+                showStock()
                 shown = false
                 return
             }
@@ -88,12 +92,29 @@ internal object ThunderPanel {
             g.addView(h, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         } else h.bringToFront()
         title?.text = if (side()) "Notification Center" else "QS panel"
+        hideStock(g, h)
         h.animate().cancel()
         h.visibility = View.VISIBLE
         h.animate().alpha(1f).setDuration(160).start()
     }
 
+    /** Stock children get alpha 0 (not GONE: the stock shade keeps its layout and still gets the touches). */
+    private fun hideStock(g: ViewGroup, keep: View) {
+        for (i in 0 until g.childCount) {
+            val c = g.getChildAt(i)
+            if (c === keep) continue
+            if (!hidden.containsKey(c)) hidden[c] = c.alpha
+            c.alpha = 0f
+        }
+    }
+
+    private fun showStock() {
+        for ((v, a) in hidden) v.alpha = a
+        hidden.clear()
+    }
+
     private fun close() {
+        showStock()
         val h = host ?: return
         h.animate().cancel()
         h.animate().alpha(0f).setDuration(150).withEndAction { if (!shown) h.visibility = View.GONE }.start()
@@ -103,6 +124,7 @@ internal object ThunderPanel {
         val h = host ?: return
         h.animate().cancel()
         (h.parent as? ViewGroup)?.removeView(h)
+        showStock()
         host = null
         title = null
     }
@@ -123,8 +145,8 @@ internal object ThunderPanel {
         card.isClickable = false
         card.background = GradientDrawable().apply {
             cornerRadius = 32 * d
-            // nearly opaque for now: the stock content under it is hidden in a later step
-            setColor(if (night) Color.argb(0xEC, 0x14, 0x15, 0x1A) else Color.argb(0xF0, 0xF4, 0xF5, 0xF8))
+            // fully opaque: nothing of the stock shade shows through (frosted blur comes in a later step)
+            setColor(if (night) Color.rgb(0x14, 0x15, 0x1A) else Color.rgb(0xF4, 0xF5, 0xF8))
             setStroke(maxOf(1, d.toInt()), if (night) Color.argb(0x33, 255, 255, 255) else Color.argb(0x22, 0, 0, 0))
         }
         val t = TextView(ctx).apply {
