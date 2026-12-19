@@ -79,11 +79,11 @@ internal object Oem {
     private var lastTTx = -1L
     private var lastTAt = 0L
 
-    /** The one mobile icon that draws the speed: the data SIM's (the one with a type), else the first one. */
-    fun speedOwner(st: OemState): Boolean {
-        val list = states.values.toList()
-        return (list.firstOrNull { it.label != null } ?: list.firstOrNull { it.signals.isNotEmpty() }) === st
-    }
+    /**
+     * Every icon that shows the network type (the data SIM's) draws the speed: the home bar, the lock screen bar and the
+     * shade have each their own icons, so there is no single owner. Stacked or not, the data SIM's icon is the one.
+     */
+    fun speedOwner(st: OemState): Boolean = st.label != null
 
     private val poll = object : Runnable {
         override fun run() {
@@ -125,7 +125,7 @@ internal object Oem {
                 }
             }
             // a new speed number (and a changed width when "hide when idle" flips) reaches the icon that draws it
-            if (moved || idleFlip) for (st in list) if (speedOwner(st)) st.changed(relayout = idleFlip)
+            if (moved || idleFlip) for (st in list) if (speedOwner(st)) st.changed(relayout = idleFlip) // all bars
             main.postDelayed(this, 1000)
         }
     }
