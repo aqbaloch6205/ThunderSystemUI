@@ -97,47 +97,54 @@ internal object Oem {
         else -> 2
     }
 
+    /** What telephony says about one SIM right now: registered for normal service (not emergency calls only) and the radio technology. */
+    private class Radio(val inService: Boolean, val rat: Int)
+
+    @android.annotation.SuppressLint("MissingPermission") // SystemUI holds READ_PHONE_STATE
+    private fun radio(ctx: Context, sub: Int): Radio? = try {
+        val tm = ctx.getSystemService(android.telephony.TelephonyManager::class.java)?.createForSubscriptionId(sub)
+        if (tm == null) null else {
+            var rat = tm.dataNetworkType
+            if (rat == android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN) rat = tm.voiceNetworkType
+            // IN_SERVICE only: emergency calls only / no service / radio off show no type (like OEM ROMs)
+            Radio(tm.serviceState?.state == android.telephony.ServiceState.STATE_IN_SERVICE, rat)
+        }
+    } catch (_: Throwable) { null }
+
+    /** The ROM style name of a radio technology, null = unknown / Wi-Fi calling. */
+    private fun ratName(rat: Int): String? = when (rat) {
+        20 -> "5G"
+        19 -> "4G+"
+        13 -> "4G"
+        15 -> "H+"
+        8, 9, 10 -> "H"
+        3, 5, 6, 12, 14, 17 -> "3G"
+        1 -> "G"
+        2 -> "E"
+        4, 7, 11 -> "1X"
+        else -> null
+    }
+
     /**
-     * Type for an icon the ROM gives none (mobile data off, or the SIM that does not carry data): what telephony says now;
-     * the name the ROM used before ([keep], or the one saved for this SIM) when it is the same generation, because it is
-     * more exact (4G+). Null = the SIM has no service.
+     * Type for an icon the ROM gives none (mobile data off, or the SIM that does not carry data): what telephony says NOW
+     * (so 2G only shows 2G, and a SIM with emergency calls only / no service shows nothing); the name the ROM used before
+     * ([keep], or the one saved for this SIM) only when it is the same generation, because it is more exact (4G+).
      */
-    @android.annotation.SuppressLint("MissingPermission")
     fun offType(ctx: Context, sub: Int, keep: String?): String? {
-        val T = android.telephony.TelephonyManager::class.java
-        var rat = android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN
-        var inService = true // unknown (query failed) = do not hide
-        try {
-            val tm = ctx.getSystemService(T)?.createForSubscriptionId(sub)
-            if (tm != null) {
-                rat = tm.dataNetworkType
-                if (rat == android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN) rat = tm.voiceNetworkType
-                inService = tm.serviceState?.state == android.telephony.ServiceState.STATE_IN_SERVICE
-            }
-        } catch (_: Throwable) {}
-        if (rat == android.telephony.TelephonyManager.NETWORK_TYPE_IWLAN) return null
-        if (rat == android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN && !inService) return null
         val saved = try { android.provider.Settings.System.getString(ctx.contentResolver, StatusKeys.LAST_TYPE + sub) } catch (_: Throwable) { null }
         val old = keep ?: lastTypes[sub] ?: saved?.takeIf { it.isNotEmpty() }
-        val live = when (rat) {
-            20 -> "5G"
-            19 -> "4G+"
-            13 -> "4G"
-            15 -> "H+"
-            8, 9, 10 -> "H"
-            3, 5, 6, 12, 14, 17 -> "3G"
-            1 -> "G"
-            2 -> "E"
-            4, 7, 11 -> "1X"
-            else -> null
-        } ?: return old
+        val r = radio(ctx, sub) ?: return old // telephony cannot be asked: keep what was shown
+        if (!r.inService) return null
+        val live = ratName(r.rat) ?: return null // unknown right now (searching, switching): no type, live like OEMs
         return if (old != null && gen(old) == gen(live)) old else live
     }
 
     /**
      * Works out what the icon of [g] draws: the ROM's type, or (the ROM gives none) the type of a SIM with mobile data off, or of
      * the SIM that does not carry data (non stacked: every SIM shows its own type). Arrows only on the data SIM with data on.
-     * Called when the ROM reports the type and once a second by [poll], so a SystemUI restart or a late telephony state is caught too.
+     * The ROM's type is checked against telephony too: no type while the SIM has no normal service (emergency calls only), and
+     * 3G / 2G from the radio beats a stale 4G / 5G name (2G only mode). Called when the ROM reports the type and once a second
+     * by [poll], so a SystemUI restart or a late telephony state is caught too.
      */
     fun refresh(ctx: Context, g: View, st: OemState) {
         val sub = DualSim.subIdOfView(g) ?: android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
@@ -145,11 +152,16 @@ internal object Oem {
         val dataSim = isDataSim(ctx, g)
         val off = dataOff(ctx) && dataSim
         var shown = st.label
-        var noArrows = off || (multi && !dataSim)
-        if (shown == null && noArrows) {
-            shown = offType(ctx, sub, st.shown)
-            if (shown == null) noArrows = false
+        if (shown != null) {
+            val r = radio(ctx, sub)
+            if (r != null) {
+                if (!r.inService) shown = null
+                else if (gen(shown) >= 4 && r.rat != 0 && gen(ratName(r.rat)) in 2..3) shown = ratName(r.rat)
+            }
         }
+        var noArrows = off || (multi && !dataSim)
+        if (shown == null && noArrows) shown = offType(ctx, sub, st.shown)
+        if (shown == null) noArrows = false
         val old = st.shown
         val width = (old != null) != (shown != null) || st.noArrows != noArrows
         st.shown = shown
