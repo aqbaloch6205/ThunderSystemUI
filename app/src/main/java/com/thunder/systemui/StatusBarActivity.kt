@@ -48,6 +48,9 @@ class StatusBarActivity : Activity() {
     private var dataGridBox: View? = null
     private lateinit var labelNote: TextView
     private var stacked = false
+    private var speedOn = false
+    private var speedStyle = NetSpeedArt.NUMBER
+    private lateinit var pSpeed: SpeedPreviewView
 
     private lateinit var previewBar: FrameLayout
     private lateinit var pSignal: StatusIconView
@@ -105,6 +108,8 @@ class StatusBarActivity : Activity() {
         smallType = StatusKeys.int(contentResolver, StatusKeys.SMALL_TYPE, 1) != 0
         oemAdj = OemAdj.parse(try { Settings.System.getString(contentResolver, StatusKeys.OEM_ADJ) } catch (_: Throwable) { null })
         dimEmpty = StatusKeys.int(contentResolver, StatusKeys.DIM_EMPTY, 1) != 0
+        speedOn = StatusKeys.int(contentResolver, StatusKeys.SPEED, 0) != 0
+        speedStyle = StatusKeys.int(contentResolver, StatusKeys.SPEED_STYLE, NetSpeedArt.NUMBER).coerceIn(0, NetSpeedArt.count - 1)
         stacked = StatusKeys.int(contentResolver, StatusKeys.DUAL_STACK, 1) != 0
 
         batteryStyle = StatusKeys.int(contentResolver, StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER).coerceIn(0, BatteryArt.count - 1)
@@ -176,6 +181,11 @@ class StatusBarActivity : Activity() {
         dataPage.addView(dataGridBox, LinearLayout.LayoutParams(full, wrap))
         dataPage.addView(labelCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         dataPage.addView(oemAdjCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+        dataPage.addView(toggleCard("Network speed", speedOn, StatusKeys.SPEED) { speedOn = it },
+            LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+        dataPage.addView(speedCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+        dataPage.addView(toggleCard("Hide speed when idle", StatusKeys.int(contentResolver, StatusKeys.SPEED_IDLE, 0) != 0, StatusKeys.SPEED_IDLE) {},
+            LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         val grids = listOf(signalPage, styleGrid(mobile = false), dataPage, batteryPage, layoutPage)
         grids.forEachIndexed { i, g ->
             g.visibility = if (i == tab) View.VISIBLE else View.GONE
@@ -259,6 +269,8 @@ class StatusBarActivity : Activity() {
         pSignal = StatusIconView(this, true)
         pWifi = StatusIconView(this, false)
         pBattery = BatteryView(this)
+        pSpeed = SpeedPreviewView(this)
+        right.addView(pSpeed, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(26)).apply { rightMargin = dp(8) })
         right.addView(pData, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(13)).apply { rightMargin = dp(3) })
         right.addView(pSignal, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(8) })
         right.addView(pWifi, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(10) })
@@ -301,6 +313,9 @@ class StatusBarActivity : Activity() {
         pData.style = dataStyle
         pData.label = DataArt.relabel(dataBase, labelMode)
         pData.color = fg
+        pSpeed.style = speedStyle
+        pSpeed.color = fg
+        pSpeed.visibility = if (speedOn) View.VISIBLE else View.GONE
         // OEM look: the type and the arrows move onto the signal, the separate badge goes away
         pSignal.oem = smallType
         pSignal.oemAdj = oemAdj
@@ -549,6 +564,19 @@ class StatusBarActivity : Activity() {
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
         }
         build()
+        return box
+    }
+
+    private fun speedCard(): View {
+        val box = sectionCard("Speed style", "Live download / upload in the status bar. Number shows both together")
+        val seg = Segment(this, NetSpeedArt.names, pal) { i ->
+            if (put(StatusKeys.SPEED_STYLE, i)) {
+                speedStyle = i
+                applyPreview()
+            }
+        }
+        seg.select(speedStyle, notify = false)
+        box.addView(seg, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
         return box
     }
 
