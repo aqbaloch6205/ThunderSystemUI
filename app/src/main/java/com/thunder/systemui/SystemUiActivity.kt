@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -120,6 +121,15 @@ class SystemUiActivity : Activity() {
         }
 
         col.addView(TextView(this).apply {
+            text = "Thunder panel"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.sub)
+            setPadding(dp(4), dp(20), 0, dp(10))
+        })
+        col.addView(panelCard(night), LinearLayout.LayoutParams(full, wrap))
+
+        col.addView(TextView(this).apply {
             text = "Thunder OS  ·  Powered by QcloudFx"
             textSize = 12f
             gravity = Gravity.CENTER
@@ -129,6 +139,42 @@ class SystemUiActivity : Activity() {
 
         setContentView(root)
         barsFor(night)
+    }
+
+    /** Switch for the Thunder panel (thunder_panel_enabled): on = swipe down opens it, off = the stock shade. */
+    private fun panelCard(night: Boolean): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = FrostDrawable(this@SystemUiActivity, night, 28)
+            setPadding(dp(18), dp(14), dp(18), dp(14))
+        }
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(TextView(this).apply {
+            text = "Use Thunder panel"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text)
+        })
+        texts.addView(TextView(this).apply {
+            text = "Swipe down from the top: right side opens the QS panel, left side the Notification Center. Off = stock shade."
+            textSize = 12f
+            setTextColor(pal.sub)
+            setPadding(0, dp(2), 0, 0)
+        })
+        box.addView(texts, LinearLayout.LayoutParams(0, wrapH(), 1f).apply { rightMargin = dp(12) })
+        val sw = OemSwitch(this, 0xFF30D158.toInt())
+        sw.offTrack = if (night) 0x66FFFFFF else 0x40000000
+        sw.setChecked(StatusKeys.int(contentResolver, StatusKeys.PANEL, 0) != 0, animate = false, notify = false)
+        sw.onChange = { on ->
+            val ok = try { Settings.System.putInt(contentResolver, StatusKeys.PANEL, if (on) 1 else 0) } catch (_: Throwable) { false }
+            if (!ok) {
+                Toast.makeText(this, "Allow \"Modify system settings\" for this app, then try again", Toast.LENGTH_LONG).show()
+                sw.setChecked(!on, animate = true, notify = false)
+            }
+        }
+        box.addView(sw)
+        return box
     }
 
     private fun row(e: Entry): View {

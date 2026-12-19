@@ -41,7 +41,8 @@ object ImsArt {
     const val SPLIT = 20    // filled "Vo" + outlined "LTE"
     const val LIVE = 21     // live dot + VoLTE / VoNR / VoWiFi
     const val BARS = 22     // "HD" + three rising bars
-    const val count = 23
+    const val THUNDER = 23  // the Thunder look: pill with a lightning bolt and VoLTE / VoNR / VoWiFi both punched out
+    const val count = 24
 
     const val TECH_LTE = 0
     const val TECH_NR = 1
@@ -75,6 +76,7 @@ object ImsArt {
         SPLIT -> "Split"
         LIVE -> "Live"
         BARS -> "HD Bars"
+        THUNDER -> "Thunder"
         else -> "Stock"
     }
 
@@ -330,6 +332,20 @@ object ImsArt {
                 val hs = floatArrayOf(3f, 5.5f, 8f)
                 for (i in 0..2) out.addRect(RectF(bx + i * 2.3f, 13.2f - hs[i], bx + i * 2.3f + 1.4f, 13.2f), Path.Direction.CW)
                 right = bx + 2 * 2.3f + 1.4f
+            }
+            THUNDER -> {
+                val bx = left + 2.8f
+                val bolt = Path()
+                bolt.moveTo(8.6f, 3.4f); bolt.lineTo(4.4f, 8.8f); bolt.lineTo(6.9f, 8.8f)
+                bolt.lineTo(6.1f, 12.6f); bolt.lineTo(10.2f, 7f); bolt.lineTo(7.7f, 7f); bolt.close()
+                val tx = bx + 5.8f + 1.6f
+                val boxW = (tx - left) + tw + 3.2f
+                right = left + boxW
+                out.addRoundRect(RectF(left, 2f, right, 14f), 6f, 6f, Path.Direction.CW)
+                cut = Path().also {
+                    it.addPath(bolt, bx - 4.4f, 0f)
+                    it.addPath(tp, tx, 8f)
+                }
             }
             else -> { // filled box (or pill) with the text punched out
                 val boxW = if (style == PILL) tw + 7f else maxOf(15f, tw + 6f)
