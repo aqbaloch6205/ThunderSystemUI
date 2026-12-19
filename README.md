@@ -4,8 +4,10 @@
 First target: **signal and Wi-Fi icons**. More status bar items follow the same pattern.
 
 **System app, no app-drawer icon.** The "Status bar" card in Thunder Styles opens it
-(`com.thunder.systemui.action.OPEN`, Styles has `<queries>` for this package). Manual:
-`adb shell am start -a com.thunder.systemui.action.OPEN`.
+(`com.thunder.systemui.action.OPEN`, Styles has `<queries>` for this package) and lands on the **System UI list**
+(`SystemUiActivity`: Status bar, then Notifications, Quick settings, ... marked "Soon" until they have a page).
+Manual: `adb shell am start -a com.thunder.systemui.action.OPEN`; straight to the Status bar page:
+`adb shell am start -a com.thunder.systemui.action.STATUS_BAR`.
 
 ## Page
 A fixed preview at the top (status bar mock with a moving signal, Dark / Light switch), one list of tiles below it,
