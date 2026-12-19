@@ -45,7 +45,7 @@ internal object NetSpeedArt {
         p.typeface = BOLD; p.textSize = NUM * d
         val a = p.measureText("0.00")
         p.typeface = MED; p.textSize = UNIT * d
-        return maxOf(a, p.measureText("MB/S")) + 2 * d
+        return maxOf(a, p.measureText("MB/S")) // no side padding: the gap to the network type is set by the caller
     }
 
     /** [down] / [up] in bytes per second, [color] opaque (the caller applies the bar tint alpha). */

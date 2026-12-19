@@ -344,6 +344,6 @@ internal class OemSignalDrawable(
     override fun getIntrinsicHeight(): Int = Math.ceil((OemArt.BOX_H * density).toDouble()).toInt()
 
     private companion object {
-        const val SPEED_GAP = 6f // dp between the speed and the network type (the stock look)
+        const val SPEED_GAP = 0f // dp added between the speed and the network column; the type text already sits ~5 dp inside its column = the stock gap
     }
 }
