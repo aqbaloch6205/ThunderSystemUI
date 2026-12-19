@@ -11,7 +11,9 @@ object StatusKeys {
     const val SIGNAL_STYLE = "thunder_sb_signal_style"   // names and ids: SignalArt
     const val WIFI_STYLE = "thunder_sb_wifi_style"       // names and ids: SignalArt
     const val DATA_STYLE = "thunder_sb_data_style"       // names and ids: DataArt, default Thunder
-    const val IMS_STYLE = "thunder_sb_ims_style"         // IMS call icon (VoLTE / VoNR / VoWiFi): 0 Stock, 1 VoLTE, 2 HD, 3 4K (ImsArt), default Stock
+    const val IMS_STYLE = "thunder_sb_ims_style"         // IMS call icon (VoLTE / VoNR / VoWiFi): ids of ImsArt (0 Stock, 1 VoLTE, 2 HD, 3 4K, 4 2K ... 13 Call HD), default Stock
+    const val IMS_ONE = "thunder_sb_ims_one"             // 0 / 1, default 1: one call icon per SIM (the style replaces the ROM's VoLTE icon, the second icon is hidden)
+    const val IMS_DIAG = "thunder_sb_ims_diag"           // text, written by SystemUI (ImsHub): what it found, shown on the IMS tab
     const val DATA_LABEL = "thunder_sb_data_label"       // 0 as the ROM, 1 numbers (2G 3G 4G), 2 letters (E H LTE): DataArt.relabel
     /** Prefix of the last network type name per SIM (+ subId), written by SystemUI so it survives a restart. */
     const val LAST_TYPE = "thunder_sb_last_type_"
@@ -31,7 +33,7 @@ object StatusKeys {
     const val BRIDGE_VER = "thunder_sb_bridge_ver"
 
     /** Bump with every release of the hook / art code. Same number as versionCode in app/build.gradle.kts. */
-    const val VERSION = 65
+    const val VERSION = 66
 
     fun int(cr: ContentResolver, key: String, def: Int): Int =
         try { Settings.System.getInt(cr, key, def) } catch (_: Throwable) { def }

@@ -180,6 +180,8 @@ class StatusBarActivity : Activity() {
             LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         val imsPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         imsPage.addView(imsGrid(), LinearLayout.LayoutParams(full, wrap))
+        imsPage.addView(toggleCard("One call icon only", StatusKeys.int(contentResolver, StatusKeys.IMS_ONE, 1) != 0, StatusKeys.IMS_ONE) {},
+            LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         imsPage.addView(imsNote(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         val grids = listOf(signalPage, styleGrid(mobile = false), dataPage, batteryPage, layoutPage, imsPage)
         grids.forEachIndexed { i, g ->
@@ -232,6 +234,7 @@ class StatusBarActivity : Activity() {
         super.onResume()
         handler.post(tick)
         refreshApplyCard()
+        refreshImsDiag()
     }
 
     override fun onPause() {
@@ -500,9 +503,29 @@ class StatusBarActivity : Activity() {
         return box
     }
 
-    private fun imsNote(): View = sectionCard("One SIM, SIM 1, SIM 2, both",
-        "IMS on both SIMs shows 1 and 2 stacked. IMS on one SIM only shows that SIM's number. One SIM phone: no number. " +
-            "The ROM decides which one is on, the style only changes how it looks (VoLTE, VoNR and Wi-Fi calling). The preview above runs through all four.")
+    private var imsDiag: TextView? = null
+
+    private fun imsNote(): View {
+        val box = sectionCard("One SIM, SIM 1, SIM 2, both",
+            "The ROM shows two call icons: the old VOLTE icon next to the signal and a second one (HD) further left. " +
+                "With \"One call icon only\" on, your style takes the place of the VOLTE icon next to the signal (one per SIM, with the SIM number " +
+                "when two SIMs are in) and the second icon is hidden. Off: both icons get the style. " +
+                "Stock changes nothing. The preview above runs through one SIM, SIM 1, SIM 2 and both.")
+        imsDiag = TextView(this).apply {
+            textSize = 11.5f
+            setTextColor(pal.sub)
+            typeface = Typeface.MONOSPACE
+        }
+        box.addView(imsDiag)
+        refreshImsDiag()
+        return box
+    }
+
+    /** What SystemUI found (written by ImsHub): shown so a "still two icons" can be told at a glance. */
+    private fun refreshImsDiag() {
+        val t = try { Settings.System.getString(contentResolver, StatusKeys.IMS_DIAG) } catch (_: Throwable) { null }
+        imsDiag?.text = if (t.isNullOrEmpty()) "SystemUI: no report yet (pick a style and restart SystemUI once)" else "SystemUI: $t"
+    }
 
     private inner class ImsTile(val style: Int) : View(this@StatusBarActivity) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)

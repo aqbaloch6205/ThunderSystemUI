@@ -1,8 +1,11 @@
 package com.thunder.systemui
 
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Typeface
 
@@ -16,8 +19,29 @@ object ImsArt {
     const val STOCK = 0   // the ROM's own vector
     const val VOLTE = 1   // "VoLTE" letters, small SIM digit box(es) on the right
     const val HD = 2      // "HD" in a rounded box, SIM digit(s) on the right
-    const val K4 = 3      // "4K" in a rounded box, SIM digit(s) on the right
-    const val count = 4
+    const val K4 = 3      // "4K" cut out of a rounded box, SIM digit(s) on the right
+    // v66: more looks. Ids are append-only (the setting stores the id).
+    const val K2 = 4      // "2K" cut out of a box
+    const val K8 = 5      // "8K" cut out of a box
+    const val UHD = 6     // "UHD" cut out of a box
+    const val FHD = 7     // "FHD" cut out of a box
+    const val HDPLUS = 8  // "HD+" cut out of a box
+    const val PILL = 9    // VoLTE / VoNR / VoWiFi cut out of a full pill
+    const val HD_LINE = 10   // "HD" inside an outlined box
+    const val VOLTE_LINE = 11 // VoLTE / VoNR / VoWiFi inside an outlined pill
+    const val PLAIN = 12  // bold VoLTE / VoNR / VoWiFi text, no box
+    const val CALL_HD = 13 // phone handset + "HD"
+    // v66b: the quirky ones
+    const val BOLT = 14     // lightning bolt + "HD"
+    const val HEART = 15    // heart with "HD" punched out
+    const val STAR = 16     // star + "HD"
+    const val UNDER = 17    // "HD" with a thick underline
+    const val BRACKET = 18  // [HD]
+    const val TICKET = 19   // ticket with side notches, "HD" punched out
+    const val SPLIT = 20    // filled "Vo" + outlined "LTE"
+    const val LIVE = 21     // live dot + VoLTE / VoNR / VoWiFi
+    const val BARS = 22     // "HD" + three rising bars
+    const val count = 23
 
     const val TECH_LTE = 0
     const val TECH_NR = 1
@@ -32,6 +56,25 @@ object ImsArt {
         VOLTE -> "VoLTE"
         HD -> "HD"
         K4 -> "4K"
+        K2 -> "2K"
+        K8 -> "8K"
+        UHD -> "UHD"
+        FHD -> "FHD"
+        HDPLUS -> "HD+"
+        PILL -> "Pill"
+        HD_LINE -> "HD Line"
+        VOLTE_LINE -> "VoLTE Line"
+        PLAIN -> "Plain"
+        CALL_HD -> "Call HD"
+        BOLT -> "Bolt"
+        HEART -> "Heart"
+        STAR -> "Star"
+        UNDER -> "Underline"
+        BRACKET -> "Bracket"
+        TICKET -> "Ticket"
+        SPLIT -> "Split"
+        LIVE -> "Live"
+        BARS -> "HD Bars"
         else -> "Stock"
     }
 
@@ -67,11 +110,23 @@ object ImsArt {
     private const val DIGIT1 = "M19.71 7L19.68 7l-0.02-0.04V3.72l-0.8 0.59h-0.03L18.8 4.3l-0.48-0.67L18.3 3.6c0-0.02 0-0.03 0.02-0.04l1.65-1.2L20 2.34h0.02 0.63 0.03l0.02 0.04v4.56L20.67 7l-0.04 0.02h-0.92Z"
     private const val DIGIT2 = "M18.51 13.5c-0.01 0-0.03 0-0.04-0.02l-0.02-0.04v-0.72-0.03l0.02-0.01 1.2-1.3c0.18-0.2 0.35-0.4 0.5-0.6 0.14-0.2 0.22-0.4 0.22-0.58 0-0.17-0.04-0.3-0.13-0.4-0.09-0.1-0.21-0.14-0.37-0.14-0.11 0-0.2 0.02-0.28 0.06-0.08 0.05-0.14 0.11-0.2 0.2-0.04 0.08-0.09 0.17-0.12 0.28-0.03 0.1-0.06 0.16-0.07 0.17H19.2l-0.8-0.22s-0.02 0-0.02-0.02l0.08-0.32c0.07-0.2 0.17-0.38 0.3-0.54 0.14-0.17 0.3-0.3 0.5-0.4 0.2-0.09 0.42-0.13 0.69-0.13 0.45 0 0.82 0.13 1.09 0.4 0.27 0.26 0.4 0.6 0.4 1 0 0.3-0.06 0.55-0.19 0.76-0.13 0.22-0.3 0.45-0.55 0.7l-0.87 0.95 0.01 0.03h1.7l0.03 0.01 0.01 0.03v0.83l-0.01 0.04-0.03 0.01H18.5Z"
 
-    /** One drawable shape: [path] in viewport units, the visible window starts at [x0] and is [w] wide, always 16 high. */
-    private class Glyph(val path: Path, val x0: Float, val w: Float)
+    /** Material "favorite" heart and "star" (Apache 2.0), 24 unit viewport. */
+    private const val HEART_D = "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
+    private const val STAR_D = "M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"
+
+    /** Material "call" handset (Apache 2.0), 24 unit viewport, used by the Call looks. */
+    private const val HANDSET = "M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"
+
+    /**
+     * One drawable shape: [path] in viewport units, the visible window starts at [x0] and is [w] wide, always 16 high.
+     * [cut] (optional) is punched out of [path] when drawing. It is NOT subtracted with Path.op: op fails on shapes this
+     * small and then the box stayed solid (the black "4K" pill of v65). The cut is drawn with CLEAR in a layer instead.
+     */
+    private class Glyph(val path: Path, val x0: Float, val w: Float, val cut: Path? = null)
 
     private val cache = HashMap<Int, Glyph>()
     private val parsed = HashMap<String, Path>()
+    private val CLEAR = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
 
     private fun p(d: String): Path = parsed.getOrPut(d) { SvgPath.parse(d) }
     private fun copy(d: String, dx: Float = 0f, dy: Float = 0f): Path = Path(p(d)).also { if (dx != 0f || dy != 0f) it.offset(dx, dy) }
@@ -84,6 +139,58 @@ object ImsArt {
     }
 
     private fun bounds(path: Path): RectF = RectF().also { path.computeBounds(it, true) }
+
+    private val bigText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        textSize = 100f // outlines are taken big, then scaled down: small text sizes give distorted outlines
+    }
+
+    /** [text] as an outline whose capital letters are [capH] units high: left edge at x = 0, middle of the capitals at y = 0. */
+    private fun label(text: String, capH: Float): Path {
+        val big = Path()
+        bigText.getTextPath(text, 0, text.length, 0f, 0f, big)
+        val h = Path()
+        bigText.getTextPath("H", 0, 1, 0f, 0f, h)
+        val hb = bounds(h)
+        val b = bounds(big)
+        val s = capH / (hb.bottom - hb.top)
+        val m = Matrix()
+        m.postTranslate(-b.left, -(hb.top + hb.bottom) / 2f)
+        m.postScale(s, s)
+        big.transform(m)
+        return big
+    }
+
+    /** The text of a look. The VoLTE looks follow the technology the ROM reports (VoLTE, VoNR, Wi-Fi calling). */
+    private fun labelOf(style: Int, tech: Int): String = when (style) {
+        K4 -> "4K"
+        K2 -> "2K"
+        K8 -> "8K"
+        UHD -> "UHD"
+        FHD -> "FHD"
+        HDPLUS -> "HD+"
+        HD_LINE, CALL_HD, BOLT, HEART, STAR, UNDER, BRACKET, TICKET, BARS -> "HD"
+        else -> when (tech) { // PILL, VOLTE_LINE, PLAIN
+            TECH_NR -> "VoNR"
+            TECH_WIFI -> "VoWiFi"
+            else -> "VoLTE"
+        }
+    }
+
+    /** The path [d] (a [k]-scaled icon whose point ([cx], [cy]) goes to ([x], [y])), cached source untouched. */
+    private fun mapped(d: String, cx: Float, cy: Float, k: Float, x: Float, y: Float): Path {
+        val m = Matrix()
+        m.postTranslate(-cx, -cy)
+        m.postScale(k, k)
+        m.postTranslate(x, y)
+        return Path(p(d)).also { it.transform(m) }
+    }
+
+    /** A rounded box with a hole (outline look): outer clockwise, inner counter clockwise, so the plain fill leaves the ring. */
+    private fun ring(l: Float, r: Float, radius: Float, t: Float): Path = Path().also {
+        it.addRoundRect(RectF(l, 2f, r, 14f), radius, radius, Path.Direction.CW)
+        it.addRoundRect(RectF(l + t, 2f + t, r - t, 14f - t), (radius - t).coerceAtLeast(0f), (radius - t).coerceAtLeast(0f), Path.Direction.CCW)
+    }
 
     private fun build(style: Int, tech: Int, kind: Int): Glyph {
         val out = Path()
@@ -107,22 +214,147 @@ object ImsArt {
             val end = if (kind == SINGLE) right + 1f else 19.75f + dx
             return Glyph(out, 2.25f, end - 2.25f)
         }
-        // HD / 4K: a rounded box with the text cut out, plain SIM digits on the right
-        if (style == HD) out.addPath(p(HD_BOX)) else {
-            val box = Path().also { it.addRoundRect(RectF(2.5f, 2f, 17.5f, 14f), 3.4f, 3.4f, Path.Direction.CW) }
-            val tp = textPath("4K", 0f, 0f, 7.3f)
-            val tb = bounds(tp)
-            val cut = Path(tp).also { it.offset(10f - (tb.left + tb.right) / 2f, 8f - (tb.top + tb.bottom) / 2f) }
-            box.op(cut, Path.Op.DIFFERENCE)
-            out.addPath(box)
+        if (style == HD) {
+            // the OEM "HD" box, the text is already cut out of the vector
+            out.addPath(p(HD_BOX))
+            return withDigits(out, null, 2.5f, 17.5f, kind)
         }
-        val low = bounds(p(DIGIT2)).bottom - bounds(p(DIGIT1)).bottom // the "1" moved down to sit where the "2" sits
+
+        // every other look: a label (text) with or without a box, plain SIM digits on the right
+        val text = labelOf(style, tech)
+        val capH = when { text.length >= 5 -> 4.6f; text.length == 4 -> 5.0f; else -> 5.4f }
+        val tp = label(text, capH)
+        val tw = bounds(tp).width()
+        val left = 2.5f
+        var cut: Path? = null
+        val right: Float
+        when (style) {
+            PLAIN -> {
+                right = left + tw
+                out.addPath(tp, left, 8f)
+            }
+            CALL_HD -> {
+                val k = 0.62f // handset: the 24 unit icon, its drawn part (3..21) becomes about 11 units
+                val hs = Path(p(HANDSET))
+                val m = Matrix()
+                m.postTranslate(-3f, -12f)
+                m.postScale(k, k)
+                m.postTranslate(left, 8f)
+                hs.transform(m)
+                out.addPath(hs)
+                val tx = left + 18f * k + 1.3f
+                out.addPath(tp, tx, 8f)
+                right = tx + tw
+            }
+            HD_LINE, VOLTE_LINE -> {
+                val boxW = if (style == HD_LINE) 15f else tw + 7f
+                right = left + boxW
+                out.addPath(ring(left, right, if (style == HD_LINE) 3.4f else 6f, 1.2f))
+                out.addPath(tp, left + (boxW - tw) / 2f, 8f)
+            }
+            BOLT -> {
+                val bolt = Path()
+                bolt.moveTo(8.8f, 2f); bolt.lineTo(3.6f, 9f); bolt.lineTo(6.6f, 9f)
+                bolt.lineTo(5.6f, 14f); bolt.lineTo(10.8f, 6.6f); bolt.lineTo(7.8f, 6.6f); bolt.close()
+                out.addPath(bolt, left - 3.6f, 0f)
+                val tx = left + 7.2f + 1.2f
+                out.addPath(tp, tx, 8f)
+                right = tx + tw
+            }
+            HEART -> {
+                val k = 0.62f
+                out.addPath(mapped(HEART_D, 2f, 12f, k, left, 8f))
+                val t2 = label("HD", 3.8f)
+                val w2 = bounds(t2).width()
+                cut = Path().also { it.addPath(t2, left + (20f * k - w2) / 2f, 7.4f) }
+                right = left + 20f * k
+            }
+            STAR -> {
+                val k = 0.62f
+                out.addPath(mapped(STAR_D, 2f, 11.5f, k, left, 8f))
+                val tx = left + 20f * k + 1.2f
+                out.addPath(tp, tx, 8f)
+                right = tx + tw
+            }
+            UNDER -> {
+                right = left + tw
+                out.addPath(tp, left, 6.6f)
+                out.addRect(RectF(left, 11.3f, right, 12.9f), Path.Direction.CW)
+            }
+            BRACKET -> {
+                val lx = left
+                val tx = lx + 3.8f
+                val rx = tx + tw + 0.8f
+                out.addRect(RectF(lx, 2.5f, lx + 1.3f, 13.5f), Path.Direction.CW)
+                out.addRect(RectF(lx, 2.5f, lx + 3f, 3.8f), Path.Direction.CW)
+                out.addRect(RectF(lx, 12.2f, lx + 3f, 13.5f), Path.Direction.CW)
+                out.addRect(RectF(rx + 1.7f, 2.5f, rx + 3f, 13.5f), Path.Direction.CW)
+                out.addRect(RectF(rx, 2.5f, rx + 3f, 3.8f), Path.Direction.CW)
+                out.addRect(RectF(rx, 12.2f, rx + 3f, 13.5f), Path.Direction.CW)
+                out.addPath(tp, tx, 8f)
+                right = rx + 3f
+            }
+            TICKET -> {
+                val boxW = tw + 9f
+                right = left + boxW
+                out.addRoundRect(RectF(left, 2f, right, 14f), 2.5f, 2.5f, Path.Direction.CW)
+                cut = Path().also {
+                    it.addPath(tp, left + (boxW - tw) / 2f, 8f)
+                    it.addCircle(left, 8f, 2f, Path.Direction.CW)
+                    it.addCircle(right, 8f, 2f, Path.Direction.CW)
+                }
+            }
+            SPLIT -> {
+                val tail = when (tech) { TECH_NR -> "NR"; TECH_WIFI -> "WiFi"; else -> "LTE" }
+                val ta = label("Vo", 4.6f)
+                val tb = label(tail, 4.6f)
+                val wa = bounds(ta).width()
+                val wb = bounds(tb).width()
+                val boxA = wa + 5f
+                val boxB = wb + 5f
+                out.addRoundRect(RectF(left, 2f, left + boxA, 14f), 3.4f, 3.4f, Path.Direction.CW)
+                cut = Path().also { it.addPath(ta, left + 2.5f, 8f) }
+                val bl = left + boxA + 0.8f
+                right = bl + boxB
+                out.addPath(ring(bl, right, 3.4f, 1.2f))
+                out.addPath(tb, bl + 2.5f, 8f)
+            }
+            LIVE -> {
+                out.addCircle(left + 1.8f, 8f, 1.7f, Path.Direction.CW)
+                out.addPath(tp, left + 5f, 8f)
+                right = left + 5f + tw
+            }
+            BARS -> {
+                out.addPath(tp, left, 8f)
+                val bx = left + tw + 1.4f
+                val hs = floatArrayOf(3f, 5.5f, 8f)
+                for (i in 0..2) out.addRect(RectF(bx + i * 2.3f, 13.2f - hs[i], bx + i * 2.3f + 1.4f, 13.2f), Path.Direction.CW)
+                right = bx + 2 * 2.3f + 1.4f
+            }
+            else -> { // filled box (or pill) with the text punched out
+                val boxW = if (style == PILL) tw + 7f else maxOf(15f, tw + 6f)
+                right = left + boxW
+                val radius = if (style == PILL) 6f else 3.4f
+                out.addRoundRect(RectF(left, 2f, right, 14f), radius, radius, Path.Direction.CW)
+                cut = Path().also { it.addPath(tp, left + (boxW - tw) / 2f, 8f) }
+            }
+        }
+        return withDigits(out, cut, left, right, kind)
+    }
+
+    /** Adds the plain SIM digit(s) 1 unit right of [right] and works out the visible window. */
+    private fun withDigits(out: Path, cut: Path?, left: Float, right: Float, kind: Int): Glyph {
+        val d2 = bounds(p(DIGIT2))
+        val dx = right + 1f - d2.left
+        val low = d2.bottom - bounds(p(DIGIT1)).bottom // the "1" moved down to sit where the "2" sits
         when (kind) {
-            SIM1 -> out.addPath(copy(DIGIT1, 0f, low))
-            SIM2 -> out.addPath(p(DIGIT2))
-            DUAL -> { out.addPath(p(DIGIT1)); out.addPath(p(DIGIT2)) }
+            SIM1 -> out.addPath(copy(DIGIT1, dx, low))
+            SIM2 -> out.addPath(copy(DIGIT2, dx))
+            DUAL -> { out.addPath(copy(DIGIT1, dx)); out.addPath(copy(DIGIT2, dx)) }
         }
-        return if (kind == SINGLE) Glyph(out, 1.5f, 17f) else Glyph(out, 1.5f, 21f)
+        val x0 = left - 1f
+        val end = (if (kind == SINGLE) right else d2.right + dx) + 1f
+        return Glyph(out, x0, end - x0, cut)
     }
 
     private fun glyph(style: Int, tech: Int, kind: Int): Glyph =
@@ -142,7 +374,18 @@ object ImsArt {
         c.save()
         c.scale(s, s)
         c.translate(-g.x0, 0f)
-        c.drawPath(g.path, paint)
+        val cut = g.cut
+        if (cut == null) {
+            c.drawPath(g.path, paint)
+        } else {
+            val layer = c.saveLayer(g.x0 - 1f, -1f, g.x0 + g.w + 1f, 17f, null)
+            c.drawPath(g.path, paint)
+            val old = paint.xfermode
+            paint.xfermode = CLEAR
+            c.drawPath(cut, paint)
+            paint.xfermode = old
+            c.restoreToCount(layer)
+        }
         c.restore()
     }
 }

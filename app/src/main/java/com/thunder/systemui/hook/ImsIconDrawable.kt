@@ -9,28 +9,41 @@ import android.graphics.PixelFormat
 import android.graphics.PorterDuff
 import android.graphics.drawable.Drawable
 import android.view.View
+import android.widget.ImageView
 import com.thunder.systemui.ImsArt
 import com.thunder.systemui.StatusKeys
 import java.util.Collections
 import java.util.WeakHashMap
 
 /**
- * The IMS call icon (VoLTE / VoNR / VoWiFi) of the status bar and the shade. The ROM already chose which of its four icons
- * to show (one SIM, IMS on SIM 1, on SIM 2, on both); [stock] is that vector, [tech] and [kind] say which one it is.
+ * The IMS call icon (VoLTE / VoNR / VoWiFi) of the status bar and the shade. Two kinds of host:
+ *  - the ROM's IMS pipeline icon (`legacy` = false): the ROM already chose which of its four icons to show (one SIM,
+ *    IMS on SIM 1, on SIM 2, on both); [stock] is that vector, [tech] and [kind] say which one it is.
+ *  - the ROM's older VoLTE icon inside the mobile signal group (`legacy` = true, see [ImsHub]): one per SIM, [kind] comes
+ *    from the SIM. With a style picked and "One icon only" on, this is the icon that is shown and the pipeline one
+ *    ([hidden]) draws nothing and takes no room, so there is exactly one call icon per SIM.
  * The style is read live ([reloadAll]); Stock draws the ROM's own vector, so going back needs no restart.
  */
 internal class ImsIconDrawable(
     private val ctx: Context,
     val res: Int,
-    private val tech: Int,
-    private val kind: Int,
-    private val stock: Drawable?
+    tech: Int,
+    kind: Int,
+    val stock: Drawable?,
+    val legacy: Boolean = false
 ) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val density = ctx.resources.displayMetrics.density
     private var tint: ColorStateList? = null
     private var alphaValue = 255
     private var style = read()
+    var tech = tech
+        private set
+    var kind = kind
+        private set
+
+    /** Pipeline icon only: our style lives in the ROM's VoLTE slot, so this one shows nothing. */
+    private var hidden = wantHidden()
 
     init { live.add(this) }
 
@@ -38,18 +51,41 @@ internal class ImsIconDrawable(
 
     private val isStock get() = style <= 0 || style >= ImsArt.count
 
+    private fun wantHidden(): Boolean = !legacy && !isStock && ImsHub.pipelineHidden(ctx)
+
+    /** Puts the visibility of the host view in line with [hidden] (the ROM never touches the inner ImageView's visibility). */
+    fun applyHost() {
+        val v = callback as? ImageView ?: return
+        if (legacy || v.drawable !== this) return
+        val vis = if (hidden) View.GONE else View.VISIBLE
+        if (v.visibility != vis) v.visibility = vis
+    }
+
     fun reload() {
         val s = read()
-        if (s != style) {
+        val h = wantHidden()
+        if (s != style || h != hidden) {
             style = s
+            val hiddenChanged = h != hidden
+            hidden = h
             invalidateSelf()
             (callback as? View)?.requestLayout()
+            if (hiddenChanged) applyHost()
         }
+    }
+
+    /** Legacy icon: the technology / SIM may change (a SIM was removed). */
+    fun setLook(tech: Int, kind: Int) {
+        if (tech == this.tech && kind == this.kind) return
+        this.tech = tech
+        this.kind = kind
+        invalidateSelf()
+        (callback as? View)?.requestLayout()
     }
 
     override fun draw(canvas: Canvas) {
         val b = bounds
-        if (b.isEmpty) return
+        if (b.isEmpty || hidden) return
         if (isStock) {
             stock?.let {
                 it.setBounds(b.left, b.top, b.right, b.bottom)
@@ -93,10 +129,11 @@ internal class ImsIconDrawable(
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
     override fun getIntrinsicHeight(): Int =
-        if (isStock) stock?.intrinsicHeight ?: (16 * density).toInt() else (16 * density).toInt()
+        if (hidden) 0 else if (isStock) stock?.intrinsicHeight ?: (16 * density).toInt() else (16 * density).toInt()
 
     override fun getIntrinsicWidth(): Int =
-        if (isStock) stock?.intrinsicWidth ?: 0
+        if (hidden) 0
+        else if (isStock) stock?.intrinsicWidth ?: 0
         else Math.ceil((16 * density * ImsArt.aspect(style, tech, kind)).toDouble()).toInt()
 
     companion object {

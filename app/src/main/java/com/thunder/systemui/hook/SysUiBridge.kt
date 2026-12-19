@@ -20,7 +20,8 @@ import java.util.function.Function
  *  - `"data", drawableRes, context`: the network type badge (5G, LTE ...) drawable, or null = not a badge, leave it stock.
  *  - `"type", mobileIconView, resId`: the network type icon the ROM shows now (resId, -1 = none); the OEM look draws it on the signal.
  *  - `"arrow", imageView, kind, visible`: the data activity arrow (kind 1 = in / down, 2 = out / up) turned on / off by the ROM.
- *  - `"ims", icon, imageView`: the ROM has just bound the IMS call icon (VoLTE / VoNR / VoWiFi) into [imageView]; it is wrapped into [ImsIconDrawable].
+ *  - `"ims", icon, imageView`: the ROM has just bound the IMS call icon (VoLTE / VoNR / VoWiFi) into [imageView]; it is wrapped into [ImsIconDrawable]
+ *    (v66: and hidden while our style sits in the ROM's old VoLTE icon, see [ImsHub]).
  *  - `"win", controller`: the status bar window controller, so a changed height can be applied without a restart.
  *  - `"barh", context, px`: the status bar window height in px, with the extra height of the Layout tab added.
  *  - `"bar", view`: the status bar view (home or lock screen), whose two halves get the size / position of BarLayout.
@@ -90,6 +91,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         val sub = DualSim.subIdOfView(v) ?: android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
         if (label != null && (DualSim.subIdOfView(v) != null || DualSim.subs(ctx).size < 2)) Oem.rememberType(ctx, sub, label)
         st.label = label
+        try { ImsHub.attach(g) } catch (_: Throwable) {} // the ROM's old VoLTE icon in this group (one call icon per SIM)
         // what is really drawn (the ROM's type, or the kept / telephony type with no arrows) is worked out in one place
         Oem.refresh(ctx, g, st)
         if (Oem.enabled(v.context)) g.post { Oem.tightenViews(g) }
@@ -117,8 +119,11 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         if (res == null) return
         val info = com.thunder.systemui.ImsArt.classify(res) ?: return
         val cur = v.drawable ?: return
-        if (cur is ImsIconDrawable && cur.res == res) return
-        v.setImageDrawable(ImsIconDrawable(v.context, res, info.first, info.second, cur.mutate()))
+        if (cur is ImsIconDrawable && cur.res == res) { cur.reload(); cur.applyHost(); return }
+        val d = ImsIconDrawable(v.context, res, info.first, info.second, cur.mutate())
+        v.setImageDrawable(d)
+        d.applyHost()
+        try { ImsHub.attachAll(v) } catch (_: Throwable) {} // finds the ROM's old VoLTE icon of every SIM, the pipeline icon hides itself when it is there
     }
 
     private fun wifi(res: Int, ctx: Context): Any? {
@@ -145,11 +150,12 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             try { Settings.System.putInt(app.contentResolver, StatusKeys.BRIDGE_VER, StatusKeys.VERSION) } catch (_: Throwable) {}
             val o = object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
-                    try { DataIconDrawable.reloadAll(); ImsIconDrawable.reloadAll(); ArrowDrawable.reloadAll(); Oem.restoreAll(app); Oem.reloadAll() } catch (_: Throwable) {}
+                    try { ImsHub.reloadAll() } catch (_: Throwable) {}
+                    try { DataIconDrawable.reloadAll(); ArrowDrawable.reloadAll(); Oem.restoreAll(app); Oem.reloadAll() } catch (_: Throwable) {}
                     for (c in callbacks) (c as? Runnable)?.let { try { it.run() } catch (_: Throwable) {} }
                 }
             }
-            for (k in listOf(StatusKeys.SIGNAL_STYLE, StatusKeys.WIFI_STYLE, StatusKeys.DIM_EMPTY, StatusKeys.DUAL_STACK, StatusKeys.DATA_STYLE, StatusKeys.DATA_LABEL, StatusKeys.IMS_STYLE, StatusKeys.SMALL_TYPE, StatusKeys.OEM_ADJ, StatusKeys.SPEED, StatusKeys.SPEED_IDLE)) {
+            for (k in listOf(StatusKeys.SIGNAL_STYLE, StatusKeys.WIFI_STYLE, StatusKeys.DIM_EMPTY, StatusKeys.DUAL_STACK, StatusKeys.DATA_STYLE, StatusKeys.DATA_LABEL, StatusKeys.IMS_STYLE, StatusKeys.IMS_ONE, StatusKeys.SMALL_TYPE, StatusKeys.OEM_ADJ, StatusKeys.SPEED, StatusKeys.SPEED_IDLE)) {
                 app.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, o)
             }
             observer = o
