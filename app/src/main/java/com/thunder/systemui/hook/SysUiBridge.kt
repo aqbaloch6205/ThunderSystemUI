@@ -20,6 +20,7 @@ import java.util.function.Function
  *  - `"data", drawableRes, context`: the network type badge (5G, LTE ...) drawable, or null = not a badge, leave it stock.
  *  - `"type", mobileIconView, resId`: the network type icon the ROM shows now (resId, -1 = none); the OEM look draws it on the signal.
  *  - `"arrow", imageView, kind, visible`: the data activity arrow (kind 1 = in / down, 2 = out / up) turned on / off by the ROM.
+ *  - `"ims", icon, imageView`: the ROM has just bound the IMS call icon (VoLTE / VoNR / VoWiFi) into [imageView]; it is wrapped into [ImsIconDrawable].
  *  - `"win", controller`: the status bar window controller, so a changed height can be applied without a restart.
  *  - `"barh", context, px`: the status bar window height in px, with the extra height of the Layout tab added.
  *  - `"bar", view`: the status bar view (home or lock screen), whose two halves get the size / position of BarLayout.
@@ -35,6 +36,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             "data" -> data(a[1] as Int, a[2] as Context)
             "type" -> { type(a[1] as android.view.View, a[2] as Int); null }
             "arrow" -> { arrow(a[1] as android.widget.ImageView, a[2] as Int, a[3] as Boolean); null }
+            "ims" -> { ims(a[1], a[2] as android.widget.ImageView); null }
             "battery" -> { BatteryIconView.install(a[1] as android.view.View); null }
             "bw", "bh", "bs", "bdraw", "btint" -> BatteryRender.call(a)
             "bar" -> { BarTuner.install(a[1] as android.view.View); null }
@@ -107,6 +109,18 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         v.setImageDrawable(ArrowDrawable(v.context, cur, g != null))
     }
 
+    /** The ROM bound an IMS icon (Icon.Resource) into [v]: the drawable it put there is kept as the Stock look, ours draws the style. */
+    private fun ims(icon: Any?, v: android.widget.ImageView) {
+        if (icon == null) return
+        var res: Int? = null
+        try { res = icon.javaClass.getMethod("getRes").invoke(icon) as? Int } catch (_: Throwable) {}
+        if (res == null) return
+        val info = com.thunder.systemui.ImsArt.classify(res) ?: return
+        val cur = v.drawable ?: return
+        if (cur is ImsIconDrawable && cur.res == res) return
+        v.setImageDrawable(ImsIconDrawable(v.context, res, info.first, info.second, cur.mutate()))
+    }
+
     private fun wifi(res: Int, ctx: Context): Any? {
         val style = int(ctx, StatusKeys.WIFI_STYLE, SignalArt.THUNDER_WIFI)
         if (style <= 0 || style >= SignalArt.count(false)) return null
@@ -131,11 +145,11 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             try { Settings.System.putInt(app.contentResolver, StatusKeys.BRIDGE_VER, StatusKeys.VERSION) } catch (_: Throwable) {}
             val o = object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
-                    try { DataIconDrawable.reloadAll(); ArrowDrawable.reloadAll(); Oem.restoreAll(app); Oem.reloadAll() } catch (_: Throwable) {}
+                    try { DataIconDrawable.reloadAll(); ImsIconDrawable.reloadAll(); ArrowDrawable.reloadAll(); Oem.restoreAll(app); Oem.reloadAll() } catch (_: Throwable) {}
                     for (c in callbacks) (c as? Runnable)?.let { try { it.run() } catch (_: Throwable) {} }
                 }
             }
-            for (k in listOf(StatusKeys.SIGNAL_STYLE, StatusKeys.WIFI_STYLE, StatusKeys.DIM_EMPTY, StatusKeys.DUAL_STACK, StatusKeys.DATA_STYLE, StatusKeys.DATA_LABEL, StatusKeys.SMALL_TYPE, StatusKeys.OEM_ADJ, StatusKeys.SPEED, StatusKeys.SPEED_IDLE)) {
+            for (k in listOf(StatusKeys.SIGNAL_STYLE, StatusKeys.WIFI_STYLE, StatusKeys.DIM_EMPTY, StatusKeys.DUAL_STACK, StatusKeys.DATA_STYLE, StatusKeys.DATA_LABEL, StatusKeys.IMS_STYLE, StatusKeys.SMALL_TYPE, StatusKeys.OEM_ADJ, StatusKeys.SPEED, StatusKeys.SPEED_IDLE)) {
                 app.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, o)
             }
             observer = o

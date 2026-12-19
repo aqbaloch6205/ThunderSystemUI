@@ -3,7 +3,7 @@ package com.thunder.systemui
 import android.graphics.*
 import android.graphics.drawable.Drawable
 
-/** Line icons for the editor tabs: 0 style, 1 colour, 2 size, 3 wallpaper, 4 edit. */
+/** Line icons for the editor tabs: 0 style, 1 colour, 2 size, 3 wallpaper, 4 edit, 15 IMS. */
 internal class TabIcon(private val kind: Int, private val d: Float) : Drawable() {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -29,6 +29,11 @@ internal class TabIcon(private val kind: Int, private val d: Float) : Drawable()
             12 -> { path.moveTo(8f, 20f); path.lineTo(8f, 5f); path.moveTo(4f, 9f); path.lineTo(8f, 5f); path.lineTo(12f, 9f); path.moveTo(16f, 4f); path.lineTo(16f, 19f); path.moveTo(12f, 15f); path.lineTo(16f, 19f); path.lineTo(20f, 15f) }
             13 -> { path.addRoundRect(2f, 7f, 20f, 17f, 2.5f, 2.5f, Path.Direction.CW); path.moveTo(22.5f, 10.5f); path.lineTo(22.5f, 13.5f); path.moveTo(11f, 9.5f); path.lineTo(8.5f, 12.5f); path.lineTo(13.5f, 12.5f); path.lineTo(11f, 15.5f) }
             14 -> { path.addRoundRect(3f, 4f, 21f, 20f, 3f, 3f, Path.Direction.CW); path.moveTo(3f, 10f); path.lineTo(21f, 10f); path.moveTo(10f, 10f); path.lineTo(10f, 20f) }
+            15 -> { // an "HD" box
+                path.addRoundRect(2.5f, 5f, 21.5f, 19f, 4f, 4f, Path.Direction.CW)
+                path.moveTo(7f, 9f); path.lineTo(7f, 15f); path.moveTo(7f, 12f); path.lineTo(10.5f, 12f); path.moveTo(10.5f, 9f); path.lineTo(10.5f, 15f)
+                path.moveTo(13.5f, 9f); path.lineTo(13.5f, 15f); path.lineTo(14.8f, 15f); path.arcTo(RectF(11.8f, 9f, 17.8f, 15f), 90f, -180f, false); path.lineTo(13.5f, 9f)
+            }
             5 -> alignLines(path, 4f, false)
             6 -> alignLines(path, 12f, true)
             7 -> alignLines(path, 20f, false, true)

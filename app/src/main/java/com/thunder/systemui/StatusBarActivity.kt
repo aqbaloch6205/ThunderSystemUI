@@ -37,9 +37,12 @@ class StatusBarActivity : Activity() {
     private var wifiStyle = SignalArt.STOCK
     private var dimEmpty = true
     private var previewDark = true
-    private var tab = 0 // 0 = signal, 1 = Wi-Fi, 2 = data, 3 = battery, 4 = layout
+    private var tab = 0 // 0 = signal, 1 = Wi-Fi, 2 = data, 3 = battery, 4 = layout, 5 = IMS
     private var dataStyle = DataArt.THUNDER
     private lateinit var pData: DataBadgeView
+    private lateinit var pIms: ImsPreviewView
+    private var imsStyle = ImsArt.STOCK
+    private val imsTiles = ArrayList<View>()
     private val dataTiles = ArrayList<View>()
     private val dataLabels = listOf("5G", "4G", "LTE", "H+", "H", "E")
     private var dataBase = "5G"
@@ -81,6 +84,7 @@ class StatusBarActivity : Activity() {
             pSignal.oemDown = act != 2
             pSignal.oemUp = act != 1
             if (stacked) pSignal.sim2 = seq[(step + 3) % seq.size]
+            pIms.kind = (step / 2) % 4 // single, SIM 1, SIM 2, both
             charge = if (charge <= 10) 100 else charge - 10
             pBattery.level = charge
             pBattery.charging = (step / 8) % 2 == 1
@@ -103,6 +107,7 @@ class StatusBarActivity : Activity() {
         wifiStyle = StatusKeys.int(contentResolver, StatusKeys.WIFI_STYLE, SignalArt.THUNDER_WIFI).coerceIn(0, SignalArt.count(false) - 1)
         dataStyle = StatusKeys.int(contentResolver, StatusKeys.DATA_STYLE, DataArt.THUNDER).coerceIn(0, DataArt.count - 1)
         labelMode = StatusKeys.int(contentResolver, StatusKeys.DATA_LABEL, DataArt.LABEL_ROM).coerceIn(0, 2)
+        imsStyle = StatusKeys.int(contentResolver, StatusKeys.IMS_STYLE, ImsArt.STOCK).coerceIn(0, ImsArt.count - 1)
         oemAdj = OemAdj.parse(try { Settings.System.getString(contentResolver, StatusKeys.OEM_ADJ) } catch (_: Throwable) { null })
         dimEmpty = StatusKeys.int(contentResolver, StatusKeys.DIM_EMPTY, 1) != 0
         speedOn = StatusKeys.int(contentResolver, StatusKeys.SPEED, 1) != 0
@@ -173,7 +178,10 @@ class StatusBarActivity : Activity() {
             LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
         dataPage.addView(toggleCard("Hide speed when idle", StatusKeys.int(contentResolver, StatusKeys.SPEED_IDLE, 0) != 0, StatusKeys.SPEED_IDLE) {},
             LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
-        val grids = listOf(signalPage, styleGrid(mobile = false), dataPage, batteryPage, layoutPage)
+        val imsPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        imsPage.addView(imsGrid(), LinearLayout.LayoutParams(full, wrap))
+        imsPage.addView(imsNote(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+        val grids = listOf(signalPage, styleGrid(mobile = false), dataPage, batteryPage, layoutPage, imsPage)
         grids.forEachIndexed { i, g ->
             g.visibility = if (i == tab) View.VISIBLE else View.GONE
             col.addView(g, LinearLayout.LayoutParams(full, wrap))
@@ -189,7 +197,7 @@ class StatusBarActivity : Activity() {
             setPadding(0, dp(18), 0, 0)
         })
 
-        val tabs = Segment(this, listOf("Signal", "Wi-Fi", "Data", "Battery", "Layout"), pal, icons = listOf(10, 11, 12, 13, 14)) { i ->
+        val tabs = Segment(this, listOf("Signal", "Wi-Fi", "Data", "Battery", "Layout", "IMS"), pal, icons = listOf(10, 11, 12, 13, 14, 15)) { i ->
             tab = i
             grids.forEachIndexed { k, g -> g.visibility = if (k == i) View.VISIBLE else View.GONE }
             dimBox.visibility = if (i >= 2) View.GONE else View.VISIBLE
@@ -197,7 +205,7 @@ class StatusBarActivity : Activity() {
         }
         tabs.select(tab, notify = false)
         tabs.elevation = dp(10).toFloat()
-        val float = FrameLayout.LayoutParams(dp(360), wrap, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+        val float = FrameLayout.LayoutParams(dp(372), wrap, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = dp(16)
         }
         root.addView(tabs, float)
@@ -253,10 +261,12 @@ class StatusBarActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         pData = DataBadgeView(this)
+        pIms = ImsPreviewView(this)
         pSignal = StatusIconView(this, true)
         pWifi = StatusIconView(this, false)
         pBattery = BatteryView(this)
         pSpeed = SpeedPreviewView(this)
+        right.addView(pIms, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(13)).apply { rightMargin = dp(6) })
         right.addView(pSpeed, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(26)).apply { rightMargin = dp(4) })
         right.addView(pData, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(13)).apply { rightMargin = dp(3) })
         right.addView(pSignal, LinearLayout.LayoutParams(dp(18), dp(13)).apply { rightMargin = dp(8) })
@@ -298,6 +308,8 @@ class StatusBarActivity : Activity() {
         demoNote.visibility = if (stacked && !twoSims()) View.VISIBLE else View.GONE
         pWifi.style = wifiStyle
         pData.style = dataStyle
+        pIms.style = imsStyle
+        pIms.color = fg
         pData.label = DataArt.relabel(dataBase, labelMode)
         pData.color = fg
         pSpeed.color = fg
@@ -324,6 +336,7 @@ class StatusBarActivity : Activity() {
         batteryTiles.forEach { it.invalidate() }
         tiles.forEach { it.invalidate() }
         dataTiles.forEach { it.invalidate() }
+        imsTiles.forEach { it.invalidate() }
     }
 
     // ---- style pickers ---------------------------------------------------------------------------------------------
@@ -464,6 +477,82 @@ class StatusBarActivity : Activity() {
             p.textSize = dp(12).toFloat() * (resources.configuration.fontScale.coerceAtMost(1.2f))
             p.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             c.drawText(DataArt.name(style), w / 2f, h - dp(14).toFloat(), p)
+        }
+    }
+
+    // ---- IMS call icon (VoLTE / VoNR / VoWiFi) ----------------------------------------------------------------------
+
+    private fun imsGrid(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = FrostDrawable(this@StatusBarActivity, night, 28)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        for (styles in (0 until ImsArt.count).chunked(2)) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (k in 0 until 2) {
+                val style = styles.getOrNull(k)
+                val cell = if (style == null) View(this) else ImsTile(style).also { imsTiles += it }
+                row.addView(cell, LinearLayout.LayoutParams(0, dp(104), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+            }
+            box.addView(row)
+        }
+        return box
+    }
+
+    private fun imsNote(): View = sectionCard("One SIM, SIM 1, SIM 2, both",
+        "IMS on both SIMs shows 1 and 2 stacked. IMS on one SIM only shows that SIM's number. One SIM phone: no number. " +
+            "The ROM decides which one is on, the style only changes how it looks (VoLTE, VoNR and Wi-Fi calling). The preview above runs through all four.")
+
+    private inner class ImsTile(val style: Int) : View(this@StatusBarActivity) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val r = RectF()
+
+        init {
+            isClickable = true
+            pressScale()
+            setOnClickListener {
+                if (put(StatusKeys.IMS_STYLE, style)) {
+                    imsStyle = style
+                    performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    applyPreview()
+                }
+            }
+        }
+
+        override fun onDraw(c: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val sel = style == imsStyle
+            r.set(0f, 0f, w, h)
+            p.style = Paint.Style.FILL
+            p.color = if (sel) blend(pal.chip, pal.accent, if (night) 0.30f else 0.14f) else pal.chip
+            c.drawRoundRect(r, dp(20).toFloat(), dp(20).toFloat(), p)
+            if (sel) {
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = dp(2).toFloat()
+                p.color = pal.accent
+                r.inset(dp(1).toFloat(), dp(1).toFloat())
+                c.drawRoundRect(r, dp(19).toFloat(), dp(19).toFloat(), p)
+            }
+            // Stock has no art of its own on the page: the tile shows the VoLTE look
+            val ih = dp(20).toFloat()
+            val one = ImsArt.aspect(style, ImsArt.TECH_LTE, ImsArt.SIM1) * ih
+            val both = ImsArt.aspect(style, ImsArt.TECH_LTE, ImsArt.DUAL) * ih
+            val gap = dp(14).toFloat()
+            var x = (w - (one + gap + both)) / 2f
+            c.save(); c.translate(x, dp(18).toFloat()); ImsArt.draw(c, style, ImsArt.TECH_LTE, ImsArt.SIM1, ih, pal.text, p); c.restore()
+            x += one + gap
+            c.save(); c.translate(x, dp(18).toFloat()); ImsArt.draw(c, style, ImsArt.TECH_LTE, ImsArt.DUAL, ih, pal.text, p); c.restore()
+            p.style = Paint.Style.FILL
+            p.xfermode = null
+            p.textSkewX = 0f
+            p.strokeWidth = 0f
+            p.color = if (sel) pal.accent else pal.sub
+            p.textAlign = Paint.Align.CENTER
+            p.textSize = dp(12).toFloat() * (resources.configuration.fontScale.coerceAtMost(1.2f))
+            p.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            c.drawText(ImsArt.name(style), w / 2f, h - dp(14).toFloat(), p)
         }
     }
 
