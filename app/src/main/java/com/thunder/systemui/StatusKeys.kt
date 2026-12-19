@@ -11,7 +11,7 @@ object StatusKeys {
     const val SIGNAL_STYLE = "thunder_sb_signal_style"   // names and ids: SignalArt
     const val WIFI_STYLE = "thunder_sb_wifi_style"       // names and ids: SignalArt
     const val DATA_STYLE = "thunder_sb_data_style"       // names and ids: DataArt, default Thunder
-    const val PANEL = "thunder_panel_enabled"             // 0 / 1, default 0: swipe down opens the Thunder panel (right half QS panel, left half Notification Center) instead of the stock shade
+    const val PANEL = "thunder_panel_enabled"             // 0 / 1, default 0: the Thunder panel is shown inside the stock shade (right side QS panel, left side Notification Center)
     const val IMS_STYLE = "thunder_sb_ims_style"         // IMS call icon (VoLTE / VoNR / VoWiFi): ids of ImsArt (0 Stock, 1 VoLTE, 2 HD, 3 4K, 4 2K ... 13 Call HD), default Stock
     const val IMS_ONE = "thunder_sb_ims_one"             // 0 / 1, default 1: one call icon per SIM (the style replaces the ROM's VoLTE icon, the second icon is hidden)
     const val IMS_DIAG = "thunder_sb_ims_diag"           // text, written by SystemUI (ImsHub): what it found, shown on the IMS tab

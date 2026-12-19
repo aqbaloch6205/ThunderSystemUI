@@ -22,8 +22,9 @@ import java.util.function.Function
  *  - `"arrow", imageView, kind, visible`: the data activity arrow (kind 1 = in / down, 2 = out / up) turned on / off by the ROM.
  *  - `"ims", icon, imageView`: the ROM has just bound the IMS call icon (VoLTE / VoNR / VoWiFi) into [imageView]; it is wrapped into [ImsIconDrawable]
  *    (v66: and hidden while our style sits in the ROM's old VoLTE icon, see [ImsHub]).
- *  - `"ptouch", view, motionEvent`: first thing in NotificationShadeWindowView.dispatchTouchEvent; true = the Thunder panel took the touch ([ThunderPanel]).
- *  - `"panel", context, overlayDebugName`: SceneContainerRepository.showOverlay; true = the Thunder panel opens instead of the ROM's shade.
+ *  - `"ptouch", view, motionEvent`: first thing in NotificationShadeWindowView / PhoneStatusBarView.dispatchTouchEvent; only notes the side, always false ([ThunderPanel]).
+ *  - `"panel", context, overlayDebugName`: SceneContainerRepository.showOverlay; only notes the side, always false.
+ *  - `"pshade", windowRootView, expanded`: NotificationShadeWindowControllerImpl.apply; the Thunder panel host is shown inside the stock shade while it is expanded.
  *  - `"win", controller`: the status bar window controller, so a changed height can be applied without a restart.
  *  - `"barh", context, px`: the status bar window height in px, with the extra height of the Layout tab added.
  *  - `"bar", view`: the status bar view (home or lock screen), whose two halves get the size / position of BarLayout.
@@ -42,6 +43,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             "ims" -> { ims(a[1], a[2] as android.widget.ImageView); null }
             "ptouch" -> ThunderPanel.touch(a[1] as android.view.View, a[2] as android.view.MotionEvent)
             "panel" -> ThunderPanel.overlay(a[1] as Context, a[2] as String)
+            "pshade" -> { ThunderPanel.shade(a[1] as android.view.View, a[2] as Boolean); null }
             "battery" -> { BatteryIconView.install(a[1] as android.view.View); null }
             "bw", "bh", "bs", "bdraw", "btint" -> BatteryRender.call(a)
             "bar" -> { BarTuner.install(a[1] as android.view.View); null }

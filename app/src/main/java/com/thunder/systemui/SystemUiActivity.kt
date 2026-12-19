@@ -157,7 +157,7 @@ class SystemUiActivity : Activity() {
             setTextColor(pal.text)
         })
         texts.addView(TextView(this).apply {
-            text = "Swipe down from the top: right side opens the QS panel, left side the Notification Center. Off = stock shade."
+            text = "The stock shade opens as always; the Thunder panel shows inside it: pulled from the right = QS panel, from the left = Notification Center. Off = stock."
             textSize = 12f
             setTextColor(pal.sub)
             setPadding(0, dp(2), 0, 0)

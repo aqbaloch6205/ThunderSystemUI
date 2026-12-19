@@ -1,204 +1,144 @@
 package com.thunder.systemui.hook
 
-import android.app.KeyguardManager
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.view.GestureDetector
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
-import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.TextView
 import com.thunder.systemui.StatusKeys
 
 /**
- * Thunder panel, step 1: an empty frosted panel with one text. Runs inside SystemUI (loaded through SysUiBridge).
- *  - [touch] ("ptouch"): called first thing by NotificationShadeWindowView.dispatchTouchEvent and PhoneStatusBarView.dispatchTouchEvent (the status bar is its own window). A swipe down that starts in the top
- *    edge is taken here (the stock shade never sees it): left half of the screen = Notification Center, right half = QS panel.
- *  - [overlay] ("panel"): called by SceneContainerRepository.showOverlay, so the ROM's own "open the shade" requests (dual shade
- *    overlays) open the Thunder panel as well. true = handled, the ROM must not open its shade.
- * Switch: Settings.System thunder_panel_enabled (0 = stock, nothing here runs).
+ * Thunder panel, step 2: the panel lives INSIDE the stock shade window. Gestures, finger following, lock screen, back and closing stay
+ * stock; we only put a frosted view on top of the stock content while the stock shade is open. Runs inside SystemUI (SysUiBridge).
+ *  - [shade] ("pshade"): NotificationShadeWindowControllerImpl.apply tells us the window root view and whether the shade or QS is
+ *    expanded. Expanded: the host is added as the last child of the window and fades in. Closed: it fades out.
+ *  - [touch] ("ptouch") and [overlay] ("panel"): only remember which side the shade was pulled from (left half = Notification Center,
+ *    right half = QS panel). They never take a touch and never stop the ROM (always false).
+ * The host does not take touches (not clickable), so every touch falls through to the stock shade below it.
+ * Switch: Settings.System thunder_panel_enabled (0 = stock, the host is removed).
  */
 internal object ThunderPanel {
-    private const val TYPE_STATUS_BAR_PANEL = 2014
-    private const val TYPE_KEYGUARD_DIALOG = 2009
-    private const val FLAG_SHOW_WHEN_LOCKED = 0x00080000
     private val main = Handler(Looper.getMainLooper())
 
-    private var root: FrameLayout? = null
-    private var card: View? = null
-    private var wm: WindowManager? = null
-    private var receiver: BroadcastReceiver? = null
+    private var host: FrameLayout? = null
+    private var title: TextView? = null
+    private var shown = false
 
-    private var tracking = false
-    private var fired = false
-    private var downY = 0f
     private var leftHalf = false
+    private var overlaySideAt = 0L
+    private var overlayLeft = false
 
     private fun enabled(ctx: Context): Boolean =
         try { Settings.System.getInt(ctx.contentResolver, StatusKeys.PANEL, 0) != 0 } catch (_: Throwable) { false }
 
-    /** The ROM asks for an overlay shade. [name] is the OverlayKey's debug name ("NotificationsShade", "QuickSettingsShade", ...). */
-    fun overlay(ctx: Context, name: String): Boolean {
-        val left = when {
-            name.contains("Notifications") -> true
-            name.contains("QuickSettings") -> false
-            else -> return false
+    /** The ROM asks for an overlay shade: only the side is noted. [name] is the OverlayKey's debug name. */
+    fun overlay(@Suppress("UNUSED_PARAMETER") ctx: Context, name: String): Boolean {
+        when {
+            name.contains("Notifications") -> { overlayLeft = true; overlaySideAt = System.currentTimeMillis() }
+            name.contains("QuickSettings") -> { overlayLeft = false; overlaySideAt = System.currentTimeMillis() }
         }
-        if (!enabled(ctx)) return false
-        main.post { show(ctx, left) }
-        return true
+        return false
     }
 
-    /** true = this touch is ours (the caller must not pass it on). */
+    /** Never takes the touch. On every first finger the screen half is noted. */
     fun touch(v: View, e: MotionEvent): Boolean {
-        val dm = v.resources.displayMetrics
-        when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                tracking = false
-                fired = false
-                if (root != null || e.rawY > 40 * dm.density) return false
-                val ctx = v.context
-                if (!enabled(ctx)) return false
-                tracking = true
-                downY = e.rawY
-                leftHalf = e.rawX < dm.widthPixels / 2f
-                return true
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (!tracking) return false
-                if (!fired && e.rawY - downY > 36 * dm.density) {
-                    fired = true
-                    val ctx = v.context
-                    val left = leftHalf
-                    main.post { show(ctx, left) }
-                }
-                return true
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val was = tracking
-                tracking = false
-                fired = false
-                return was
-            }
-        }
-        return tracking
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) leftHalf = e.rawX < v.resources.displayMetrics.widthPixels / 2f
+        return false
     }
 
-    private fun show(base: Context, left: Boolean) {
-        if (root != null) return
+    /** [window] is the shade window's root view, [expanded] = the shade or QS is (being) pulled open. */
+    fun shade(window: View, expanded: Boolean) {
+        if (Looper.myLooper() == Looper.getMainLooper()) apply(window, expanded) else main.post { apply(window, expanded) }
+    }
+
+    private fun apply(window: View, expanded: Boolean) {
         try {
-            // the view's own context can be a window context of another type (status bar): a window of ours would be refused
-            val ctx = base.applicationContext ?: base
-            val manager = ctx.getSystemService(WindowManager::class.java) ?: return
-            val locked = ctx.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
-            val dm = ctx.resources.displayMetrics
-            val d = dm.density
-            val night = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-            val sbId = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
-            val sb = if (sbId > 0) ctx.resources.getDimensionPixelSize(sbId) else (28 * d).toInt()
-
-            val fling = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
-                override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
-                    if (vy < -600f) { dismiss(); return true }
-                    return false
-                }
-            })
-            val r = object : FrameLayout(ctx) {
-                override fun dispatchKeyEvent(ev: KeyEvent): Boolean {
-                    if (ev.keyCode == KeyEvent.KEYCODE_BACK) { if (ev.action == KeyEvent.ACTION_UP) dismiss(); return true }
-                    return super.dispatchKeyEvent(ev)
-                }
-                override fun onInterceptTouchEvent(ev: MotionEvent): Boolean { fling.onTouchEvent(ev); return false }
+            val g = window as? ViewGroup ?: return
+            if (!enabled(g.context)) {
+                if (host != null) remove()
+                shown = false
+                return
             }
-            r.setBackgroundColor(if (night) Color.argb(0x55, 0, 0, 0) else Color.argb(0x33, 0, 0, 0))
-            r.setOnClickListener { dismiss() }
-
-            val h = (dm.heightPixels * 0.62f).toInt()
-            val c = FrameLayout(ctx)
-            c.background = GradientDrawable().apply {
-                cornerRadius = 32 * d
-                setColor(if (night) Color.argb(0xB0, 0x14, 0x15, 0x1A) else Color.argb(0xB8, 0xFF, 0xFF, 0xFF))
-                setStroke(maxOf(1, d.toInt()), if (night) Color.argb(0x33, 255, 255, 255) else Color.argb(0x22, 0, 0, 0))
-            }
-            c.setOnClickListener { } // a tap on the card is not a tap outside
-            c.addView(TextView(ctx).apply {
-                text = if (left) "Notification Center" else "QS panel"
-                textSize = 22f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                setTextColor(if (night) Color.rgb(0xF6, 0xF7, 0xFB) else Color.rgb(0x0E, 0x10, 0x16))
-            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            val m = (12 * d).toInt()
-            r.addView(c, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h, Gravity.TOP).apply {
-                setMargins(m, sb + (8 * d).toInt(), m, 0)
-            })
-
-            // on the lock screen the panel has to sit above the keyguard
-            val lp = WindowManager.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
-                if (locked) TYPE_KEYGUARD_DIALOG else TYPE_STATUS_BAR_PANEL,
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or FLAG_SHOW_WHEN_LOCKED,
-                PixelFormat.TRANSLUCENT)
-            lp.gravity = Gravity.TOP
-            lp.blurBehindRadius = (48 * d).toInt() // frosted: the window blurs what is behind it
-            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            lp.title = "ThunderPanel"
-            r.isFocusable = true
-            r.isFocusableInTouchMode = true
-
-            manager.addView(r, lp)
-            wm = manager
-            root = r
-            card = c
-            r.requestFocus()
-            c.translationY = -(h + sb).toFloat()
-            c.alpha = 0f
-            c.animate().translationY(0f).alpha(1f).setDuration(320).setInterpolator(DecelerateInterpolator(1.6f)).start()
-
-            // screen off / home / another system dialog closes it
-            val rc = object : BroadcastReceiver() {
-                override fun onReceive(context: Context?, intent: Intent?) { dismiss() }
-            }
-            try {
-                ctx.registerReceiver(rc, IntentFilter().apply {
-                    addAction(Intent.ACTION_SCREEN_OFF)
-                    addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
-                }, 0x4) // RECEIVER_NOT_EXPORTED
-                receiver = rc
-            } catch (_: Throwable) {}
+            val h = host
+            if (expanded == shown && (!expanded || (h != null && h.parent === g))) return
+            shown = expanded
+            if (expanded) open(g) else close()
         } catch (t: Throwable) {
-            android.util.Log.w("ThunderPanel", "show failed", t)
-            root = null
-            card = null
+            android.util.Log.w("ThunderPanel", "shade failed", t)
         }
     }
 
-    fun dismiss() {
-        val r = root ?: return
-        val c = card
-        val manager = wm
-        root = null
-        card = null
-        try { receiver?.let { r.context.unregisterReceiver(it) } } catch (_: Throwable) {}
-        receiver = null
-        val remove = Runnable { try { manager?.removeViewImmediate(r) } catch (_: Throwable) {} }
-        if (c != null) c.animate().translationY(-(c.height + 200f)).alpha(0f).setDuration(220).withEndAction(remove).start()
-        else remove.run()
+    private fun side(): Boolean = if (System.currentTimeMillis() - overlaySideAt < 1500) overlayLeft else leftHalf
+
+    private fun open(g: ViewGroup) {
+        val ctx = g.context
+        var h = host
+        if (h == null) h = build(ctx).also { host = it }
+        if (h.parent !== g) {
+            (h.parent as? ViewGroup)?.removeView(h)
+            g.addView(h, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        } else h.bringToFront()
+        title?.text = if (side()) "Notification Center" else "QS panel"
+        h.animate().cancel()
+        h.visibility = View.VISIBLE
+        h.animate().alpha(1f).setDuration(160).start()
+    }
+
+    private fun close() {
+        val h = host ?: return
+        h.animate().cancel()
+        h.animate().alpha(0f).setDuration(150).withEndAction { if (!shown) h.visibility = View.GONE }.start()
+    }
+
+    private fun remove() {
+        val h = host ?: return
+        h.animate().cancel()
+        (h.parent as? ViewGroup)?.removeView(h)
+        host = null
+        title = null
+    }
+
+    private fun build(ctx: Context): FrameLayout {
+        val d = ctx.resources.displayMetrics.density
+        val night = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val sbId = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
+        val sb = if (sbId > 0) ctx.resources.getDimensionPixelSize(sbId) else (28 * d).toInt()
+
+        val root = FrameLayout(ctx)
+        root.isClickable = false // touches fall through to the stock shade
+        root.isFocusable = false
+        root.alpha = 0f
+        root.visibility = View.GONE
+
+        val card = FrameLayout(ctx)
+        card.isClickable = false
+        card.background = GradientDrawable().apply {
+            cornerRadius = 32 * d
+            // nearly opaque for now: the stock content under it is hidden in a later step
+            setColor(if (night) Color.argb(0xEC, 0x14, 0x15, 0x1A) else Color.argb(0xF0, 0xF4, 0xF5, 0xF8))
+            setStroke(maxOf(1, d.toInt()), if (night) Color.argb(0x33, 255, 255, 255) else Color.argb(0x22, 0, 0, 0))
+        }
+        val t = TextView(ctx).apply {
+            textSize = 22f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(if (night) Color.rgb(0xF6, 0xF7, 0xFB) else Color.rgb(0x0E, 0x10, 0x16))
+        }
+        title = t
+        card.addView(t, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val m = (12 * d).toInt()
+        root.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+            setMargins(m, sb + (8 * d).toInt(), m, (24 * d).toInt())
+        })
+        return root
     }
 }
