@@ -197,3 +197,8 @@ Replace in the SystemUI smali: `shade/NotificationPanelViewController`, `shade/N
 - The Thunder window is NOT touchable while it is pulled / animating, only when fully open (`animateTo(1)` end). A lost UP can no longer leave a dead screen (tap on a notification on the lock screen). Watchdog also settles a half open shade (`watchdog: stuck half open`).
 - Log: `pull starts (stock gate passed) side=N`.
 - Commit: `fix(shade): use stock gates, hand the pull to Thunder at onTrackingStarted, window touchable only when open`
+
+## v72: diagnosis logs only
+- No behaviour change vs v71. `prepare` logs `build v72 ...` (proves which app build runs), every DOWN/UP/CANCEL fed to Thunder (`touch src=.. act=..`), `begin`, `release vy=.. progress=.. open=..`, `animation end`.
+- Home: the launcher's StatusBarController takes the status bar swipe and forwards it to SystemUI (source 0).
+- Commit: `chore(shade): v72 diagnosis logs (build marker, touch, release, animation end)`

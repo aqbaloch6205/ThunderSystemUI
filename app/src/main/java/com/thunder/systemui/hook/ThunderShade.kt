@@ -113,6 +113,7 @@ object ThunderShade {
     fun prepare(ctx: Context) {
         try {
             if (wm == null) wm = ctx.getSystemService(WindowManager::class.java)
+            Log.i(TAG, "build v72 (stock gates + arm) prepare")
             if (observer == null) {
                 val o = object : ContentObserver(handler) {
                     override fun onChange(selfChange: Boolean) {
@@ -159,6 +160,9 @@ object ThunderShade {
         val key = ev.eventTime * 16 + ev.actionMasked
         if (key == lastKey) return lastRes // the same event comes through two stock hooks
         lastEvent = android.os.SystemClock.uptimeMillis()
+        val act = ev.actionMasked
+        if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL)
+            Log.d(TAG, "touch src=$source act=$act y=${ev.rawY.toInt()} pending=$pending tracking=$tracking shown=$shown")
         val r = handle(ev, ctx, source, emptyArea)
         lastKey = key
         lastRes = r
@@ -195,6 +199,7 @@ object ThunderShade {
                     vt?.computeCurrentVelocity(1000)
                     val vy = vt?.yVelocity ?: 0f
                     val open = ev.actionMasked == MotionEvent.ACTION_UP && (vy > 900f || (vy > -900f && progress > 0.35f))
+                    Log.d(TAG, "release vy=${vy.toInt()} progress=$progress open=$open")
                     animateTo(ctx, if (open) 1f else 0f)
                 }
                 reset()
@@ -324,6 +329,7 @@ object ThunderShade {
         r.render(0f)
         applyWindow(touchable = false, alpha = 1f, blur = 0) // v71: not touchable while it is pulled or animating, only when fully open: a lost UP can never leave a dead screen
         shown = true
+        Log.d(TAG, "begin: window alpha 1, touchable=false, side=$which")
         lastEvent = android.os.SystemClock.uptimeMillis()
         handler.removeCallbacks(watchdog)
         handler.postDelayed(watchdog, 500L)
@@ -389,6 +395,7 @@ object ThunderShade {
             override fun onAnimationCancel(animation: android.animation.Animator) { cancelled = true }
             override fun onAnimationEnd(animation: android.animation.Animator) {
                 if (cancelled) return
+                Log.d(TAG, "animation end target=$target progress=$progress")
                 if (target == 0f) hide() else if (shown) applyWindow(touchable = true, alpha = 1f, blur = winBlur)
             }
         })
