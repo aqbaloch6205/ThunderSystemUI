@@ -147,6 +147,8 @@ Tiles, brightness and notification rows are still a look only (skeleton rows, th
 
 (v75f, app only) v75e log: stock notification (termux) still launched with no `skin touch` before it. Muted interactive stock views (NSSL, qs_frame) are now also translated 100000 px sideways while the skin is on (hit-testing can't reach them; restored when the skin turns off). Logs: `open v75f ...`, `skin v75f added ... z=`, `skin dispatch DOWN`. If `open` has no `v75f`, SystemUI was not restarted after the install.
 
+(v75i, app only, smali = v75h) the v75h route skipped the window's own onInterceptTouchEvent / onTouchEvent, which is what drives the shade gesture in this ROM (handleExternalInterceptTouch / handleExternalTouch), so the shade could not be closed. route() now replays ViewGroup's logic with the panel as the only child: window intercept first, CANCEL to the panel when it steals, window onTouchEvent after. Log (v75h): the stock list sits in `SharedNotificationContainer` directly in the window, not in the panel.
+
 (v75h, smali) `NotificationShadeWindowView.dispatchTouchEvent`: the final `super.dispatchTouchEvent` is now `ThunderSkin.route(view, event)` first. If the skin is on at DOWN, the whole gesture is dispatched straight to the stock panel view (stock intercept/collapse still runs, skin is first child by Z) so no other window child (the stock notification list) gets it. Returns -1 = stock path. Never throws.
 
 Replace: `shade/NotificationShadeWindowView`, `shade/ThunderSkin`, `shade/NotificationPanelViewController`, `shade/NotificationPanelViewController$TouchHandler`, `statusbar/LockscreenShadeTransitionController`, `shade/ThunderSkin`.
@@ -155,6 +157,6 @@ Replace: `shade/NotificationShadeWindowView`, `shade/ThunderSkin`, `shade/Notifi
 `TouchHandler` and the lock screen code still call them, they do nothing.
 
 ### Install
-Install the APK (versionCode 82), restart SystemUI. If `thunder_skin` was saved as 0 earlier: `settings put system thunder_skin 1`.
+Install the APK (versionCode 83), restart SystemUI. If `thunder_skin` was saved as 0 earlier: `settings put system thunder_skin 1`.
 
 Commit: `fix(shade): skin fills to stock max height, hides stock notifications, frosted glass, single + split layout, drop the old shade block (v75b)`

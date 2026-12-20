@@ -49,7 +49,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v75h"
+    private const val BUILD = "v75i"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -120,26 +120,58 @@ object ThunderSkin {
     }
 
     private var gated = false
+    private var rootOwns = false
+    private var disallowIntercept = false
 
     /**
-     * v75h: called by smali `NotificationShadeWindowView.dispatchTouchEvent` right where the window would hand a touch to its children
-     * (`super.dispatchTouchEvent`). If the skin is on when a gesture goes DOWN, the WHOLE gesture goes straight to the stock panel (whose
-     * intercept = stock collapse / drag still runs, and whose first child by Z is the skin) and no other child of the window (the stock
-     * notification list may sit above the panel) ever sees it. Returns -1 = not ours, carry on as stock; 0 / 1 = the dispatch result.
+     * v75h/i: called by smali `NotificationShadeWindowView.dispatchTouchEvent` right where the window would hand a touch to its children
+     * (`super.dispatchTouchEvent`). If the skin is on when a gesture goes DOWN, the gesture is dispatched like ViewGroup would do it, but
+     * with ONE child only, the stock panel (whose first child by Z is the skin). Every other child of the window (the stock notification
+     * list sits directly in the window, above the panel) never sees the gesture. The window's own intercept / touch handler still runs
+     * exactly as in stock (this ROM drives the shade gesture from there: swipe up to close, drag, fling).
+     * Returns -1 = not ours, carry on as stock; 0 / 1 = the dispatch result.
      */
     fun route(root: View, e: MotionEvent): Int {
         val s = skin
         val a = e.actionMasked
-        if (a == MotionEvent.ACTION_DOWN) gated = lastOn && s != null && s.visibility == View.VISIBLE && s.isAttachedToWindow
+        if (a == MotionEvent.ACTION_DOWN) {
+            gated = lastOn && s != null && s.visibility == View.VISIBLE && s.isAttachedToWindow
+            rootOwns = false
+            disallowIntercept = false
+        }
         if (!gated || s == null) return -1
+        val rv = root as? ViewGroup ?: return -1
         val panel = s.parent as? ViewGroup ?: return -1
+        val handled: Boolean
+        if (rootOwns) {
+            handled = rv.onTouchEvent(e)
+        } else {
+            val intercept = if (a == MotionEvent.ACTION_DOWN || !disallowIntercept) rv.onInterceptTouchEvent(e) else false
+            if (intercept) {
+                rootOwns = true
+                if (a == MotionEvent.ACTION_DOWN) {
+                    handled = rv.onTouchEvent(e)
+                } else {
+                    sendToPanel(rv, panel, e, true) // the panel loses the gesture (CANCEL), the window owns it from the next event on
+                    handled = true
+                }
+            } else {
+                var h = sendToPanel(rv, panel, e, false)
+                if (a == MotionEvent.ACTION_DOWN && !h) { rootOwns = true; h = rv.onTouchEvent(e) }
+                handled = h
+            }
+        }
+        if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) { gated = false; rootOwns = false }
+        return if (handled) 1 else 0
+    }
+
+    private fun sendToPanel(root: View, panel: ViewGroup, e: MotionEvent, cancel: Boolean): Boolean {
         val r = IntArray(2); val q = IntArray(2)
         root.getLocationOnScreen(r); panel.getLocationOnScreen(q)
         val copy = MotionEvent.obtain(e)
+        if (cancel) copy.action = MotionEvent.ACTION_CANCEL
         copy.offsetLocation((r[0] - q[0]).toFloat(), (r[1] - q[1]).toFloat())
-        val handled = try { panel.dispatchTouchEvent(copy) } finally { copy.recycle() }
-        if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) gated = false
-        return if (handled) 1 else 0
+        return try { panel.dispatchTouchEvent(copy) } finally { copy.recycle() }
     }
 
     /** The skin turns on / off: hide or bring back the stock views, and redraw the panel so no old display list stays. */
@@ -620,6 +652,11 @@ object ThunderSkin {
             if (e.actionMasked == MotionEvent.ACTION_DOWN) Log.d(TAG, "skin dispatch DOWN x=${e.rawX.toInt()} y=${e.rawY.toInt()} vis=$visibility")
             super.dispatchTouchEvent(e)
             return visibility == View.VISIBLE
+        }
+
+        override fun requestDisallowInterceptTouchEvent(disallow: Boolean) {
+            disallowIntercept = disallow // a child (the brightness slider) keeps its drag: route() then skips the window's intercept, like ViewGroup
+            super.requestDisallowInterceptTouchEvent(disallow)
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
