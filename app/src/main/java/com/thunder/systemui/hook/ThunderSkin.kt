@@ -81,7 +81,7 @@ object ThunderSkin {
                         val v = SkinView(group.context, singleCache)
                         group.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                         skin = v
-                        Log.i(TAG, "skin added to ${group.javaClass.simpleName} ${group.width}x${group.height} single=$singleCache")
+                        Log.i(TAG, "skin added to ${group.javaClass.simpleName} ${group.width}x${group.height} single=$singleCache z=${v.translationZ} childIndex=${group.indexOfChild(v)}/${group.childCount}")
                     } catch (t: Throwable) {
                         Log.e(TAG, "skin add failed", t)
                     }
@@ -557,6 +557,15 @@ object ThunderSkin {
                 v.alpha = a
                 v.translationY = (1f - a) * 16f * d
             }
+        }
+
+        /**
+         * v75e: while the skin is shown, EVERY touch that reaches it ends here: it never reports "not handled", so the panel can never offer the
+         * same touch to a stock child (hidden notification rows, footer buttons) after the skin.
+         */
+        override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+            super.dispatchTouchEvent(e)
+            return visibility == View.VISIBLE
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
