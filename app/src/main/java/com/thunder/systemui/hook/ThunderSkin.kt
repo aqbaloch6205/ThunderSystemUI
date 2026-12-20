@@ -49,6 +49,11 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
+    private const val BUILD = "v75h"
+    // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
+    // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
+    private const val SHOVE_X = 100000f
+    private val shoved = ArrayList<Pair<WeakReference<View>, Float>>()
 
     private var skin: SkinView? = null
     private var enabledCache = true
@@ -81,7 +86,7 @@ object ThunderSkin {
                         val v = SkinView(group.context, singleCache)
                         group.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                         skin = v
-                        Log.i(TAG, "skin added to ${group.javaClass.simpleName} ${group.width}x${group.height} single=$singleCache z=${v.translationZ} childIndex=${group.indexOfChild(v)}/${group.childCount}")
+                        Log.i(TAG, "skin $BUILD added to ${group.javaClass.simpleName} ${group.width}x${group.height} single=$singleCache z=${v.translationZ} childIndex=${group.indexOfChild(v)}/${group.childCount}")
                     } catch (t: Throwable) {
                         Log.e(TAG, "skin add failed", t)
                     }
@@ -101,16 +106,40 @@ object ThunderSkin {
         }
         if (s.visibility != View.VISIBLE) s.visibility = View.VISIBLE
         if (group.getChildAt(group.childCount - 1) !== s) s.bringToFront()
+        if (lastOn) reshove()
         if (!lastOn) {
             // split shade: the side the pull came from decides (left = notifications only, right = quick settings only);
             // an open by command (launcher swipe, tap) says it itself: mode 0 = notifications, 1 = quick settings
             val side = if (mode >= 0) mode else if (downX > group.resources.displayMetrics.widthPixels / 2f) 1 else 0
-            Log.i(TAG, "open side=$side mode=$mode downX=$downX single=$singleCache")
+            Log.i(TAG, "open $BUILD side=$side mode=$mode downX=$downX single=$singleCache")
             s.setSide(side)
             applyOn(group, true)
         }
         s.setExpansion(f)
         return true
+    }
+
+    private var gated = false
+
+    /**
+     * v75h: called by smali `NotificationShadeWindowView.dispatchTouchEvent` right where the window would hand a touch to its children
+     * (`super.dispatchTouchEvent`). If the skin is on when a gesture goes DOWN, the WHOLE gesture goes straight to the stock panel (whose
+     * intercept = stock collapse / drag still runs, and whose first child by Z is the skin) and no other child of the window (the stock
+     * notification list may sit above the panel) ever sees it. Returns -1 = not ours, carry on as stock; 0 / 1 = the dispatch result.
+     */
+    fun route(root: View, e: MotionEvent): Int {
+        val s = skin
+        val a = e.actionMasked
+        if (a == MotionEvent.ACTION_DOWN) gated = lastOn && s != null && s.visibility == View.VISIBLE && s.isAttachedToWindow
+        if (!gated || s == null) return -1
+        val panel = s.parent as? ViewGroup ?: return -1
+        val r = IntArray(2); val q = IntArray(2)
+        root.getLocationOnScreen(r); panel.getLocationOnScreen(q)
+        val copy = MotionEvent.obtain(e)
+        copy.offsetLocation((r[0] - q[0]).toFloat(), (r[1] - q[1]).toFloat())
+        val handled = try { panel.dispatchTouchEvent(copy) } finally { copy.recycle() }
+        if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) gated = false
+        return if (handled) 1 else 0
     }
 
     /** The skin turns on / off: hide or bring back the stock views, and redraw the panel so no old display list stays. */
@@ -139,6 +168,16 @@ object ThunderSkin {
         if (v.transitionAlpha != 0f) {
             v.transitionAlpha = 0f
             muted.add(WeakReference(v))
+            if (isInteractiveStock(v)) {
+                shoved.add(Pair(WeakReference(v), v.translationX))
+                v.translationX = SHOVE_X
+                // where does it sit? (is it inside the panel the skin lives in, or above it in the window?)
+                val chain = StringBuilder()
+                var p: android.view.ViewParent? = v.parent
+                var n = 0
+                while (p is View && n < 6) { chain.append(" <- ").append(p.javaClass.simpleName).append("#").append((p.parent as? ViewGroup)?.indexOfChild(p) ?: -1); p = p.parent; n++ }
+                Log.i(TAG, "shoved ${v.javaClass.simpleName} z=${v.z} x=${v.left}..${v.right} y=${v.top}..${v.bottom} parents:$chain")
+            }
             Log.d(TAG, "muted ${v.javaClass.simpleName} id=${try { if ((v.id ushr 24) != 0) v.resources.getResourceEntryName(v.id) else v.id } catch (_: Throwable) { v.id }}")
         }
     }
@@ -146,6 +185,20 @@ object ThunderSkin {
     private fun unmuteStock() {
         for (r in muted) r.get()?.transitionAlpha = 1f
         muted.clear()
+        for ((r, x) in shoved) r.get()?.translationX = x
+        shoved.clear()
+    }
+
+    /** Stock stuff that takes touches: the notification list and the QS frame. */
+    private fun isInteractiveStock(v: View): Boolean {
+        if (v.javaClass.name.endsWith("NotificationStackScrollLayout")) return true
+        if (v.id == View.NO_ID || (v.id ushr 24) == 0) return false
+        return try { v.resources.getResourceEntryName(v.id) == "qs_frame" } catch (_: Throwable) { false }
+    }
+
+    /** Stock code may reset the translation while the skin is on: put it back. */
+    private fun reshove() {
+        for ((r, _) in shoved) { val v = r.get(); if (v != null && v.translationX != SHOVE_X) v.translationX = SHOVE_X }
     }
 
     /** The stock notification list and the QS frame, wherever they sit in the window. */
@@ -564,6 +617,7 @@ object ThunderSkin {
          * same touch to a stock child (hidden notification rows, footer buttons) after the skin.
          */
         override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) Log.d(TAG, "skin dispatch DOWN x=${e.rawX.toInt()} y=${e.rawY.toInt()} vis=$visibility")
             super.dispatchTouchEvent(e)
             return visibility == View.VISIBLE
         }

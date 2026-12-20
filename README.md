@@ -143,12 +143,18 @@ Tiles, brightness and notification rows are still a look only (skeleton rows, th
 
 (v75e, app only, no smali change) v75d did not compile (`ViewOutlineProvider.NONE` does not exist), so the touch-order fix never shipped and the v75c log still showed a stock notification (termux) opening under the skin with no `skin touch`. Fixed with `outlineProvider = null`; `SkinView.dispatchTouchEvent` now always consumes while visible; the `skin added` log line shows `z=` and the child index.
 
-Replace: `shade/NotificationPanelViewController`, `shade/NotificationPanelViewController$TouchHandler`, `statusbar/LockscreenShadeTransitionController`, `shade/ThunderSkin`.
+(v75g = v75f + a `shoved <class> z= parents:` log line that shows where the stock list sits in the window; build tag in logs is `v75g`)
+
+(v75f, app only) v75e log: stock notification (termux) still launched with no `skin touch` before it. Muted interactive stock views (NSSL, qs_frame) are now also translated 100000 px sideways while the skin is on (hit-testing can't reach them; restored when the skin turns off). Logs: `open v75f ...`, `skin v75f added ... z=`, `skin dispatch DOWN`. If `open` has no `v75f`, SystemUI was not restarted after the install.
+
+(v75h, smali) `NotificationShadeWindowView.dispatchTouchEvent`: the final `super.dispatchTouchEvent` is now `ThunderSkin.route(view, event)` first. If the skin is on at DOWN, the whole gesture is dispatched straight to the stock panel view (stock intercept/collapse still runs, skin is first child by Z) so no other window child (the stock notification list) gets it. Returns -1 = stock path. Never throws.
+
+Replace: `shade/NotificationShadeWindowView`, `shade/ThunderSkin`, `shade/NotificationPanelViewController`, `shade/NotificationPanelViewController$TouchHandler`, `statusbar/LockscreenShadeTransitionController`, `shade/ThunderSkin`.
 `shade/NotificationPanelView` (drawChild) and `statusbar/phone/StatusBarKeyguardViewManager` are unchanged since v73. **Delete `shade/ThunderShade.smali`.**
 `thunderBlocked / thunderFilter / thunderForce / thunderTop` in NPVC and `thunderBlocked` in LockscreenShadeTransitionController are pass-through stubs: stock
 `TouchHandler` and the lock screen code still call them, they do nothing.
 
 ### Install
-Install the APK (versionCode 79), restart SystemUI. If `thunder_skin` was saved as 0 earlier: `settings put system thunder_skin 1`.
+Install the APK (versionCode 82), restart SystemUI. If `thunder_skin` was saved as 0 earlier: `settings put system thunder_skin 1`.
 
 Commit: `fix(shade): skin fills to stock max height, hides stock notifications, frosted glass, single + split layout, drop the old shade block (v75b)`
