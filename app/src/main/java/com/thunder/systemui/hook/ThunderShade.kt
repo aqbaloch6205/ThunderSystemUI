@@ -71,6 +71,10 @@ object ThunderShade {
     private var side = 0 // 0 = pull started in the left half (Notifications), 1 = right half (Quick settings)
     private var downX = 0f
     private var downY = 0f
+    private var armY = 0f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var touchableNow = false
     private var vt: VelocityTracker? = null
     private var lastKey = Long.MIN_VALUE
     private var lastRes = false
@@ -88,6 +92,12 @@ object ThunderShade {
                 val c = root?.context
                 reset()
                 if (c != null) animateTo(c, if (progress > 0.5f) 1f else 0f) else hide()
+            } else if (!tracking && !animating && !touchableNow && progress in 0.02f..0.98f && idle > 1500L) {
+                Log.w(TAG, "watchdog: stuck half open, settling")
+                val c = root?.context
+                if (c != null) animateTo(c, if (progress > 0.5f) 1f else 0f) else hide()
+            } else if (!tracking && !animating && !touchableNow && progress > 0.98f) {
+                applyWindow(touchable = true, alpha = 1f, blur = winBlur) // fully open but the end of the animation was missed
             } else if (!tracking && !animating && progress < 0.02f) {
                 Log.w(TAG, "watchdog: closed but still touchable, hiding")
                 hide()
@@ -156,39 +166,27 @@ object ThunderShade {
     }
 
     private fun handle(ev: MotionEvent, ctx: Context, source: Int, emptyArea: Boolean): Boolean {
+        lastX = ev.rawX
+        lastY = ev.rawY
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 reset()
                 if (shown && progress > 0.99f) return false
-                if (slop == 0f) slop = ViewConfiguration.get(ctx).scaledTouchSlop * 2f
                 pending = true
                 downX = ev.rawX
                 downY = ev.rawY
                 side = if (ev.rawX < ctx.resources.displayMetrics.widthPixels / 2f) 0 else 1
                 vt = VelocityTracker.obtain().also { it.addMovement(ev) }
-                return source == 0
+                return false // v71: the stock panel sees every DOWN and runs its own gates; Thunder starts only when they pass ([arm])
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!pending) return false
                 vt?.addMovement(ev)
-                val dy = ev.rawY - downY
-                val dx = ev.rawX - downX
-                if (!tracking && dy > slop && dy > Math.abs(dx) * 1.5f) {
-                    if (source != 0 && !emptyArea) {
-                        // the touch began on a notification: stock does not pull the shade from there, the list owns this gesture
-                        Log.d(TAG, "pull ignored: started on a notification")
-                        pending = false
-                        return false
-                    }
-                    tracking = true
-                    Log.d(TAG, "pull starts source=$source side=$side")
-                    begin(ctx, side)
-                }
                 if (tracking) {
-                    setProgress((dy / (ctx.resources.displayMetrics.heightPixels * 0.5f)).coerceIn(0f, 1f))
+                    setProgress(((ev.rawY - armY) / (ctx.resources.displayMetrics.heightPixels * 0.5f)).coerceIn(0f, 1f))
                     return true
                 }
-                return source == 0
+                return false
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 val was = tracking
@@ -200,10 +198,24 @@ object ThunderShade {
                     animateTo(ctx, if (open) 1f else 0f)
                 }
                 reset()
-                return was || source == 0
+                return was
             }
         }
-        return pending && (tracking || source == 0)
+        return pending && tracking
+    }
+
+    /**
+     * v71: called by the smali when the stock panel passed ALL of its own gates (empty area, notification, heads-up, keyguard state, slop ...)
+     * and is about to start dragging the shade (`onTrackingStarted`, or `startExpandMotion` with expand = true). Stock does not track
+     * (toggle ON): Thunder takes the pull from this touch point. No gate of our own.
+     */
+    fun arm(ctx: Context) {
+        if (!enabled(ctx) || !pending || tracking) return
+        if (shown && progress > 0.99f) return
+        tracking = true
+        armY = lastY
+        Log.d(TAG, "pull starts (stock gate passed) side=$side")
+        begin(ctx, side)
     }
 
     private fun reset() {
@@ -310,7 +322,7 @@ object ThunderShade {
         blurLevel = 0
         winBlur = 0
         r.render(0f)
-        applyWindow(touchable = true, alpha = 1f, blur = 0)
+        applyWindow(touchable = false, alpha = 1f, blur = 0) // v71: not touchable while it is pulled or animating, only when fully open: a lost UP can never leave a dead screen
         shown = true
         lastEvent = android.os.SystemClock.uptimeMillis()
         handler.removeCallbacks(watchdog)
@@ -335,6 +347,7 @@ object ThunderShade {
         val r = root ?: return
         val lp = r.layoutParams as? WindowManager.LayoutParams ?: return
         val f = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        touchableNow = touchable
         lp.flags = if (touchable) lp.flags and f.inv() else lp.flags or f
         lp.alpha = alpha
         lp.blurBehindRadius = blur
@@ -366,6 +379,7 @@ object ThunderShade {
             if (target > 0f) begin(ctx, side) else return
             if (!shown) return
         }
+        if (touchableNow && target < 1f) applyWindow(touchable = false, alpha = 1f, blur = winBlur)
         val a = ValueAnimator.ofFloat(progress, target)
         a.duration = (320 * Math.abs(target - progress)).toLong().coerceAtLeast(140L)
         a.interpolator = PathInterpolator(0.2f, 0f, 0f, 1f) // emphasized decelerate, like the OEM shade
@@ -374,7 +388,8 @@ object ThunderShade {
             private var cancelled = false
             override fun onAnimationCancel(animation: android.animation.Animator) { cancelled = true }
             override fun onAnimationEnd(animation: android.animation.Animator) {
-                if (!cancelled && target == 0f) hide()
+                if (cancelled) return
+                if (target == 0f) hide() else if (shown) applyWindow(touchable = true, alpha = 1f, blur = winBlur)
             }
         })
         anim = a

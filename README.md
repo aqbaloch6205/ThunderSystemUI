@@ -189,3 +189,11 @@ Replace in the SystemUI smali: `shade/NotificationPanelViewController`, `shade/N
 - Toggle = 0: `ThunderShade.touch` / `open` return at once, and a `ContentObserver` on the setting removes the Thunder window (`teardown`). No touch reaches Thunder and nothing of it is on screen. Toggle back to 1 adds the window again.
 - Watchdog (500 ms): a pull whose stream ended without UP / CANCEL (gesture stolen by the nav gesture / fingerprint overlay) is settled after 1.2 s; a window that is closed but still touchable is hidden. Log tag `ThunderShade`, lines `watchdog: ...`, `teardown: ...`.
 - Commit: `fix(shade): strict touch routing by toggle, steal tracked pull from stock, watchdog against stuck touchable window`
+
+## v71: stock gates decide, Thunder only takes over
+- Thunder has NO pull gate of its own any more (no empty-area check, no slop, no "source" rules). The stock panel runs all of its own gates on every touch (DOWN is never consumed). Where stock would start dragging the shade, `NotificationPanelViewController.onTrackingStarted()` and `-$$Nest$mstartExpandMotion(..., expand = true)` hand over: `ThunderShade.arm(view)` -> bridge op `shadeArm` -> `ThunderShade.arm`, and stock returns without tracking (toggle ON). Toggle OFF: `thunderBlocked` is false, stock runs untouched.
+- From `arm` on, `feed` returns true (stream consumed, stock gets nothing more; intercept path steals it). Pull progress is measured from the touch point at `arm`.
+- `thunderTop` (top 56 dp strip) no longer blocks the status bar's own stream (`mUseExternalTouch`), so status bar pulls reach the stock gates.
+- The Thunder window is NOT touchable while it is pulled / animating, only when fully open (`animateTo(1)` end). A lost UP can no longer leave a dead screen (tap on a notification on the lock screen). Watchdog also settles a half open shade (`watchdog: stuck half open`).
+- Log: `pull starts (stock gate passed) side=N`.
+- Commit: `fix(shade): use stock gates, hand the pull to Thunder at onTrackingStarted, window touchable only when open`
