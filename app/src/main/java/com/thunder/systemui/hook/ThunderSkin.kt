@@ -1,7 +1,28 @@
 package com.thunder.systemui.hook
 
+import android.app.NotificationManager
+import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.PowerManager
+import android.telephony.ServiceState
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
+import android.view.HapticFeedbackConstants
+import android.view.ViewConfiguration
+import com.thunder.systemui.BatteryArt
+import com.thunder.systemui.BatteryCustom
+import com.thunder.systemui.SignalArt
+import com.thunder.systemui.StatusKeys
 import android.database.ContentObserver
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -42,14 +63,17 @@ import java.util.Locale
  * Settings.System: `thunder_skin` (0 / 1, default 1) is the "Thunder shade" switch. `thunder_shade_single` (0 / 1, default 1): 1 = one panel
  * (quick settings on top, notifications below), 0 = split: a pull from the LEFT half opens notifications only, a pull from the RIGHT half opens quick settings only. Both are read live.
  *
- * Stage 1 is the LOOK: header, 8 quick tiles, brightness pill, notification card (skeleton rows). Nothing in it is wired yet.
+ * v75n: the quick tiles and the brightness pill are REAL (see [Live]: Wi-Fi, Bluetooth, mobile data, torch, auto-rotate, airplane, DND, battery saver;
+ * tap = toggle, long press = the matching Settings page), a status row (clock, carrier, airplane / DND / Bluetooth / torch, signal, Wi-Fi, battery, drawn
+ * with the styles picked on the Thunder page) sits on top, and in the split shade the quick settings side fills the whole screen.
+ * Still a look only: the notification card (skeleton rows).
  */
 object ThunderSkin {
     private const val TAG = "ThunderSkin"
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v75m"
+    private const val BUILD = "v75n"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -471,6 +495,266 @@ object ThunderSkin {
         }
     }
 
+    /**
+     * v75n: the live state behind the status row and the quick tiles, and the actions of the tiles. Runs inside SystemUI, so the calls use SystemUI's
+     * own permissions. Receivers / observers are registered while a skin is attached and removed when it goes; the values are also re-read once a
+     * second while the skin is shown. Calls that are hidden / system API go through reflection, so a missing method is a no-op, never a crash.
+     */
+    private object Live {
+        const val WIFI = 0; const val BT = 1; const val DATA = 2; const val TORCH = 3; const val ROTATE = 4
+        const val PLANE = 5; const val DND = 6; const val SAVER = 7
+
+        var wifiOn = false; var wifiConnected = false; var wifiLevel = 0
+        var mobileLevel = 0; var inService = true; var carrier = ""
+        var btOn = false; var dnd = false; var plane = false; var saver = false
+        var torch = false; var rotate = true; var data = false
+        var battery = 100; var charging = false; var fast = false
+
+        private var shown = false
+        private var live = false
+        private var ctx: Context? = null
+        private var torchId: String? = null
+        private val listeners = ArrayList<Runnable>()
+        private val handler = Handler(Looper.getMainLooper())
+        private var lastBright = 0L
+
+        private val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) { refresh(); fire() }
+        }
+        private val observer = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) { refresh(); fire() }
+        }
+        private val torchCb = object : CameraManager.TorchCallback() {
+            override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                if (cameraId == torchId) { torch = enabled; fire() }
+            }
+        }
+        private val tick = object : Runnable {
+            override fun run() {
+                if (shown) { refresh(); fire() }
+                if (live) handler.postDelayed(this, 1000)
+            }
+        }
+
+        fun isOn(i: Int): Boolean = when (i) {
+            WIFI -> wifiOn; BT -> btOn; DATA -> data && !plane; TORCH -> torch; ROTATE -> rotate
+            PLANE -> plane; DND -> dnd; SAVER -> saver; else -> false
+        }
+
+        fun add(c: Context, r: Runnable) {
+            if (!listeners.contains(r)) listeners.add(r)
+            if (live) return
+            val app = c.applicationContext ?: c
+            ctx = app
+            live = true
+            try {
+                val f = IntentFilter()
+                for (a in arrayOf(
+                    WifiManager.WIFI_STATE_CHANGED_ACTION, WifiManager.NETWORK_STATE_CHANGED_ACTION, WifiManager.RSSI_CHANGED_ACTION,
+                    "android.bluetooth.adapter.action.STATE_CHANGED", Intent.ACTION_AIRPLANE_MODE_CHANGED,
+                    NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED, PowerManager.ACTION_POWER_SAVE_MODE_CHANGED,
+                    Intent.ACTION_BATTERY_CHANGED, Intent.ACTION_TIME_TICK, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
+                    "android.intent.action.SIM_STATE_CHANGED", "android.intent.action.SERVICE_STATE"
+                )) f.addAction(a)
+                app.registerReceiver(receiver, f, Context.RECEIVER_NOT_EXPORTED)
+            } catch (t: Throwable) { Log.w(TAG, "live receiver failed", t) }
+            try {
+                val cr = app.contentResolver
+                cr.registerContentObserver(Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION), false, observer)
+                cr.registerContentObserver(Settings.Global.getUriFor("mobile_data"), true, observer)
+                cr.registerContentObserver(Settings.Global.getUriFor(Settings.Global.AIRPLANE_MODE_ON), false, observer)
+            } catch (t: Throwable) { Log.w(TAG, "live observer failed", t) }
+            try {
+                val cam = app.getSystemService(CameraManager::class.java)
+                torchId = cam.cameraIdList.firstOrNull { id ->
+                    val ch = cam.getCameraCharacteristics(id)
+                    ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true && ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                }
+                cam.registerTorchCallback(torchCb, handler)
+            } catch (t: Throwable) { Log.w(TAG, "torch callback failed", t) }
+            refresh()
+            handler.postDelayed(tick, 1000)
+        }
+
+        fun remove(r: Runnable) {
+            listeners.remove(r)
+            if (listeners.isNotEmpty() || !live) return
+            live = false
+            handler.removeCallbacks(tick)
+            val app = ctx ?: return
+            try { app.unregisterReceiver(receiver) } catch (_: Throwable) {}
+            try { app.contentResolver.unregisterContentObserver(observer) } catch (_: Throwable) {}
+            try { app.getSystemService(CameraManager::class.java).unregisterTorchCallback(torchCb) } catch (_: Throwable) {}
+        }
+
+        fun setShown(b: Boolean) {
+            if (shown == b) return
+            shown = b
+            if (b) { refresh(); fire() }
+        }
+
+        private fun fire() { for (r in ArrayList(listeners)) r.run() }
+
+        private fun dataTelephony(c: Context): TelephonyManager? {
+            val tm = c.getSystemService(TelephonyManager::class.java) ?: return null
+            val sub = SubscriptionManager.getDefaultDataSubscriptionId()
+            return if (sub != SubscriptionManager.INVALID_SUBSCRIPTION_ID) tm.createForSubscriptionId(sub) else tm
+        }
+
+        fun refresh() {
+            val c = ctx ?: return
+            try {
+                plane = Settings.Global.getInt(c.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0
+                rotate = Settings.System.getInt(c.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 1) != 0
+            } catch (_: Throwable) {}
+            try {
+                val wm = c.getSystemService(WifiManager::class.java)
+                wifiOn = wm?.isWifiEnabled == true
+                val cm = c.getSystemService(ConnectivityManager::class.java)
+                val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+                wifiConnected = wifiOn && caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                if (wifiConnected && wm != null) {
+                    wifiLevel = wm.calculateSignalLevel(wm.connectionInfo.rssi).coerceIn(0, 4)
+                }
+            } catch (_: Throwable) {}
+            try {
+                val tm = dataTelephony(c)
+                if (tm != null) {
+                    inService = tm.serviceState?.state == ServiceState.STATE_IN_SERVICE
+                    mobileLevel = if (inService) (tm.signalStrength?.level ?: 0).coerceIn(0, 4) else 0
+                    carrier = tm.networkOperatorName ?: ""
+                    data = tm.isDataEnabled
+                }
+            } catch (_: Throwable) {}
+            try { btOn = c.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true } catch (_: Throwable) {}
+            try {
+                val f = c.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
+                dnd = f != NotificationManager.INTERRUPTION_FILTER_ALL && f != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+            } catch (_: Throwable) {}
+            try { saver = c.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true } catch (_: Throwable) {}
+            try {
+                val i = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                if (i != null) {
+                    val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+                    battery = i.getIntExtra(BatteryManager.EXTRA_LEVEL, scale) * 100 / scale
+                    val st = i.getIntExtra(BatteryManager.EXTRA_STATUS, 0)
+                    charging = st == BatteryManager.BATTERY_STATUS_CHARGING || (st == BatteryManager.BATTERY_STATUS_FULL && i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0)
+                    val ua = i.getIntExtra("max_charging_current", 0)
+                    val uv = i.getIntExtra("max_charging_voltage", 0).let { if (it > 0) it else 5_000_000 }
+                    fast = charging && ua / 1000L * (uv / 1000L) >= 15_000_000L
+                }
+            } catch (_: Throwable) {}
+        }
+
+        /** Calls a method by name and argument count (system / hidden API). Returns false when it does not exist or throws. */
+        private fun call(o: Any?, name: String, vararg a: Any): Boolean {
+            if (o == null) return false
+            return try {
+                val m = o.javaClass.methods.firstOrNull { it.name == name && it.parameterTypes.size == a.size } ?: return false
+                m.invoke(o, *a)
+                true
+            } catch (t: Throwable) { Log.w(TAG, "$name failed: ${t.cause ?: t}"); false }
+        }
+
+        /** Tap on a tile: switch it. The shown state is flipped at once, the receivers correct it if the system says otherwise. */
+        fun toggle(i: Int) {
+            val c = ctx ?: return
+            try {
+                when (i) {
+                    WIFI -> { if (call(c.getSystemService(WifiManager::class.java), "setWifiEnabled", !wifiOn)) wifiOn = !wifiOn }
+                    BT -> {
+                        val ad = c.getSystemService(BluetoothManager::class.java)?.adapter
+                        if (call(ad, if (btOn) "disable" else "enable")) btOn = !btOn
+                    }
+                    DATA -> { if (call(dataTelephony(c), "setDataEnabled", !data)) data = !data }
+                    TORCH -> {
+                        val id = torchId
+                        if (id != null) { c.getSystemService(CameraManager::class.java).setTorchMode(id, !torch); torch = !torch }
+                    }
+                    ROTATE -> { Settings.System.putInt(c.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (rotate) 0 else 1); rotate = !rotate }
+                    PLANE -> setAirplane(c, !plane)
+                    DND -> {
+                        c.getSystemService(NotificationManager::class.java)?.setInterruptionFilter(
+                            if (dnd) NotificationManager.INTERRUPTION_FILTER_ALL else NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+                        dnd = !dnd
+                    }
+                    SAVER -> {
+                        val pm = c.getSystemService(PowerManager::class.java)
+                        if (call(pm, "setPowerSaveModeEnabled", !saver)) saver = !saver
+                        else { Settings.Global.putInt(c.contentResolver, "low_power", if (saver) 0 else 1); saver = !saver }
+                    }
+                }
+            } catch (t: Throwable) { Log.w(TAG, "toggle $i failed", t) }
+            fire()
+        }
+
+        private fun setAirplane(c: Context, on: Boolean) {
+            val cm = c.getSystemService(ConnectivityManager::class.java)
+            if (call(cm, "setAirplaneMode", on)) { plane = on; return }
+            Settings.Global.putInt(c.contentResolver, Settings.Global.AIRPLANE_MODE_ON, if (on) 1 else 0)
+            c.sendBroadcast(Intent(Intent.ACTION_AIRPLANE_MODE_CHANGED).putExtra("state", on))
+            plane = on
+        }
+
+        /** Long press on a tile / the gear: the matching Settings page, and the shade closes. */
+        fun open(i: Int) {
+            val a = when (i) {
+                WIFI -> Settings.ACTION_WIFI_SETTINGS
+                BT -> Settings.ACTION_BLUETOOTH_SETTINGS
+                DATA -> Settings.ACTION_NETWORK_OPERATOR_SETTINGS
+                ROTATE -> Settings.ACTION_DISPLAY_SETTINGS
+                PLANE -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+                DND -> "android.settings.ZEN_MODE_SETTINGS"
+                SAVER -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+                else -> return
+            }
+            openAction(a)
+        }
+
+        fun openAction(action: String) {
+            val c = ctx ?: return
+            try {
+                c.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                call(c.getSystemService("statusbar"), "collapsePanels")
+            } catch (t: Throwable) { Log.w(TAG, "open $action failed", t) }
+        }
+
+        // ---- brightness: the slider is perceptual (gamma), the display wants linear (the same curve the stock slider uses) ----
+        private const val R = 0.5f; private const val A = 0.17883277f; private const val B = 0.28466892f; private const val C = 0.55991073f
+
+        fun gammaToLinear(g: Float): Float {
+            val x = g.coerceIn(0f, 1f)
+            val r = if (x <= R) (x / R) * (x / R) else Math.exp(((x - C) / A).toDouble()).toFloat() + B
+            return (r / 12f).coerceIn(0f, 1f)
+        }
+
+        fun linearToGamma(l: Float): Float {
+            val n = (l.coerceIn(0f, 1f)) * 12f
+            return (if (n <= 1f) R * Math.sqrt(n.toDouble()).toFloat() else A * Math.log((n - B).toDouble()).toFloat() + C).coerceIn(0f, 1f)
+        }
+
+        /** The brightness now as a slider position 0..1. */
+        fun brightness(c: Context): Float = try {
+            val v = Settings.System.getInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 160)
+            linearToGamma(v / 255f)
+        } catch (_: Throwable) { 0.5f }
+
+        /** Writes the brightness (slider position 0..1). Moves are limited to one write per 40 ms, [force] (finger up) always writes. */
+        fun setBrightness(g: Float, force: Boolean) {
+            val c = ctx ?: return
+            val now = android.os.SystemClock.uptimeMillis()
+            if (!force && now - lastBright < 40) return
+            lastBright = now
+            val lin = gammaToLinear(g).coerceAtLeast(0.004f)
+            try {
+                val dm = c.getSystemService("display")
+                val m = dm.javaClass.methods.firstOrNull { it.name == "setBrightness" && it.parameterTypes.size == 2 && it.parameterTypes[0] == Int::class.javaPrimitiveType }
+                if (m != null) { m.invoke(dm, 0, lin); return }
+            } catch (t: Throwable) { Log.w(TAG, "display brightness failed: ${t.cause ?: t}") }
+            try { Settings.System.putInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS, Math.round(lin * 255f).coerceIn(1, 255)) } catch (_: Throwable) {}
+        }
+    }
+
     private fun face(medium: Boolean) = Typeface.create(if (medium) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
 
     // ---- the four sections ----
@@ -485,6 +769,7 @@ object ThunderSkin {
         private val b = GlassBox(pal, d, 20f)
         private val day = SimpleDateFormat("EEEE", Locale.getDefault())
         private val date = SimpleDateFormat("d MMMM", Locale.getDefault())
+        private var gearDown = false
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
             val s = 40f * d
             val t = (h - s) / 2f
@@ -500,52 +785,203 @@ object ThunderSkin {
             Glyph.draw(c, Glyph.PENCIL, width - s - 10f * d - s / 2f, height / 2f, 20f * d, ink)
             Glyph.draw(c, Glyph.GEAR, width - s / 2f, height / 2f, 21f * d, ink)
         }
+        /** The gear opens Settings (it is the only live button here, the pencil stays a look). */
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            val s = 40f * d
+            val inGear = e.x >= width - s - 6f * d && e.y >= (height - s) / 2f - 6f * d && e.y <= (height + s) / 2f + 6f * d
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { gearDown = inGear; return inGear }
+                MotionEvent.ACTION_UP -> if (gearDown && inGear) { performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); Live.openAction(Settings.ACTION_SETTINGS) }
+            }
+            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) gearDown = false
+            return gearDown
+        }
     }
 
-    /** 8 quick tiles. Normal: 4 columns of square tiles with the name below. Wide (split shade): 2 columns, icon left, short name right. */
-    private class TilesView(ctx: Context, private val pal: Pal, private val wide: Boolean = false) : View(ctx) {
+    /**
+     * v75n: the status bar items the stock shade header used to show (hidden with the stock content): clock + carrier on the left, on the right
+     * airplane / DND / Bluetooth / torch marks, mobile signal, Wi-Fi and battery, drawn with the signal / Wi-Fi / battery styles picked on the Thunder page.
+     */
+    private class StatusRow(ctx: Context, private val pal: Pal) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
         private val sp = ctx.resources.displayMetrics.scaledDensity
-        private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = (if (wide) 12f else 11f) * sp; typeface = face(false); textAlign = if (wide) Paint.Align.LEFT else Paint.Align.CENTER }
+        private val time = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.text; textSize = 15f * sp; typeface = face(true) }
+        private val carrier = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.sub; textSize = 12f * sp; typeface = face(false) }
+        private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.text }
+        private val icon = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val bat = Paint(Paint.ANTI_ALIAS_FLAG)
+        private fun int(k: String, def: Int) = try { Settings.System.getInt(context.contentResolver, k, def) } catch (_: Throwable) { def }
+
+        override fun onDraw(c: Canvas) {
+            val cy = height / 2f
+            val white = pal.text
+            // ---- right side, drawn from the edge inwards ----
+            var x = width.toFloat()
+            val gap = 7f * d
+            // battery
+            val bStyle = int(StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER).coerceIn(0, BatteryArt.count - 1)
+            val percent = int(StatusKeys.BATTERY_PERCENT, 1) != 0
+            val pin = int(StatusKeys.BATTERY_PIN, 1) != 0
+            try { BatteryArt.custom = BatteryCustom.load(context.contentResolver) } catch (_: Throwable) {}
+            val bw = BatteryArt.width(bStyle, Live.charging, percent, pin, Live.fast) * d
+            val bh = BatteryArt.height * d
+            c.save()
+            c.translate(x - bw, cy - bh / 2f)
+            BatteryArt.draw(c, bStyle, Live.battery, Live.charging, Live.saver, percent, d, white, bat, pin, Live.fast)
+            c.restore()
+            x -= bw + gap
+            val dim = int(StatusKeys.DIM_EMPTY, 1) != 0
+            val iw = SignalArt.BOX_W * d * 1.1f
+            val ih = SignalArt.BOX_H * d * 1.1f
+            // Wi-Fi (only while connected, like stock)
+            if (Live.wifiConnected && !Live.plane) {
+                val st = int(StatusKeys.WIFI_STYLE, SignalArt.THUNDER_WIFI).let { if (it in 0 until SignalArt.count(false)) it else 0 }
+                c.save(); c.translate(x - iw, cy - ih / 2f)
+                SignalArt.draw(c, st, false, Live.wifiLevel, iw, ih, white, dim, icon)
+                c.restore()
+                x -= iw + gap
+            }
+            // mobile signal
+            if (!Live.plane) {
+                val st = int(StatusKeys.SIGNAL_STYLE, SignalArt.THUNDER_SIGNAL).let { if (it in 0 until SignalArt.count(true)) it else 0 }
+                c.save(); c.translate(x - iw, cy - ih / 2f)
+                SignalArt.draw(c, st, true, Live.mobileLevel, iw, ih, white, dim, icon)
+                c.restore()
+                x -= iw + gap
+            }
+            // small marks
+            val g = 15f * d
+            fun mark(id: Int) { Glyph.draw(c, id, x - g / 2f, cy, g, ink); x -= g + gap }
+            if (Live.plane) mark(Glyph.PLANE)
+            if (Live.dnd) mark(Glyph.MOON)
+            if (Live.btOn) mark(Glyph.BT)
+            if (Live.torch) mark(Glyph.TORCH)
+            // ---- left side: clock + carrier ----
+            val fmt = SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm", Locale.getDefault())
+            val t = fmt.format(Date())
+            c.drawText(t, 0f, cy + time.textSize * 0.35f, time)
+            val cx = time.measureText(t) + 10f * d
+            val room = x - cx - 4f * d
+            val name = Live.carrier
+            if (name.isNotEmpty() && room > 30f * d) {
+                val shown = if (carrier.measureText(name) <= room) name else {
+                    var n = name.length
+                    while (n > 1 && carrier.measureText(name, 0, n) + carrier.measureText("…") > room) n--
+                    if (n <= 1) "" else name.substring(0, n) + "…"
+                }
+                if (shown.isNotEmpty()) c.drawText(shown, cx, cy + carrier.textSize * 0.35f, carrier)
+            }
+        }
+    }
+
+    /**
+     * 8 quick tiles, live and tappable (tap = switch, long press = its Settings page).
+     * Normal: 4 columns of square tiles with the name below. [setFull] (the split shade's quick settings side): 2 columns, the rows share the
+     * height they are given, icon + name + On / Off in each tile.
+     */
+    private class TilesView(ctx: Context, private val pal: Pal) : View(ctx) {
+        private val d = ctx.resources.displayMetrics.density
+        private val sp = ctx.resources.displayMetrics.scaledDensity
+        private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f * sp; typeface = face(false); textAlign = Paint.Align.CENTER }
+        private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 14f * sp; typeface = face(true); textAlign = Paint.Align.LEFT }
+        private val state = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f * sp; typeface = face(false); textAlign = Paint.Align.LEFT }
         private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
         private val names = arrayOf("Wi-Fi", "Bluetooth", "Mobile data", "Torch", "Auto-rotate", "Airplane", "Do not disturb", "Battery saver")
         private val short = arrayOf("Wi-Fi", "Bluetooth", "Data", "Torch", "Rotate", "Airplane", "DND", "Saver")
         private val icons = intArrayOf(Glyph.WIFI, Glyph.BT, Glyph.DATA, Glyph.TORCH, Glyph.ROTATE, Glyph.PLANE, Glyph.MOON, Glyph.SAVER)
-        private val on = booleanArrayOf(true, true, true, false, true, false, false, false)
-        private val boxes = Array(8) { GlassBox(pal, d, if (wide) 18f else 22f) }
-        private val cols = if (wide) 2 else 4
-        private val gap = (if (wide) 10f else 12f) * d
-        private val labelH = if (wide) 0f else 26f * d
+        private val boxes = Array(8) { GlassBox(pal, d, 22f) }
+        private var full = false
+        private val cols get() = if (full) 2 else 4
+        private val gap get() = (if (full) 10f else 12f) * d
+        private val labelH get() = if (full) 0f else 26f * d
         private var tile = 0f
-        private val tileH get() = if (wide) 54f * d else tile
+        private var tileH = 0f
+        private var pressed = -1
+        private var down = -1
+        private var longFired = false
+        private var downX = 0f
+        private var downY = 0f
+        private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+        private val longPress = Runnable {
+            if (down >= 0) { longFired = true; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); Live.open(down); pressed = -1; invalidate() }
+        }
+
+        fun setFull(f: Boolean) {
+            if (full == f) return
+            full = f
+            requestLayout(); invalidate()
+        }
 
         override fun onMeasure(wSpec: Int, hSpec: Int) {
             val w = MeasureSpec.getSize(wSpec)
             tile = (w - (cols - 1) * gap) / cols
             val rows = 8 / cols
+            if (full) {
+                val avail = if (MeasureSpec.getMode(hSpec) == MeasureSpec.UNSPECIFIED) 4 * 80f * d else MeasureSpec.getSize(hSpec).toFloat()
+                tileH = ((avail - (rows - 1) * gap) / rows).coerceIn(56f * d, 150f * d)
+            } else tileH = tile
             setMeasuredDimension(w, (rows * tileH + rows * labelH + (rows - 1) * gap).toInt())
         }
         private fun x(i: Int) = (i % cols) * (tile + gap)
         private fun y(i: Int) = (i / cols) * (tileH + labelH + gap)
-        override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-            for (i in 0 until 8) boxes[i].layout(x(i), y(i), x(i) + tile, y(i) + tileH)
+        override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = relayout()
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) { relayout() }
+        private fun relayout() { for (i in 0 until 8) boxes[i].layout(x(i), y(i), x(i) + tile, y(i) + tileH) }
+
+        private fun hit(px: Float, py: Float): Int {
+            for (i in 0 until 8) if (px >= x(i) && px <= x(i) + tile && py >= y(i) && py <= y(i) + tileH + labelH) return i
+            return -1
         }
+
         override fun onDraw(c: Canvas) {
             for (i in 0 until 8) {
                 val x = x(i); val y = y(i)
-                boxes[i].color = if (on[i]) pal.glassOn else pal.glass
+                val on = Live.isOn(i)
+                boxes[i].color = if (on) pal.glassOn else if (i == pressed) 0x45FFFFFF else pal.glass
                 boxes[i].draw(c)
-                ink.color = if (on[i]) 0xFFFFFFFF.toInt() else pal.text
-                label.color = if (on[i]) 0xFFFFFFFF.toInt() else pal.sub
-                if (wide) {
-                    Glyph.draw(c, icons[i], x + 28f * d, y + tileH / 2f, 22f * d, ink)
-                    c.drawText(short[i], x + 50f * d, y + tileH / 2f + 4.5f * d, label)
+                ink.color = if (on) 0xFFFFFFFF.toInt() else pal.text
+                if (full) {
+                    Glyph.draw(c, icons[i], x + 30f * d, y + tileH / 2f, 24f * d, ink)
+                    val tx = x + 56f * d
+                    val room = tile - 56f * d - 8f * d
+                    big.color = if (on) 0xFFFFFFFF.toInt() else pal.text
+                    state.color = if (on) 0xCCFFFFFF.toInt() else pal.sub
+                    val nm = if (big.measureText(names[i]) <= room) names[i] else short[i]
+                    c.drawText(nm, tx, y + tileH / 2f - 2f * d, big)
+                    c.drawText(if (on) "On" else "Off", tx, y + tileH / 2f + 16f * d, state)
                 } else {
+                    label.color = if (on) pal.text else pal.sub
                     Glyph.draw(c, icons[i], x + tile / 2f, y + tile / 2f, tile * 0.42f, ink)
-                    label.color = if (on[i]) pal.text else pal.sub
                     c.drawText(names[i], x + tile / 2f, y + tile + 16f * d, label)
                 }
             }
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    down = hit(e.x, e.y); longFired = false; downX = e.x; downY = e.y
+                    if (down < 0) return false
+                    pressed = down; invalidate()
+                    postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (down >= 0 && (Math.abs(e.x - downX) > slop || Math.abs(e.y - downY) > slop)) {
+                        removeCallbacks(longPress); down = -1; pressed = -1; invalidate()
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    removeCallbacks(longPress)
+                    if (down >= 0 && !longFired) {
+                        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        Live.toggle(down)
+                    }
+                    down = -1; pressed = -1; invalidate()
+                }
+                MotionEvent.ACTION_CANCEL -> { removeCallbacks(longPress); down = -1; pressed = -1; invalidate() }
+            }
+            return down >= 0 || e.actionMasked == MotionEvent.ACTION_UP
         }
     }
 
@@ -556,12 +992,9 @@ object ThunderSkin {
         private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
         private val rect = RectF()
         private var value = 0.62f
-        init {
-            try {
-                val v = Settings.System.getInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 160)
-                value = (v / 255f).coerceIn(0.04f, 1f)
-            } catch (_: Throwable) {}
-        }
+        init { reload() }
+        /** Reads the real brightness (the slider is a perceptual position, see [Live.brightness]). */
+        fun reload() { value = Live.brightness(context).coerceIn(0.04f, 1f); invalidate() }
         override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (56f * d).toInt())
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = box.layout(0f, 0f, w.toFloat(), h.toFloat())
         override fun onDraw(c: Canvas) {
@@ -585,7 +1018,8 @@ object ThunderSkin {
             }
             value = ((e.x - height / 2f) / (width - height)).coerceIn(0.04f, 1f)
             invalidate()
-            return true // stage 1: look only, the value is not written to the system yet
+            if (e.actionMasked != MotionEvent.ACTION_CANCEL) Live.setBrightness(value, e.actionMasked == MotionEvent.ACTION_UP)
+            return true
         }
     }
 
@@ -654,7 +1088,11 @@ object ThunderSkin {
         private val content = LinearLayout(ctx)
         private val parts = ArrayList<View>()
         private val qs = LinearLayout(ctx)
+        private val tiles = TilesView(ctx, pal)
+        private val slider = SliderView(ctx, pal)
+        private val statusRow = StatusRow(ctx, pal)
         private val notif = NotifCard(ctx, pal)
+        private val liveRedraw = Runnable { statusRow.invalidate(); tiles.invalidate() }
 
         init {
             tag = "thunder_skin"
@@ -670,16 +1108,18 @@ object ThunderSkin {
             val sb = if (sbId > 0) ctx.resources.getDimensionPixelSize(sbId) else (28 * d).toInt()
             val side = (18 * d).toInt()
             content.orientation = LinearLayout.VERTICAL
-            content.setPadding(side, sb + (6 * d).toInt(), side, (28 * d).toInt())
+            content.setPadding(side, 0, side, (28 * d).toInt())
             sheet.addView(content, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             fun add(v: View, h: Int, top: Float) {
                 parts.add(v)
                 content.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h).apply { topMargin = (top * d).toInt() })
             }
-            add(HeaderView(ctx, pal), (56 * d).toInt(), 0f)
+            // the stock status bar height: the status row takes exactly that, so the clock sits where the stock one does
+            add(statusRow, maxOf(sb, (24 * d).toInt()), 0f)
+            add(HeaderView(ctx, pal), (56 * d).toInt(), 6f)
             qs.orientation = LinearLayout.VERTICAL
-            qs.addView(TilesView(ctx, pal), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            qs.addView(SliderView(ctx, pal), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (6 * d).toInt() })
+            qs.addView(tiles, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            qs.addView(slider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
             parts.add(qs)
             content.addView(qs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
             parts.add(notif)
@@ -696,12 +1136,34 @@ object ThunderSkin {
             val notifOnly = !single && side == 0
             qs.visibility = if (notifOnly) View.GONE else View.VISIBLE
             notif.visibility = if (qsOnly) View.GONE else View.VISIBLE
-            val lp = sheet.layoutParams
-            val want = if (qsOnly) ViewGroup.LayoutParams.WRAP_CONTENT else ViewGroup.LayoutParams.MATCH_PARENT
-            if (lp.height != want) { lp.height = want; sheet.layoutParams = lp }
-            val clp = content.layoutParams
-            if (clp.height != want) { clp.height = want; content.layoutParams = clp }
+            // v75n: the quick settings side of the split shade fills the whole screen: the tiles take every pixel the header and the slider leave
+            tiles.setFull(qsOnly)
+            val qlp = qs.layoutParams as LinearLayout.LayoutParams
+            val tlp = tiles.layoutParams as LinearLayout.LayoutParams
+            val wantH = if (qsOnly) 0 else ViewGroup.LayoutParams.WRAP_CONTENT
+            val wantW = if (qsOnly) 1f else 0f
+            if (qlp.height != wantH || qlp.weight != wantW) { qlp.height = wantH; qlp.weight = wantW; qs.layoutParams = qlp }
+            if (tlp.height != wantH || tlp.weight != wantW) { tlp.height = wantH; tlp.weight = wantW; tiles.layoutParams = tlp }
+            slider.reload()
+            Live.refresh()
             requestLayout()
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            Live.add(context, liveRedraw)
+            Live.setShown(visibility == View.VISIBLE)
+        }
+
+        override fun onDetachedFromWindow() {
+            Live.setShown(false)
+            Live.remove(liveRedraw)
+            super.onDetachedFromWindow()
+        }
+
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            if (changedView === this) Live.setShown(visibility == View.VISIBLE)
         }
 
         override fun onConfigurationChanged(newConfig: Configuration?) {

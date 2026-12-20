@@ -133,6 +133,14 @@ The old `thunder_shade_block` is not read any more (smali helpers are pass-throu
 - Look: frosted dark glass in every theme (a smoky tint over the stock window blur, never a white sheet).
 - Any failure (bridge missing, exception) = skin off = stock look. Logs: `adb logcat -s ThunderSkin` (`skin added to ... single=..`, `skin on=true/false`).
 
+### v75n (app only, smali unchanged, versionCode 88)
+- **Split shade: quick settings fill the whole screen.** A pull from the right half (or an open by command to quick settings) now gives a full height sheet: 2 columns x 4 rows of big tiles (icon, name, On / Off) that share every pixel between the header and the brightness pill (`TilesView.setFull`, row height 56..150 dp).
+- **Real tiles** (`ThunderSkin.Live`): Wi-Fi, Bluetooth, Mobile data, Torch, Auto-rotate, Airplane, Do not disturb, Battery saver. Tap = switch, long press = the matching Settings page (and the shade closes). States follow the system live (receivers + observers while the skin is attached, plus a 1 s refresh while it is shown). Hidden / system calls (`setWifiEnabled`, `setDataEnabled`, `setPowerSaveModeEnabled`, `setAirplaneMode`, `collapsePanels`) go through reflection: a missing method is a no-op, never a crash.
+- **Brightness pill writes the real brightness** (perceptual gamma curve -> `DisplayManager.setBrightness`, fallback `Settings.System.screen_brightness`), re-read every time the shade opens.
+- **Status row** on top of the shade (the stock shade header is hidden with the stock content): clock + carrier, airplane / DND / Bluetooth / torch marks, mobile signal, Wi-Fi (while connected) and battery, drawn with the styles picked on the Thunder page (`thunder_sb_signal_style`, `thunder_sb_wifi_style`, `thunder_sb_battery_*`, `thunder_sb_dim_empty`).
+- The gear in the header opens Settings.
+- Install: APK versionCode 88, then restart SystemUI. Log tag `ThunderSkin`, build tag `v75n`. Not compiled here (no Android SDK in the sandbox): the Kotlin parses, CI will do the real build.
+
 ### Not done yet
 Tiles, brightness and notification rows are still a look only (skeleton rows, the pill moves but does not write brightness). Next: real tiles, real notifications, lock screen pull.
 
