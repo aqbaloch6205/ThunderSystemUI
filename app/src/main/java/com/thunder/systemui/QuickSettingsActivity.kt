@@ -82,7 +82,7 @@ class QuickSettingsActivity : Activity() {
 
         col.addView(toggleCard(
             "Single shade",
-            "On: one panel, quick settings on top and notifications below. Off: split, notifications on the left and quick settings on the right.",
+            "On: one panel, quick settings on top and notifications below. Off: split, a pull from the left half opens only notifications, a pull from the right half opens only quick settings.",
             StatusKeys.int(contentResolver, StatusKeys.SHADE_SINGLE, 1) != 0,
             StatusKeys.SHADE_SINGLE
         ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })

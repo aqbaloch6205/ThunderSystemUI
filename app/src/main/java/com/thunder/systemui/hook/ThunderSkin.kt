@@ -40,7 +40,7 @@ import java.util.Locale
  * (heads-up and the lock screen stay stock). Any failure = skin off = stock look. Log tag: ThunderSkin.
  *
  * Settings.System: `thunder_skin` (0 / 1, default 1) is the "Thunder shade" switch. `thunder_shade_single` (0 / 1, default 1): 1 = one panel
- * (quick settings on top, notifications below), 0 = split (notifications left, quick settings right). Both are read live.
+ * (quick settings on top, notifications below), 0 = split: a pull from the LEFT half opens notifications only, a pull from the RIGHT half opens quick settings only. Both are read live.
  *
  * Stage 1 is the LOOK: header, 8 quick tiles, brightness pill, notification card (skeleton rows). Nothing in it is wired yet.
  */
@@ -60,7 +60,7 @@ object ThunderSkin {
     private val handler = Handler(Looper.getMainLooper())
 
     /** Called on every stock expansion step. Returns true = the skin is on (the smali then hides the stock children). */
-    fun update(panel: View, expandedHeight: Float, barState: Int, maxDistance: Int): Boolean {
+    fun update(panel: View, expandedHeight: Float, barState: Int, maxDistance: Int, mode: Int, downX: Float): Boolean {
         val ctx = panel.context
         if (!observing) observe(ctx)
         val group = panel as? ViewGroup ?: return false
@@ -101,7 +101,14 @@ object ThunderSkin {
         }
         if (s.visibility != View.VISIBLE) s.visibility = View.VISIBLE
         if (group.getChildAt(group.childCount - 1) !== s) s.bringToFront()
-        if (!lastOn) applyOn(group, true)
+        if (!lastOn) {
+            // split shade: the side the pull came from decides (left = notifications only, right = quick settings only);
+            // an open by command (launcher swipe, tap) says it itself: mode 0 = notifications, 1 = quick settings
+            val side = if (mode >= 0) mode else if (downX > group.resources.displayMetrics.widthPixels / 2f) 1 else 0
+            Log.i(TAG, "open side=$side mode=$mode downX=$downX single=$singleCache")
+            s.setSide(side)
+            applyOn(group, true)
+        }
         s.setExpansion(f)
         return true
     }
@@ -132,6 +139,7 @@ object ThunderSkin {
         if (v.transitionAlpha != 0f) {
             v.transitionAlpha = 0f
             muted.add(WeakReference(v))
+            Log.d(TAG, "muted ${v.javaClass.simpleName} id=${try { if ((v.id ushr 24) != 0) v.resources.getResourceEntryName(v.id) else v.id } catch (_: Throwable) { v.id }}")
         }
     }
 
@@ -152,10 +160,12 @@ object ThunderSkin {
 
     private fun isStockContent(v: View): Boolean {
         if (v.javaClass.name.endsWith("NotificationStackScrollLayout")) return true
-        if (v.id == View.NO_ID) return false
+        // only real resource ids (package byte != 0): generated ids make the resource lookup log "Invalid resource ID"
+        if (v.id == View.NO_ID || (v.id ushr 24) == 0) return false
         return try {
             when (v.resources.getResourceEntryName(v.id)) {
-                "notification_stack_scroller", "qs_frame" -> true
+                // scrim_notifications is the faint rounded stock panel behind the notifications
+                "notification_stack_scroller", "qs_frame", "scrim_notifications" -> true
                 else -> false
             }
         } catch (_: Throwable) { false }
@@ -329,7 +339,7 @@ object ThunderSkin {
     }
 
     /** 8 quick tiles. Normal: 4 columns of square tiles with the name below. Wide (split shade): 2 columns, icon left, short name right. */
-    private class TilesView(ctx: Context, private val pal: Pal, private val wide: Boolean) : View(ctx) {
+    private class TilesView(ctx: Context, private val pal: Pal, private val wide: Boolean = false) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
         private val sp = ctx.resources.displayMetrics.scaledDensity
         private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = (if (wide) 12f else 11f) * sp; typeface = face(false); textAlign = if (wide) Paint.Align.LEFT else Paint.Align.CENTER }
@@ -479,6 +489,8 @@ object ThunderSkin {
         }
         private val content = LinearLayout(ctx)
         private val parts = ArrayList<View>()
+        private val qs = LinearLayout(ctx)
+        private val notif = NotifCard(ctx, pal)
 
         init {
             tag = "thunder_skin"
@@ -496,27 +508,31 @@ object ThunderSkin {
                 content.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h).apply { topMargin = (top * d).toInt() })
             }
             add(HeaderView(ctx, pal), (56 * d).toInt(), 0f)
-            if (single) {
-                // single shade: quick settings on top, notifications below
-                add(TilesView(ctx, pal, false), ViewGroup.LayoutParams.WRAP_CONTENT, 10f)
-                add(SliderView(ctx, pal), ViewGroup.LayoutParams.WRAP_CONTENT, 6f)
-                val n = NotifCard(ctx, pal)
-                parts.add(n)
-                content.addView(n, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = (16 * d).toInt() })
-            } else {
-                // split shade: notifications on the left, quick settings on the right
-                val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-                val right = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-                right.addView(TilesView(ctx, pal, true), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                right.addView(SliderView(ctx, pal), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
-                val n = NotifCard(ctx, pal)
-                row.addView(n, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-                row.addView(right, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { leftMargin = (12 * d).toInt() })
-                parts.add(right)
-                parts.add(n)
-                content.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = (14 * d).toInt() })
-            }
+            qs.orientation = LinearLayout.VERTICAL
+            qs.addView(TilesView(ctx, pal), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            qs.addView(SliderView(ctx, pal), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (6 * d).toInt() })
+            parts.add(qs)
+            content.addView(qs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
+            parts.add(notif)
+            content.addView(notif, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = (16 * d).toInt() })
             setExpansion(0f)
+        }
+
+        /**
+         * Single shade: quick settings on top, notifications below (side is ignored).
+         * Split shade: side 0 = notifications only (the sheet fills the screen), side 1 = quick settings only (the sheet is only as tall as the tiles).
+         */
+        fun setSide(side: Int) {
+            val qsOnly = !single && side == 1
+            val notifOnly = !single && side == 0
+            qs.visibility = if (notifOnly) View.GONE else View.VISIBLE
+            notif.visibility = if (qsOnly) View.GONE else View.VISIBLE
+            val lp = sheet.layoutParams
+            val want = if (qsOnly) ViewGroup.LayoutParams.WRAP_CONTENT else ViewGroup.LayoutParams.MATCH_PARENT
+            if (lp.height != want) { lp.height = want; sheet.layoutParams = lp }
+            val clp = content.layoutParams
+            if (clp.height != want) { clp.height = want; content.layoutParams = clp }
+            requestLayout()
         }
 
         override fun onConfigurationChanged(newConfig: Configuration?) {
@@ -538,6 +554,9 @@ object ThunderSkin {
             }
         }
 
-        override fun onTouchEvent(e: MotionEvent): Boolean = true
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) Log.d(TAG, "skin touch x=${e.rawX.toInt()} y=${e.rawY.toInt()}")
+            return true
+        }
     }
 }

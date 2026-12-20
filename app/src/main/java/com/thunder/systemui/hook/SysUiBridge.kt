@@ -25,7 +25,7 @@ import java.util.function.Function
  *  - `"win", controller`: the status bar window controller, so a changed height can be applied without a restart.
  *  - `"barh", context, px`: the status bar window height in px, with the extra height of the Layout tab added.
  *  - `"bar", view`: the status bar view (home or lock screen), whose two halves get the size / position of BarLayout.
- *  - `"skinUpdate", panelView, expandedHeightPx (Float), barState (Int), maxPanelDistancePx (Int, v75b, optional)`: the stock shade moved; returns Boolean true = the Thunder skin is on
+ *  - `"skinUpdate", panelView, expandedHeightPx (Float), barState (Int), maxPanelDistancePx (Int), mode (Int, v75c: -1 touch, 0 notifications, 1 quick settings), downX (Float)`: the stock shade moved; returns Boolean true = the Thunder skin is on
  *    (stock children not drawn). See [ThunderSkin]. (The old shade ops shadeTouch / shadeArm / shadeOpen / shadeClose are gone.)
  * Returning null (or throwing) always means "stock": the smali falls back to the ROM's own ThemeIconController.
  */
@@ -51,7 +51,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
                 val ctx = a[1] as Context
                 (a[2] as Int) + com.thunder.systemui.BarLayout.extraPx(ctx)
             }
-            "skinUpdate" -> ThunderSkin.update(a[1] as android.view.View, a[2] as Float, a[3] as Int, (a.getOrNull(4) as? Int) ?: 0)
+            "skinUpdate" -> ThunderSkin.update(a[1] as android.view.View, a[2] as Float, a[3] as Int, (a.getOrNull(4) as? Int) ?: 0, (a.getOrNull(5) as? Int) ?: -1, (a.getOrNull(6) as? Float) ?: 0f)
             "stacked" -> { StackedIconView.install(a[1] as android.view.View); null }
             else -> null
         }

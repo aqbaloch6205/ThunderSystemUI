@@ -117,7 +117,7 @@ smali `shade/ThunderSkin.smali` (hook + loader).
 | Key (Settings.System) | Meaning |
 |---|---|
 | `thunder_skin` | 0 / 1, default 1: the "Thunder shade" switch (page: System UI list, Quick settings). 1 = glass skin, 0 = stock look. Live. |
-| `thunder_shade_single` | 0 / 1, default 1: 1 = single shade (header, 8 tiles, brightness pill, notifications card below), 0 = split (notifications card left, tiles + brightness right). Live, the skin is rebuilt. |
+| `thunder_shade_single` | 0 / 1, default 1: 1 = single shade (header, 8 tiles, brightness pill, notifications card below), 0 = split: a pull from the left half opens notifications only, a pull from the right half quick settings only (an open by command: expandToNotifications = notifications, expandToQs = quick settings). Live, the skin is rebuilt. |
 
 The old `thunder_shade_block` is not read any more (smali helpers are pass-through), a value saved earlier does nothing.
 
@@ -137,12 +137,14 @@ The old `thunder_shade_block` is not read any more (smali helpers are pass-throu
 Tiles, brightness and notification rows are still a look only (skeleton rows, the pill moves but does not write brightness). Next: real tiles, real notifications, lock screen pull.
 
 ### Smali files (SystemUI)
+(v75c) the smali now also records where a touch went down (`ThunderSkin.down`, called at the start of `TouchHandler.onInterceptTouchEvent` / `onTouchEvent`) and how a command opened the shade (`ThunderSkin.mode`, in `expandToNotifications` / `expandToQs`); the skin picks the side when it turns on. The stock `scrim_notifications` (the faint rounded panel behind) is hidden too while the skin is on. Log: `open side=..`, `muted <class> id=..`, `skin touch x= y=`.
+
 Replace: `shade/NotificationPanelViewController`, `shade/NotificationPanelViewController$TouchHandler`, `statusbar/LockscreenShadeTransitionController`, `shade/ThunderSkin`.
 `shade/NotificationPanelView` (drawChild) and `statusbar/phone/StatusBarKeyguardViewManager` are unchanged since v73. **Delete `shade/ThunderShade.smali`.**
 `thunderBlocked / thunderFilter / thunderForce / thunderTop` in NPVC and `thunderBlocked` in LockscreenShadeTransitionController are pass-through stubs: stock
 `TouchHandler` and the lock screen code still call them, they do nothing.
 
 ### Install
-Install the APK (versionCode 76), restart SystemUI. If `thunder_skin` was saved as 0 earlier: `settings put system thunder_skin 1`.
+Install the APK (versionCode 77), restart SystemUI. If `thunder_skin` was saved as 0 earlier: `settings put system thunder_skin 1`.
 
 Commit: `fix(shade): skin fills to stock max height, hides stock notifications, frosted glass, single + split layout, drop the old shade block (v75b)`
