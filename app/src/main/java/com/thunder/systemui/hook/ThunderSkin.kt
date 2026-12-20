@@ -49,7 +49,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v75l"
+    private const val BUILD = "v75m"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -99,14 +99,18 @@ object ThunderSkin {
         val full = if (maxDistance > 0) maxDistance.toFloat() else group.height.toFloat()
         val f = if (full > 0f) (expandedHeight / full).coerceIn(0f, 1f) else 0f
         lastBar = barState
-        if (barState == 0) dragF = 0f
-        // v75j: on the lock screen (KEYGUARD) the stock panel is always "fully open", so the pull is measured by the lock screen drag instead
-        val ff = if (barState == 1) dragF else f
+        panelF = f
+        if (barState == 0) { dragF = 0f; qsF = 0f }
+        // v75j/m: on the lock screen (KEYGUARD) the stock panel is always "fully open", so the pull is measured by the lock screen drag
+        // or by the stock quick settings expansion (status bar pull), whichever is further
+        val ff = if (barState == 1) maxOf(dragF, qsF) else f
         return present(group, s, ff, mode, downX)
     }
 
     private var lastBar = 0
     private var dragF = 0f
+    private var qsF = 0f
+    private var panelF = 0f
     private var lastDownX = 0f
 
     /** The skin on / off + expansion for one step. Shared by the stock panel steps ([update]) and the lock screen drag ([drag]). */
@@ -150,7 +154,7 @@ object ThunderSkin {
             if (f <= MIN_OPEN && wasOn) Log.d(TAG, "drag reset kept skin on, state=$state")
             return lastOn
         }
-        val r = present(group, s, f, -1, lastDownX)
+        val r = present(group, s, maxOf(f, qsF), -1, lastDownX)
         if (wasOn && !r) Log.d(TAG, "drag off: keyguard pull ended, f=$f state=$state")
         return r
     }
@@ -170,9 +174,27 @@ object ThunderSkin {
         Log.d(TAG, "state $before -> $state skinOn=$lastOn dragF=$dragF")
         return when (state) {
             2 -> if (lastOn) true else present(group, s, 1f, -1, lastDownX)
-            1 -> if (dragF > MIN_OPEN) lastOn else present(group, s, 0f, -1, lastDownX)
+            1 -> if (dragF > MIN_OPEN || qsF > MIN_OPEN) lastOn else present(group, s, 0f, -1, lastDownX)
             else -> lastOn
         }
+    }
+
+    /**
+     * v75m: called by smali `QuickSettingsControllerImpl.updateExpansion` with the stock quick settings expansion (0..1), the bar state and the
+     * expanded flag. A status bar pull on the lock screen opens the stock QS through this path only (the log showed no drag and no state change),
+     * so this is what turns the skin on there. Home (bar state SHADE) stays with [update]. Returns true = skin on.
+     */
+    fun qs(frac: Float, bar: Int, expanded: Boolean): Boolean {
+        val before = qsF
+        qsF = if (expanded) maxOf(frac, 0.1f) else frac
+        lastBar = bar
+        if (!enabledCache) return false
+        val s = skin ?: return lastOn
+        val group = s.parent as? ViewGroup ?: return lastOn
+        if (bar == 0) { qsF = 0f; return lastOn }
+        if ((before <= MIN_OPEN) != (qsF <= MIN_OPEN)) Log.d(TAG, "qs bar=$bar frac=$frac expanded=$expanded qsF=$qsF skinOn=$lastOn")
+        val ff = maxOf(qsF, dragF, if (bar == 2) panelF else 0f)
+        return present(group, s, ff, -1, lastDownX)
     }
 
     private var gated = false

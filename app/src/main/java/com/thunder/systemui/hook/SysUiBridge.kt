@@ -54,6 +54,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             }
             "skinUpdate" -> ThunderSkin.update(a[1] as android.view.View, a[2] as Float, a[3] as Int, (a.getOrNull(4) as? Int) ?: 0, (a.getOrNull(5) as? Int) ?: -1, (a.getOrNull(6) as? Float) ?: 0f)
             "skinDrag" -> ThunderSkin.drag(a[1] as Float, (a.getOrNull(2) as? Int) ?: 1)
+            "skinQs" -> ThunderSkin.qs(a[1] as Float, a[2] as Int, a[3] as Boolean)
             "skinState" -> ThunderSkin.state(a[1] as Int)
             "skinRoute" -> ThunderSkin.route(a[1] as android.view.View, a[2] as android.view.MotionEvent)
             "stacked" -> { StackedIconView.install(a[1] as android.view.View); null }
