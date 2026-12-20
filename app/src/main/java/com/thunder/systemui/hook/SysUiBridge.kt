@@ -27,7 +27,7 @@ import java.util.function.Function
  *  - `"bar", view`: the status bar view (home or lock screen), whose two halves get the size / position of BarLayout.
  *  - `"shadeTouch", motionEvent, context, source, touchStartedInEmptyArea`: touches of a stock view that would have pulled the stock shade (source 0 status bar, 1 shade window
  *    intercept, 2 panel touch handler); returns Boolean true = the stock view must ignore the event. See [ThunderShade].
- *  - `"shadeArm", context`: the stock panel passed all its gates and would now drag the shade: Thunder starts the pull (v71).
+ *  - `"shadeArm", context`: the stock panel passed all its gates and would now drag the shade: Thunder starts the pull and returns true; false (upward drag) leaves it to stock (v73).
  *  - `"shadeOpen", context, mode`: open the Thunder shade (status bar tap, launcher swipe, expand commands); mode 0 notifications, 1 quick settings (split shade: the pulled side decides, left = notifications, right = quick settings).
  *  - `"shadeClose", animate`: close it.
  * Returning null (or throwing) always means "stock": the smali falls back to the ROM's own ThemeIconController.
@@ -57,7 +57,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
                 (a[2] as Int) + com.thunder.systemui.BarLayout.extraPx(ctx)
             }
             "shadeTouch" -> ThunderShade.touch(a[1] as android.view.MotionEvent, a[2] as Context, a[3] as Int, (a.getOrNull(4) as? Boolean) ?: true)
-            "shadeArm" -> { ThunderShade.arm(a[1] as Context); null }
+            "shadeArm" -> ThunderShade.arm(a[1] as Context)
             "shadeOpen" -> { ThunderShade.open(a[1] as Context, a[2] as Int); null }
             "shadeClose" -> { ThunderShade.close(a[1] as Boolean); null }
             "stacked" -> { StackedIconView.install(a[1] as android.view.View); null }

@@ -202,3 +202,7 @@ Replace in the SystemUI smali: `shade/NotificationPanelViewController`, `shade/N
 - No behaviour change vs v71. `prepare` logs `build v72 ...` (proves which app build runs), every DOWN/UP/CANCEL fed to Thunder (`touch src=.. act=..`), `begin`, `release vy=.. progress=.. open=..`, `animation end`.
 - Home: the launcher's StatusBarController takes the status bar swipe and forwards it to SystemUI (source 0).
 - Commit: `chore(shade): v72 diagnosis logs (build marker, touch, release, animation end)`
+
+## v73: only downward drags are pulls
+- v72 log: home opens now. But on the lock screen a swipe UP (unlock, DOWN at y 1400-2450) passed the stock gate, `onTrackingStarted` was handed to Thunder and the swipe was stolen (`pull starts` + CANCEL). `ThunderShade.arm` now returns a Boolean: false for an upward drag (`lastY <= downY`), then the smali lets the stock panel track it as before (unlock / collapse). True = Thunder took it, stock returns early.
+- Commit: `fix(shade): hand only downward drags to Thunder, upward swipe (unlock) stays with stock`

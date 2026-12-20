@@ -113,7 +113,7 @@ object ThunderShade {
     fun prepare(ctx: Context) {
         try {
             if (wm == null) wm = ctx.getSystemService(WindowManager::class.java)
-            Log.i(TAG, "build v72 (stock gates + arm) prepare")
+            Log.i(TAG, "build v73 (stock gates + arm, downward only) prepare")
             if (observer == null) {
                 val o = object : ContentObserver(handler) {
                     override fun onChange(selfChange: Boolean) {
@@ -214,13 +214,21 @@ object ThunderShade {
      * and is about to start dragging the shade (`onTrackingStarted`, or `startExpandMotion` with expand = true). Stock does not track
      * (toggle ON): Thunder takes the pull from this touch point. No gate of our own.
      */
-    fun arm(ctx: Context) {
-        if (!enabled(ctx) || !pending || tracking) return
-        if (shown && progress > 0.99f) return
+    fun arm(ctx: Context): Boolean {
+        if (!enabled(ctx)) return false
+        if (tracking) return true // already ours
+        if (!pending) return true // stock tracking without a touch (programmatic): Thunder owns the shade, stock must not track
+        if (shown && progress > 0.99f) return true // Thunder is open: swallow, stock must not drag under it
+        if (lastY <= downY) {
+            // an upward drag (swipe up to unlock / collapse) is not a pull: stock keeps it
+            Log.d(TAG, "arm refused: upward drag, stock keeps it")
+            return false
+        }
         tracking = true
         armY = lastY
         Log.d(TAG, "pull starts (stock gate passed) side=$side")
         begin(ctx, side)
+        return true
     }
 
     private fun reset() {
