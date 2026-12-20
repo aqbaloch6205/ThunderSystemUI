@@ -82,9 +82,81 @@ The ROM (Infinity X) has its own `com.android.systemui.statusbar.NetworkTraffic`
 
 Defaults of the sliders (`OemAdj`): data type 120 %, 4.0 dp right, 1.25 dp up; data arrows 110 %, 1.0 dp left, 0.5 dp down. The default strings of earlier versions are migrated.
 
-## Shade lock (Quick settings page)
-`thunder_shade_block` (Settings.System, 0 / 1, default **1**): while 1, the notification shade and quick settings cannot be
-pulled down anywhere (lock screen, home, any app) and cannot be opened by status bar taps or commands. Switch it off on the
-**Quick settings** page (System UI list) to get the stock shade back. SystemUI reads it live. Smali (`smali_shade/com/android/systemui/shade/`, replace the two files in the SystemUI smali):
-new `NotificationPanelViewController.thunderBlocked(View)Z`, called at the start of `handleExternalTouch`, `handleExternalInterceptTouch`,
-`expand(Z)`, `expandToNotifications()`, `expandToQs()` and in `NotificationPanelView.onInterceptTouchEvent`.
+## Hooks and the bridge (how SystemUI talks to this app)
+
+Nothing is drawn by the ROM for our features. The ROM SystemUI only gets a few **hooks** (tiny smali calls), and every hook asks the **bridge**
+for the real work. The bridge is Kotlin in this app, so changing a look or a behaviour is an app update, not a SystemUI rebuild.
+
+```
+SystemUI (stock code)           smali hook                          this app (Kotlin)
+---------------------           ----------                          -----------------
+ThemeIconController, ...  --->  ThunderHooks.xxx(...)        --->   hook/SysUiBridge.apply(arrayOf(op, ...))
+NotificationPanelViewController
+  / TouchHandler / ...    --->  ThunderShade.feed / open     --->   hook/SysUiBridge.apply(arrayOf(op, ...))  -->  hook/ThunderShade.kt
+```
+
+- **Loading.** A hook does `createPackageContext("com.thunder.systemui", CONTEXT_INCLUDE_CODE | CONTEXT_IGNORE_SECURITY)`, takes its class loader,
+  loads `com.thunder.systemui.hook.SysUiBridge`, makes one instance and keeps it in a static field (`ThunderHooks` for the status bar hooks,
+  `ThunderShade.sFn` for the shade hooks). The bridge is a `java.util.function.Function<Array<Any?>, Any?>`: `apply(arrayOf(op, args...))`.
+- **Fail safe.** Every hook is wrapped in try / catch. A bridge that returns null, throws, or is missing means **stock behaviour**
+  (the ROM's own icon, the ROM's own shade). Because of that a bug in the app can not brick SystemUI.
+- **Settings are the contract.** The page writes `Settings.System` keys (`thunder_*`), the bridge and the smali read them live. No restart for a changed setting.
+- **Restart after an update.** SystemUI keeps the loaded bridge until it restarts (see "After an update"). Bump `StatusKeys.VERSION` and `versionCode` together.
+- **Bridge ops** (`hook/SysUiBridge.kt`, doc comment on top): `init`, `signal`, `wifi`, `data`, `type`, `arrow`, `ims`, `battery` (+ `bw bh bs bdraw btint`),
+  `bar`, `win`, `barh`, `stacked` for the status bar, and `shadeTouch`, `shadeOpen`, `shadeClose` for the Thunder shade. Op names and argument
+  order are part of the contract with the smali: **append new ops, never change an old one**, otherwise an old SystemUI smali breaks.
+- **Adding a hook.** (1) find the one stock method that decides the thing, (2) at its start add a static call that returns "handled / not handled"
+  (or the replacement value), (3) put the op into `SysUiBridge.apply`, (4) keep a stock fallback when the op returns null.
+
+## Thunder shade (v67): our own shade, bridged into SystemUI
+
+`thunder_shade_block` (Settings.System, 0 / 1, default **1**) is the switch (page: System UI list, **Quick settings**, "Thunder shade").
+- **ON:** the stock shade and quick settings can not be opened anywhere (lock screen, home, apps): not by a swipe from the status bar, not by a pull on the lock
+  screen, not by a tap or a command (`cmd statusbar expand-notifications`, launcher swipe). All of those touches / commands are given to the Thunder shade instead.
+- **OFF:** stock shade, untouched.
+
+`thunder_shade_single` (0 / 1, default 0) is the layout of the Thunder shade:
+- 0 (dual): **Notifications on the left, Quick settings on the right.**
+- 1 (single): **Quick settings on the top 40 %, Notifications on the bottom 60 %.**
+
+**Stage 1 (now):** the shade is only an empty frosted panel with a TextView card per area ("Notifications", "Quick settings"). It follows the finger while it is
+pulled down, flings open / closed by velocity, and is closed again by dragging it up, by screen off and by the home gesture (`ACTION_CLOSE_SYSTEM_DIALOGS`).
+Real QS tiles and the real notification list come next, into these two cards.
+
+### How it works
+`hook/ThunderShade.kt` is one window (`TYPE_NAVIGATION_BAR_PANEL`, 2024, not focusable, `FLAG_BLUR_BEHIND` + a translucent tint = frosted) that is added when a pull
+starts and removed when fully closed. It is **not** a singleton window type (the stock shade owns `TYPE_NOTIFICATION_SHADE`). If the layering ever looks wrong,
+`WINDOW_TYPE` is the one line to change. The stock views are never fed touches by us; the smali hands us *their* touches:
+
+| Source | Smali hook (in `smali_shade/`) | What it does when `thunder_shade_block` = 1 |
+|---|---|---|
+| status bar swipe (home, apps, lock) | `NotificationPanelViewController.handleExternalTouch` start: `ThunderShade.feed(ev, view, 0)` | the bridge op `shadeTouch` tracks the pull; returns true so the stock panel ignores the stream |
+| lock screen, any place on the window | `NotificationPanelViewController.handleExternalInterceptTouch` start: `feed(ev, view, 1)` | same tracking, result not used (we never steal the stream) |
+| lock screen / panel touch handler | `NotificationPanelViewController$TouchHandler.onTouchEvent` start: `feed(ev, view, 2)` | same, for touches the panel view gets itself |
+| tap / command / launcher swipe | `NotificationPanelViewController.expandToNotifications()` and `expandToQs()` start | `ThunderShade.open(view, mode)` (op `shadeOpen`), then return, so the stock shade does not open |
+| the stock shade must stay shut | `TouchHandler.onTouchEvent` / `onInterceptTouchEvent` start: `thunderTop` (status bar zone, top 56 dp, whole gesture rejected) | stock ignores gestures that start in the status bar |
+| stock drag of the panel | `TouchHandler.onTouchEvent` MOVE: skip `setExpandedHeightInternal` for a downward drag | stock panel height never follows a pull down |
+| stock fling | `NotificationPanelViewController.flingToHeight`: forced collapse when blocked, **not** on the keyguard, panel fully collapsed | no stock open animation on home / apps |
+| QS decisions | `TouchHandler`: `isExpansionEnabled`, `shouldQuickSettingsIntercept`, `isOpenQsEvent` results go through `thunderFilter` (false), ROM `getForbiddenSwipeDownQS` through `thunderForce` (true) | stock QS never starts tracking |
+| lock screen pull-down | `statusbar/LockscreenShadeTransitionController`: `canDragDown`, `isDragDownAnywhereEnabled`, `isDragDownEnabledForView` return false; `goToLockedShadeInternal` takes the stock "shade disabled" path; `setDragDownAmount` ignores values > 0 | stock locked shade never opens |
+| bouncer back | `statusbar/phone/StatusBarKeyguardViewManager.onBackPressed`: sets `NotificationPanelViewController.sThunderAllowUntil` = uptime + 2 s around `expandToNotifications()` | `thunderBlocked` returns false for 2 s, so back on the keypad can still expand the lock screen panel. A time window, because `expand(Z)` runs the real fling later in a GlobalLayoutListener |
+
+Helper: `NotificationPanelViewController.thunderBlocked(View)Z` reads `thunder_shade_block` (default 1), false during the allow window above.
+`ThunderShade.smali` (new, self contained, package `com.android.systemui.shade`) holds the bridge loader (`call`), `feed(MotionEvent, View, I)Z` and `open(View, I)V`.
+
+### The gesture (`ThunderShade.touch`)
+DOWN: remember the start (status bar source consumes the stream so it keeps coming). MOVE: once the finger is more than 2 x touch slop down and mostly vertical
+(dy > 1.5 x dx) the pull starts, the window is added and `progress = dy / (half the screen height)` moves the panel. UP / CANCEL: open when the downward
+velocity is > 900 px/s, or when progress > 35 % and it is not flung up; otherwise close. Upward swipes are never taken, so swipe up to unlock and the
+bouncer are untouched. The same event can arrive through two hooks, it is de-duplicated by `eventTime` + action. Open: dragging the panel up closes it.
+
+### Known limits of stage 1
+- Pulls that start on a lock screen notification row are decided by the row first; the intercept hook may lose the stream there.
+- Status bar taps are consumed while the switch is ON (the stock tap would open the shade anyway).
+- No tiles, no notifications yet (text only). No heads-up handling, no `disable` flags, no accessibility actions.
+- The smali was written without a smali compiler at hand: build SystemUI and check `adb logcat -s AndroidRuntime` (and that the shade opens at all) first.
+
+### Install
+Replace in the SystemUI smali: `shade/NotificationPanelViewController`, `shade/NotificationPanelViewController$TouchHandler`, `shade/NotificationPanelView`,
+`statusbar/LockscreenShadeTransitionController`, `statusbar/phone/StatusBarKeyguardViewManager`, and add the new `shade/ThunderShade.smali`
+(all in `smali_shade/`). Install the APK (v67), restart SystemUI.

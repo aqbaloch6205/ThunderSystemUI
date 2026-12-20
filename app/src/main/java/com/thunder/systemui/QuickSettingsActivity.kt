@@ -17,9 +17,11 @@ import android.widget.Toast
 
 /**
  * Quick settings page (opened from the System UI list).
- * Shade lock: `thunder_shade_block` (Settings.System, default 1). While it is 1 the notification shade and quick
- * settings cannot be pulled down anywhere (lock screen, home, any app), nor opened by taps / commands.
- * Turn it off and the stock shade works again. SystemUI reads it live (smali: NotificationPanelViewController.thunderBlocked).
+ * Thunder shade: `thunder_shade_block` (Settings.System, default 1). While it is 1 the stock notification shade and
+ * quick settings cannot be pulled down anywhere (lock screen, home, any app), nor opened by taps / commands, and the
+ * Thunder shade (hook/ThunderShade.kt) opens instead. Turn it off and the stock shade works again.
+ * `thunder_shade_single`: 0 notifications left + quick settings right, 1 quick settings top 40 % + notifications 60 %.
+ * SystemUI reads both live (smali: NotificationPanelViewController.thunderBlocked, bridge op shadeTouch / shadeOpen).
  */
 class QuickSettingsActivity : Activity() {
     private lateinit var pal: Pal
@@ -73,11 +75,18 @@ class QuickSettingsActivity : Activity() {
         })
 
         col.addView(toggleCard(
-            "Block shade expansion",
-            "On: the shade and quick settings cannot be pulled down on the lock screen, home or in any app. Turn it off to use the shade again.",
+            "Thunder shade",
+            "On: the stock shade and quick settings are blocked everywhere (lock screen, home, apps) and the Thunder shade opens instead. Off: the stock shade works again.",
             StatusKeys.int(contentResolver, StatusKeys.SHADE_BLOCK, 1) != 0,
             StatusKeys.SHADE_BLOCK
         ), LinearLayout.LayoutParams(full, wrap))
+
+        col.addView(toggleCard(
+            "Single shade",
+            "On: quick settings on the top 40 %, notifications on the bottom 60 %. Off: notifications on the left, quick settings on the right.",
+            StatusKeys.int(contentResolver, StatusKeys.SHADE_SINGLE, 0) != 0,
+            StatusKeys.SHADE_SINGLE
+        ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
         col.addView(TextView(this).apply {
             text = "Thunder OS  \u00b7  Powered by QcloudFx"

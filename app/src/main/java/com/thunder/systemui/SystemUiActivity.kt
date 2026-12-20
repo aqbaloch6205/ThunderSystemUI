@@ -41,7 +41,7 @@ class SystemUiActivity : Activity() {
         )),
         Group("Notifications and panels", listOf(
             Entry("Notifications", "Shade, cards and grouping", "bell", 0xFFFF6B9A.toInt(), 0xFFFF8E5E.toInt()),
-            Entry("Quick settings", "Shade lock, tiles and brightness bar", "tiles", 0xFF6C7BFF.toInt(), 0xFF9B6BFF.toInt(), QuickSettingsActivity::class.java),
+            Entry("Quick settings", "Thunder shade, tiles and brightness bar", "tiles", 0xFF6C7BFF.toInt(), 0xFF9B6BFF.toInt(), QuickSettingsActivity::class.java),
             Entry("Heads-up and island", "Pop-up style, position and animation", "island", 0xFFFFA24C.toInt(), 0xFFFF6B6B.toInt())
         )),
         Group("System", listOf(
