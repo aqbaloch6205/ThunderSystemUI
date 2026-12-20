@@ -35,10 +35,13 @@ import com.thunder.systemui.StatusKeys
  *    opens Quick settings only (open commands: mode 0 = Notifications, 1 = Quick settings).
  *  - single (`thunder_shade_single` = 1): Quick settings on the top 40 %, Notifications on the bottom 60 %, both at once.
  *
- * v68 (smooth + stable): ONE window (TYPE_NAVIGATION_BAR_PANEL) is added once and kept, hidden and not touchable while the shade is
- * closed. A pull only flips its visibility, so there is no window add / remove (the old jank on the lock screen). The views are
- * built once, the blur behind is changed in a few steps only (every change is an IPC to the window manager), and the
- * `thunder_shade_single` setting is read when a pull starts. Everything runs on the SystemUI main thread. Logs: tag "ThunderShade".
+ * v69 (smooth + stable): ONE window (TYPE_NAVIGATION_BAR_PANEL) is added once and kept VISIBLE with window alpha 0 and
+ * FLAG_NOT_TOUCHABLE while the shade is closed (a view that is INVISIBLE makes the window manager destroy and recreate the surface on
+ * every pull = the old lock screen jank). A pull only flips the window alpha. It is as big as the whole display (nav bar included).
+ * The blur behind is a SurfaceControl transaction (setBackgroundBlurRadius, what the stock shade does), with the window blur as fallback.
+ * Pull gating: on the lock screen a pull only starts when the stock panel says the touch began in the empty area
+ * (`mTouchStartedInEmptyArea`, sent by the smali as the 5th element of `shadeTouch`), so a drag that starts on a notification stays
+ * with the notification list, exactly like stock. Everything runs on the SystemUI main thread. Logs: tag "ThunderShade".
  */
 object ThunderShade {
     private const val TAG = "ThunderShade"
@@ -50,12 +53,13 @@ object ThunderShade {
 
     private var wm: WindowManager? = null
     private var root: Root? = null
-    private var added = false // the window is in the window manager (kept for good, hidden while closed)
+    private var added = false // the window is in the window manager (kept for good, alpha 0 while closed)
     private var shown = false // the panel is visible and the window touchable
     private var progress = 0f
     private var anim: ValueAnimator? = null
     private var receiver: BroadcastReceiver? = null
     private var blurLevel = 0
+    private var winBlur = 0
     private var slop = 0f
 
     // gesture fed by the stock views (smali)
@@ -84,16 +88,16 @@ object ThunderShade {
      * [source]: 0 = status bar (the stream is consumed so it keeps coming), 1 = the shade window's intercept (lock screen),
      * 2 = the panel's own touch handler. Returns true when the stock views must ignore the event.
      */
-    fun touch(ev: MotionEvent, ctx: Context, source: Int): Boolean {
+    fun touch(ev: MotionEvent, ctx: Context, source: Int, emptyArea: Boolean): Boolean {
         val key = ev.eventTime * 16 + ev.actionMasked
         if (key == lastKey) return lastRes // the same event comes through two stock hooks
-        val r = handle(ev, ctx, source)
+        val r = handle(ev, ctx, source, emptyArea)
         lastKey = key
         lastRes = r
         return r
     }
 
-    private fun handle(ev: MotionEvent, ctx: Context, source: Int): Boolean {
+    private fun handle(ev: MotionEvent, ctx: Context, source: Int, emptyArea: Boolean): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 reset()
@@ -112,6 +116,12 @@ object ThunderShade {
                 val dy = ev.rawY - downY
                 val dx = ev.rawX - downX
                 if (!tracking && dy > slop && dy > Math.abs(dx) * 1.5f) {
+                    if (source != 0 && !emptyArea) {
+                        // the touch began on a notification: stock does not pull the shade from there, the list owns this gesture
+                        Log.d(TAG, "pull ignored: started on a notification")
+                        pending = false
+                        return false
+                    }
                     tracking = true
                     Log.d(TAG, "pull starts source=$source side=$side")
                     begin(ctx, side)
@@ -165,18 +175,24 @@ object ThunderShade {
     private fun ensureWindow(ctx: Context): Root? {
         val r = root ?: Root(ctx).also { root = it }
         if (added) return r
+        val b = wm?.maximumWindowMetrics?.bounds
+        val w = b?.width() ?: ViewGroup.LayoutParams.MATCH_PARENT
+        val h = b?.height() ?: ViewGroup.LayoutParams.MATCH_PARENT
         val lp = WindowManager.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, WINDOW_TYPE,
+            w, h, WINDOW_TYPE,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
             PixelFormat.TRANSLUCENT
         )
-        lp.gravity = Gravity.TOP
+        lp.gravity = Gravity.TOP or Gravity.LEFT
+        lp.fitInsetsTypes = 0 // no system bar inset: the window covers the nav bar area too
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         lp.blurBehindRadius = 0
+        lp.alpha = 0f // closed: stays VISIBLE (the surface lives on), the window manager just does not show it
         lp.title = "ThunderShade"
-        r.visibility = View.INVISIBLE
+        r.visibility = View.VISIBLE
+        r.render(0f)
         return try {
             wm?.addView(r, lp)
             added = true
@@ -185,6 +201,17 @@ object ThunderShade {
             Log.e(TAG, "addView failed", t)
             null
         }
+    }
+
+    /** The display size changed (rotation, fold): the window follows. */
+    fun onDisplayChanged() {
+        val r = root ?: return
+        val lp = r.layoutParams as? WindowManager.LayoutParams ?: return
+        val b = wm?.maximumWindowMetrics?.bounds ?: return
+        if (lp.width == b.width() && lp.height == b.height()) return
+        lp.width = b.width()
+        lp.height = b.height()
+        try { wm?.updateViewLayout(r, lp) } catch (_: Throwable) {}
     }
 
     private fun registerReceiver(ctx: Context) {
@@ -222,29 +249,31 @@ object ThunderShade {
         r.configure(Settings.System.getInt(ctx.contentResolver, StatusKeys.SHADE_SINGLE, 0) != 0, which)
         progress = 0f
         blurLevel = 0
+        winBlur = 0
         r.render(0f)
-        r.visibility = View.VISIBLE
-        applyWindow(touchable = true, blur = 0)
+        applyWindow(touchable = true, alpha = 1f, blur = 0)
         shown = true
     }
 
-    /** Back to hidden: invisible, not touchable, no blur. One window manager call. */
+    /** Back to closed: window alpha 0, not touchable, no blur. One window manager call, the surface stays. */
     private fun hide() {
         val r = root ?: return
         if (shown) {
-            r.visibility = View.INVISIBLE
-            applyWindow(touchable = false, blur = 0)
+            Blur.apply(r, 0)
+            applyWindow(touchable = false, alpha = 0f, blur = 0)
         }
         shown = false
         progress = 0f
         blurLevel = 0
+        winBlur = 0
     }
 
-    private fun applyWindow(touchable: Boolean, blur: Int) {
+    private fun applyWindow(touchable: Boolean, alpha: Float, blur: Int) {
         val r = root ?: return
         val lp = r.layoutParams as? WindowManager.LayoutParams ?: return
         val f = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         lp.flags = if (touchable) lp.flags and f.inv() else lp.flags or f
+        lp.alpha = alpha
         lp.blurBehindRadius = blur
         try { wm?.updateViewLayout(r, lp) } catch (t: Throwable) { Log.w(TAG, "updateViewLayout failed", t) }
     }
@@ -254,12 +283,16 @@ object ThunderShade {
         progress = p
         val r = root ?: return
         r.render(p)
-        // blur is a window manager call: only a few steps per pull, not one per frame
-        val level = ((p * BLUR_MAX) / BLUR_STEP).toInt() * BLUR_STEP
-        if (level != blurLevel) {
-            blurLevel = level
+        val radius = (p * BLUR_MAX).toInt()
+        if (Math.abs(radius - blurLevel) < 2 && radius != 0 && radius != BLUR_MAX) return
+        blurLevel = radius
+        // frosted: a SurfaceControl transaction, in step with the frames, like the stock shade. Window blur only if that is not possible.
+        if (Blur.apply(r, radius)) return
+        val lvl = radius / BLUR_STEP * BLUR_STEP
+        if (lvl != winBlur) {
+            winBlur = lvl
             val lp = r.layoutParams as? WindowManager.LayoutParams ?: return
-            lp.blurBehindRadius = level
+            lp.blurBehindRadius = lvl
             try { wm?.updateViewLayout(r, lp) } catch (_: Throwable) {}
         }
     }
@@ -283,6 +316,49 @@ object ThunderShade {
         })
         anim = a
         a.start()
+    }
+
+    /** Blur behind the window through SurfaceControl.Transaction.setBackgroundBlurRadius (hidden API, reflection; SystemUI is allowed). */
+    private object Blur {
+        private var tried = false
+        private var ok = false
+        private var getVri: java.lang.reflect.Method? = null
+        private var getSc: java.lang.reflect.Method? = null
+        private var setBlur: java.lang.reflect.Method? = null
+
+        private fun init() {
+            if (tried) return
+            tried = true
+            try {
+                getVri = View::class.java.getMethod("getViewRootImpl")
+                getSc = Class.forName("android.view.ViewRootImpl").getMethod("getSurfaceControl")
+                setBlur = android.view.SurfaceControl.Transaction::class.java.getMethod(
+                    "setBackgroundBlurRadius", android.view.SurfaceControl::class.java, Int::class.javaPrimitiveType
+                )
+                ok = true
+            } catch (t: Throwable) {
+                Log.w(TAG, "SurfaceControl blur not available, window blur is used", t)
+            }
+        }
+
+        fun apply(v: View, radius: Int): Boolean {
+            init()
+            if (!ok) return false
+            return try {
+                val vri = getVri!!.invoke(v) ?: return false
+                val sc = getSc!!.invoke(vri) as? android.view.SurfaceControl ?: return false
+                if (!sc.isValid) return false
+                val t = android.view.SurfaceControl.Transaction()
+                setBlur!!.invoke(t, sc, radius)
+                t.apply()
+                t.close()
+                true
+            } catch (t: Throwable) {
+                Log.w(TAG, "SurfaceControl blur failed, window blur is used", t)
+                ok = false
+                false
+            }
+        }
     }
 
     /** The window content: the frosted panel with its card(s). Built once. Dragging it up closes the shade. */
@@ -325,6 +401,7 @@ object ThunderShade {
         override fun onConfigurationChanged(newConfig: Configuration?) {
             super.onConfigurationChanged(newConfig)
             applyTheme()
+            onDisplayChanged()
         }
 
         /** Before a pull: single = Quick settings 40 % on top + Notifications 60 %; split = only the card of the pulled side ([side] 0 notifications, 1 quick settings). */
@@ -356,7 +433,8 @@ object ThunderShade {
         private fun dp(c: Context, v: Float) = v * c.resources.displayMetrics.density
 
         fun render(p: Float) {
-            panel.translationY = -(1f - p) * resources.displayMetrics.heightPixels
+            val h = if (height > 0) height else resources.displayMetrics.heightPixels
+            panel.translationY = -(1f - p) * (h + dp(context, 8f))
             dim.alpha = p
         }
 

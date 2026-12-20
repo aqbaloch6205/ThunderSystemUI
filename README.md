@@ -108,7 +108,7 @@ NotificationPanelViewController
 - **Adding a hook.** (1) find the one stock method that decides the thing, (2) at its start add a static call that returns "handled / not handled"
   (or the replacement value), (3) put the op into `SysUiBridge.apply`, (4) keep a stock fallback when the op returns null.
 
-## Thunder shade (v68): our own shade, bridged into SystemUI
+## Thunder shade (v69): our own shade, bridged into SystemUI
 
 `thunder_shade_block` (Settings.System, 0 / 1, default **1**) is the switch (page: System UI list, **Quick settings**, "Thunder shade").
 - **ON:** the stock shade and quick settings can not be opened anywhere (lock screen, home, apps): not by a swipe from the status bar, not by a pull on the lock
@@ -168,3 +168,18 @@ Replace in the SystemUI smali: `shade/NotificationPanelViewController`, `shade/N
 - Logs: `adb logcat -s ThunderShade` shows `pull starts source=.. side=..`, `open mode=..` and any failure (`addView failed`, `bridge op failed`). Nothing shown on
   the home screen = look for the missing line: no `pull starts` = the touch hook did not fire, no `open` = the launcher command did not reach `expandToNotifications`.
 - Hook commit: `fix(shade): keep one hidden shade window, split by pulled side, stable on home`
+
+### v69 notes (lock jank, full screen, notification touches, blur)
+- **One surface for good.** The window stays VISIBLE with window alpha 0 + `FLAG_NOT_TOUCHABLE` while closed; a pull only sets alpha 1. (v68 used an INVISIBLE view, and
+  the log showed `setClientSurface` + `Creating surface for consumer VRI[ThunderShade]` on every pull: the surface was rebuilt each time = the lock screen stutter.)
+- **Full screen.** The window is as big as `maximumWindowMetrics` with `fitInsetsTypes = 0`, so it covers the nav bar / gesture bar area too.
+- **Pull gating like stock.** Stock only pulls the shade when the touch began in the empty area: `TouchHandler.onInterceptTouchEvent` sets
+  `mTouchStartedInEmptyArea` (false = the touch is on a notification row, the list owns the gesture). The smali copies it into
+  `NotificationPanelViewController.sThunderEmpty` and `ThunderShade.feed` sends it as the 5th element of `shadeTouch`. On the lock screen (source 1 / 2) a pull that
+  began on a notification is ignored (log: `pull ignored: started on a notification`). The status bar (source 0) is always a valid start.
+- **Blur.** Set with a `SurfaceControl.Transaction.setBackgroundBlurRadius` on the window surface (reflection, same as the stock shade), per frame while pulling. If the
+  reflection fails the old `blurBehindRadius` (10 px steps) is used; the log says `SurfaceControl blur not available`.
+- Known: on the lock screen a pull that starts at the right side also starts the stock communal hub swipe (`LOCKSCREEN -> GLANCEABLE_HUB`, seen in the log). That is a
+  stock gesture; turn the hub off to rule it out (`settings put secure glanceable_hub_enabled 0`, or its Settings switch).
+- A launcher swipe on home only sends `expandToNotifications` (no x), so it always opens Notifications; a pull from the status bar uses the side.
+- Hook commit: `fix(shade): persistent surface, full screen, stock-like pull gating, SurfaceControl blur`

@@ -25,7 +25,7 @@ import java.util.function.Function
  *  - `"win", controller`: the status bar window controller, so a changed height can be applied without a restart.
  *  - `"barh", context, px`: the status bar window height in px, with the extra height of the Layout tab added.
  *  - `"bar", view`: the status bar view (home or lock screen), whose two halves get the size / position of BarLayout.
- *  - `"shadeTouch", motionEvent, context, source`: touches of a stock view that would have pulled the stock shade (source 0 status bar, 1 shade window
+ *  - `"shadeTouch", motionEvent, context, source, touchStartedInEmptyArea`: touches of a stock view that would have pulled the stock shade (source 0 status bar, 1 shade window
  *    intercept, 2 panel touch handler); returns Boolean true = the stock view must ignore the event. See [ThunderShade].
  *  - `"shadeOpen", context, mode`: open the Thunder shade (status bar tap, launcher swipe, expand commands); mode 0 notifications, 1 quick settings (split shade: the pulled side decides, left = notifications, right = quick settings).
  *  - `"shadeClose", animate`: close it.
@@ -55,7 +55,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
                 val ctx = a[1] as Context
                 (a[2] as Int) + com.thunder.systemui.BarLayout.extraPx(ctx)
             }
-            "shadeTouch" -> ThunderShade.touch(a[1] as android.view.MotionEvent, a[2] as Context, a[3] as Int)
+            "shadeTouch" -> ThunderShade.touch(a[1] as android.view.MotionEvent, a[2] as Context, a[3] as Int, (a.getOrNull(4) as? Boolean) ?: true)
             "shadeOpen" -> { ThunderShade.open(a[1] as Context, a[2] as Int); null }
             "shadeClose" -> { ThunderShade.close(a[1] as Boolean); null }
             "stacked" -> { StackedIconView.install(a[1] as android.view.View); null }
