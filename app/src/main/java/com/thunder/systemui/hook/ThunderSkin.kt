@@ -49,7 +49,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v75i"
+    private const val BUILD = "v75j"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -98,7 +98,20 @@ object ThunderSkin {
         // v75b: the stock shade is fully open at maxDistance (content dependent), not at the view height
         val full = if (maxDistance > 0) maxDistance.toFloat() else group.height.toFloat()
         val f = if (full > 0f) (expandedHeight / full).coerceIn(0f, 1f) else 0f
-        val on = barState != 1 && f > MIN_OPEN
+        lastBar = barState
+        if (barState == 0) dragF = 0f
+        // v75j: on the lock screen (KEYGUARD) the stock panel is always "fully open", so the pull is measured by the lock screen drag instead
+        val ff = if (barState == 1) dragF else f
+        return present(group, s, ff, mode, downX)
+    }
+
+    private var lastBar = 0
+    private var dragF = 0f
+    private var lastDownX = 0f
+
+    /** The skin on / off + expansion for one step. Shared by the stock panel steps ([update]) and the lock screen drag ([drag]). */
+    private fun present(group: ViewGroup, s: SkinView, ff: Float, mode: Int, downX: Float): Boolean {
+        val on = ff > MIN_OPEN
         if (!on) {
             if (s.visibility != View.INVISIBLE) s.visibility = View.INVISIBLE
             if (lastOn) applyOn(group, false)
@@ -111,12 +124,26 @@ object ThunderSkin {
             // split shade: the side the pull came from decides (left = notifications only, right = quick settings only);
             // an open by command (launcher swipe, tap) says it itself: mode 0 = notifications, 1 = quick settings
             val side = if (mode >= 0) mode else if (downX > group.resources.displayMetrics.widthPixels / 2f) 1 else 0
-            Log.i(TAG, "open $BUILD side=$side mode=$mode downX=$downX single=$singleCache")
+            Log.i(TAG, "open $BUILD side=$side mode=$mode downX=$downX single=$singleCache bar=$lastBar")
             s.setSide(side)
             applyOn(group, true)
         }
-        s.setExpansion(f)
+        s.setExpansion(ff)
         return true
+    }
+
+    /**
+     * v75j: called by smali `LockscreenShadeTransitionController.setDragDownAmount` with fractionToShade (0..1) while the lock screen is pulled down.
+     * The stock panel height does not move on the lock screen, so [update] alone never saw this pull and the lock screen showed the stock shade.
+     * Only acts while the bar state is KEYGUARD; in SHADE_LOCKED [update] drives the skin as everywhere else. Returns true = skin on.
+     */
+    fun drag(f: Float): Boolean {
+        dragF = f
+        if (!enabledCache) return false
+        val s = skin ?: return false
+        val group = s.parent as? ViewGroup ?: return false
+        if (lastBar != 1) return lastOn
+        return present(group, s, f, -1, lastDownX)
     }
 
     private var gated = false
@@ -134,6 +161,7 @@ object ThunderSkin {
     fun route(root: View, e: MotionEvent): Int {
         val s = skin
         val a = e.actionMasked
+        if (a == MotionEvent.ACTION_DOWN) lastDownX = e.rawX
         if (a == MotionEvent.ACTION_DOWN) {
             gated = lastOn && s != null && s.visibility == View.VISIBLE && s.isAttachedToWindow
             rootOwns = false
