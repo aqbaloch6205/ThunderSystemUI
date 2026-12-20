@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -71,16 +74,69 @@ object ThunderShade {
     private var vt: VelocityTracker? = null
     private var lastKey = Long.MIN_VALUE
     private var lastRes = false
+    private var lastEvent = 0L // uptime of the last touch fed while a pull is tracked (watchdog)
+    private var observer: ContentObserver? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (!shown) return
+            val idle = android.os.SystemClock.uptimeMillis() - lastEvent
+            val animating = anim?.isRunning == true
+            if (tracking && idle > 1200L) {
+                // the stream of the pull ended without an UP / CANCEL reaching us (gesture stolen): finish it, never leave the window touchable
+                Log.w(TAG, "watchdog: pull stream lost, settling")
+                val c = root?.context
+                reset()
+                if (c != null) animateTo(c, if (progress > 0.5f) 1f else 0f) else hide()
+            } else if (!tracking && !animating && progress < 0.02f) {
+                Log.w(TAG, "watchdog: closed but still touchable, hiding")
+                hide()
+            }
+            handler.postDelayed(this, 500L)
+        }
+    }
+
+    private fun enabled(ctx: Context): Boolean =
+        try { Settings.System.getInt(ctx.contentResolver, StatusKeys.SHADE_BLOCK, 1) != 0 } catch (_: Throwable) { true }
 
     /** Warm-up at SystemUI start: adds the hidden window so the first pull is as smooth as the next ones. */
     fun prepare(ctx: Context) {
         try {
-            if (Settings.System.getInt(ctx.contentResolver, StatusKeys.SHADE_BLOCK, 1) == 0) return
             if (wm == null) wm = ctx.getSystemService(WindowManager::class.java)
+            if (observer == null) {
+                val o = object : ContentObserver(handler) {
+                    override fun onChange(selfChange: Boolean) {
+                        // toggle flipped at runtime: ON = Thunder window ready, OFF = Thunder gone, every touch is stock again
+                        if (enabled(ctx)) { try { ensureWindow(ctx) } catch (_: Throwable) {} } else teardown()
+                    }
+                }
+                ctx.contentResolver.registerContentObserver(Settings.System.getUriFor(StatusKeys.SHADE_BLOCK), false, o)
+                observer = o
+            }
+            if (!enabled(ctx)) return
             ensureWindow(ctx)
         } catch (t: Throwable) {
             Log.w(TAG, "prepare failed", t)
         }
+    }
+
+    /** Toggle OFF: the window is removed and all state dropped. Thunder gets no touch and shows nothing. */
+    private fun teardown() {
+        anim?.cancel()
+        reset()
+        handler.removeCallbacks(watchdog)
+        val r = root
+        if (r != null) {
+            try { Blur.apply(r, 0) } catch (_: Throwable) {}
+            try { wm?.removeViewImmediate(r) } catch (_: Throwable) {}
+        }
+        root = null
+        added = false
+        shown = false
+        progress = 0f
+        blurLevel = 0
+        winBlur = 0
+        Log.d(TAG, "teardown: toggle off, window removed")
     }
 
     /**
@@ -89,8 +145,10 @@ object ThunderShade {
      * 2 = the panel's own touch handler. Returns true when the stock views must ignore the event.
      */
     fun touch(ev: MotionEvent, ctx: Context, source: Int, emptyArea: Boolean): Boolean {
+        if (!enabled(ctx)) { if (added || pending) teardown(); return false } // OFF: nothing goes to Thunder
         val key = ev.eventTime * 16 + ev.actionMasked
         if (key == lastKey) return lastRes // the same event comes through two stock hooks
+        lastEvent = android.os.SystemClock.uptimeMillis()
         val r = handle(ev, ctx, source, emptyArea)
         lastKey = key
         lastRes = r
@@ -157,6 +215,7 @@ object ThunderShade {
 
     /** Open command (status bar tap, launcher swipe, `cmd statusbar expand-notifications`). [mode]: 0 notifications, 1 quick settings. */
     fun open(ctx: Context, mode: Int) {
+        if (!enabled(ctx)) return // OFF: the stock shade handles the command
         Log.d(TAG, "open mode=$mode")
         begin(ctx, if (mode == 1) 1 else 0)
         animateTo(ctx, 1f)
@@ -253,6 +312,9 @@ object ThunderShade {
         r.render(0f)
         applyWindow(touchable = true, alpha = 1f, blur = 0)
         shown = true
+        lastEvent = android.os.SystemClock.uptimeMillis()
+        handler.removeCallbacks(watchdog)
+        handler.postDelayed(watchdog, 500L)
     }
 
     /** Back to closed: window alpha 0, not touchable, no blur. One window manager call, the surface stays. */
@@ -266,6 +328,7 @@ object ThunderShade {
         progress = 0f
         blurLevel = 0
         winBlur = 0
+        handler.removeCallbacks(watchdog)
     }
 
     private fun applyWindow(touchable: Boolean, alpha: Float, blur: Int) {

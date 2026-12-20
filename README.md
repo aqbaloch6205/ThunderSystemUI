@@ -183,3 +183,9 @@ Replace in the SystemUI smali: `shade/NotificationPanelViewController`, `shade/N
   stock gesture; turn the hub off to rule it out (`settings put secure glanceable_hub_enabled 0`, or its Settings switch).
 - A launcher swipe on home only sends `expandToNotifications` (no x), so it always opens Notifications; a pull from the status bar uses the side.
 - Hook commit: `fix(shade): persistent surface, full screen, stock-like pull gating, SurfaceControl blur`
+
+## v70: strict routing + touch hang
+- Toggle `thunder_shade_block` = 1: a pull Thunder tracks is no longer shared with the stock panel. `handleExternalInterceptTouch` returns true while `ThunderShade.feed` says the pull is tracked (stock gets CANCEL, no more events). Touches that start on a notification stay with the stock list.
+- Toggle = 0: `ThunderShade.touch` / `open` return at once, and a `ContentObserver` on the setting removes the Thunder window (`teardown`). No touch reaches Thunder and nothing of it is on screen. Toggle back to 1 adds the window again.
+- Watchdog (500 ms): a pull whose stream ended without UP / CANCEL (gesture stolen by the nav gesture / fingerprint overlay) is settled after 1.2 s; a window that is closed but still touchable is hidden. Log tag `ThunderShade`, lines `watchdog: ...`, `teardown: ...`.
+- Commit: `fix(shade): strict touch routing by toggle, steal tracked pull from stock, watchdog against stuck touchable window`
