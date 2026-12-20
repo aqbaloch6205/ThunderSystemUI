@@ -49,7 +49,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v75j"
+    private const val BUILD = "v75k"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -137,13 +137,22 @@ object ThunderSkin {
      * The stock panel height does not move on the lock screen, so [update] alone never saw this pull and the lock screen showed the stock shade.
      * Only acts while the bar state is KEYGUARD; in SHADE_LOCKED [update] drives the skin as everywhere else. Returns true = skin on.
      */
-    fun drag(f: Float): Boolean {
+    fun drag(f: Float, state: Int): Boolean {
+        val wasOn = lastOn
         dragF = f
+        lastBar = state // v75k: the lock screen controller knows the real bar state, update() is not called again once the stock panel is already full
         if (!enabledCache) return false
         val s = skin ?: return false
         val group = s.parent as? ViewGroup ?: return false
-        if (lastBar != 1) return lastOn
-        return present(group, s, f, -1, lastDownX)
+        // v75k: after the pull is done the stock code resets the drag to 0 while the state is already SHADE_LOCKED: the skin must stay on then
+        // (the old build turned it off here and the stock quick settings stayed open). update() turns it off when the shade really closes.
+        if (state != 1) {
+            if (f <= MIN_OPEN && wasOn) Log.d(TAG, "drag reset kept skin on, state=$state")
+            return lastOn
+        }
+        val r = present(group, s, f, -1, lastDownX)
+        if (wasOn && !r) Log.d(TAG, "drag off: keyguard pull ended, f=$f state=$state")
+        return r
     }
 
     private var gated = false
