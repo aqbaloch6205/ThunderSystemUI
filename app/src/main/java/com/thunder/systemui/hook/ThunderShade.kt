@@ -6,18 +6,19 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -29,34 +30,54 @@ import com.thunder.systemui.StatusKeys
  * While `thunder_shade_block` = 1 the smali hooks (see README, "Thunder shade") stop the stock shade and hand the
  * touches / open commands to the bridge ops `shadeTouch`, `shadeOpen`, `shadeClose`, which end up here.
  *
- * Stage 1 (now): the shade is an empty frosted panel with two labelled cards (a TextView each).
- *  - dual (default): Notifications on the left, Quick settings on the right.
- *  - single (`thunder_shade_single` = 1): Quick settings on the top 40 %, Notifications on the bottom 60 %.
- * It is one window (TYPE_NAVIGATION_BAR_PANEL, above the status bar and the lock screen) that is added when a pull starts
- * and removed when it is fully closed. Everything runs on the SystemUI main thread.
+ * Stage 1: the shade is an empty frosted panel with labelled cards (a TextView each).
+ *  - dual / split (default): a pull from the LEFT half of the screen opens Notifications only, a pull from the RIGHT half
+ *    opens Quick settings only (open commands: mode 0 = Notifications, 1 = Quick settings).
+ *  - single (`thunder_shade_single` = 1): Quick settings on the top 40 %, Notifications on the bottom 60 %, both at once.
+ *
+ * v68 (smooth + stable): ONE window (TYPE_NAVIGATION_BAR_PANEL) is added once and kept, hidden and not touchable while the shade is
+ * closed. A pull only flips its visibility, so there is no window add / remove (the old jank on the lock screen). The views are
+ * built once, the blur behind is changed in a few steps only (every change is an IPC to the window manager), and the
+ * `thunder_shade_single` setting is read when a pull starts. Everything runs on the SystemUI main thread. Logs: tag "ThunderShade".
  */
 object ThunderShade {
+    private const val TAG = "ThunderShade"
+
     /** TYPE_NAVIGATION_BAR_PANEL: above the status bar, the stock shade and the lock screen, SystemUI may add it (STATUS_BAR_SERVICE), and unlike TYPE_NOTIFICATION_SHADE (2040) it is not a singleton: the stock shade window already owns that one. */
     private const val WINDOW_TYPE = 2024
     private const val BLUR_MAX = 70
+    private const val BLUR_STEP = 10
 
     private var wm: WindowManager? = null
     private var root: Root? = null
-    private var attached = false
+    private var added = false // the window is in the window manager (kept for good, hidden while closed)
+    private var shown = false // the panel is visible and the window touchable
     private var progress = 0f
     private var anim: ValueAnimator? = null
-    private var receiving = false
+    private var receiver: BroadcastReceiver? = null
+    private var blurLevel = 0
+    private var slop = 0f
 
     // gesture fed by the stock views (smali)
     private var pending = false
     private var tracking = false
+    private var side = 0 // 0 = pull started in the left half (Notifications), 1 = right half (Quick settings)
     private var downX = 0f
     private var downY = 0f
     private var vt: VelocityTracker? = null
     private var lastKey = Long.MIN_VALUE
     private var lastRes = false
 
-    private fun dp(c: Context, v: Float) = v * c.resources.displayMetrics.density
+    /** Warm-up at SystemUI start: adds the hidden window so the first pull is as smooth as the next ones. */
+    fun prepare(ctx: Context) {
+        try {
+            if (Settings.System.getInt(ctx.contentResolver, StatusKeys.SHADE_BLOCK, 1) == 0) return
+            if (wm == null) wm = ctx.getSystemService(WindowManager::class.java)
+            ensureWindow(ctx)
+        } catch (t: Throwable) {
+            Log.w(TAG, "prepare failed", t)
+        }
+    }
 
     /**
      * Touches of a stock view that would have pulled the stock shade down.
@@ -76,10 +97,12 @@ object ThunderShade {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 reset()
-                if (attached && progress > 0.99f) return false
+                if (shown && progress > 0.99f) return false
+                if (slop == 0f) slop = ViewConfiguration.get(ctx).scaledTouchSlop * 2f
                 pending = true
                 downX = ev.rawX
                 downY = ev.rawY
+                side = if (ev.rawX < ctx.resources.displayMetrics.widthPixels / 2f) 0 else 1
                 vt = VelocityTracker.obtain().also { it.addMovement(ev) }
                 return source == 0
             }
@@ -88,15 +111,13 @@ object ThunderShade {
                 vt?.addMovement(ev)
                 val dy = ev.rawY - downY
                 val dx = ev.rawX - downX
-                if (!tracking) {
-                    val slop = ViewConfiguration.get(ctx).scaledTouchSlop * 2
-                    if (dy > slop && dy > Math.abs(dx) * 1.5f) {
-                        tracking = true
-                        begin(ctx)
-                    }
+                if (!tracking && dy > slop && dy > Math.abs(dx) * 1.5f) {
+                    tracking = true
+                    Log.d(TAG, "pull starts source=$source side=$side")
+                    begin(ctx, side)
                 }
                 if (tracking) {
-                    setProgress(ctx, (dy / (ctx.resources.displayMetrics.heightPixels * 0.5f)).coerceIn(0f, 1f))
+                    setProgress((dy / (ctx.resources.displayMetrics.heightPixels * 0.5f)).coerceIn(0f, 1f))
                     return true
                 }
                 return source == 0
@@ -124,133 +145,205 @@ object ThunderShade {
         vt = null
     }
 
-    /** Open command (status bar tap, launcher swipe, `cmd statusbar expand-notifications`). */
+    /** Open command (status bar tap, launcher swipe, `cmd statusbar expand-notifications`). [mode]: 0 notifications, 1 quick settings. */
     fun open(ctx: Context, mode: Int) {
-        begin(ctx)
+        Log.d(TAG, "open mode=$mode")
+        begin(ctx, if (mode == 1) 1 else 0)
         animateTo(ctx, 1f)
     }
 
     fun close(animate: Boolean) {
+        anim?.cancel()
+        if (!shown) return
         val c = root?.context ?: return
         if (animate) animateTo(c, 0f) else {
-            anim?.cancel()
-            setProgress(c, 0f)
-            detach()
+            setProgress(0f)
+            hide()
         }
     }
 
-    private fun begin(ctx: Context) {
-        anim?.cancel()
-        if (wm == null) wm = ctx.getSystemService(WindowManager::class.java)
-        if (!receiving) {
-            receiving = true
-            val f = IntentFilter().apply {
-                addAction(Intent.ACTION_SCREEN_OFF)
-                addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
-            }
-            ctx.registerReceiver(object : BroadcastReceiver() {
-                override fun onReceive(c: Context, i: Intent) { close(false) }
-            }, f, Context.RECEIVER_NOT_EXPORTED)
-        }
-        if (attached) return
+    private fun ensureWindow(ctx: Context): Root? {
         val r = root ?: Root(ctx).also { root = it }
-        r.rebuild()
+        if (added) return r
         val lp = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, WINDOW_TYPE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-                WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         lp.blurBehindRadius = 0
         lp.title = "ThunderShade"
-        progress = 0f
-        r.render(0f)
-        wm?.addView(r, lp)
-        attached = true
-    }
-
-    private fun detach() {
-        val r = root ?: return
-        if (attached) {
-            try { wm?.removeView(r) } catch (_: Throwable) {}
-            attached = false
+        r.visibility = View.INVISIBLE
+        return try {
+            wm?.addView(r, lp)
+            added = true
+            r
+        } catch (t: Throwable) {
+            Log.e(TAG, "addView failed", t)
+            null
         }
-        progress = 0f
     }
 
-    private fun setProgress(ctx: Context, p: Float) {
+    private fun registerReceiver(ctx: Context) {
+        if (receiver != null) return
+        val rc = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                when (i.action) {
+                    Intent.ACTION_SCREEN_OFF, Intent.ACTION_USER_PRESENT -> close(false)
+                    // only a real "go home / recents": other parts of the ROM send this broadcast too, and it must not shut the shade on the home screen
+                    Intent.ACTION_CLOSE_SYSTEM_DIALOGS -> when (i.getStringExtra("reason")) {
+                        "homekey", "recentapps" -> close(true)
+                    }
+                }
+            }
+        }
+        val f = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
+        }
+        try {
+            ctx.registerReceiver(rc, f, Context.RECEIVER_NOT_EXPORTED)
+            receiver = rc
+        } catch (t: Throwable) {
+            Log.w(TAG, "receiver failed", t)
+        }
+    }
+
+    private fun begin(ctx: Context, which: Int) {
+        anim?.cancel()
+        if (wm == null) wm = ctx.getSystemService(WindowManager::class.java)
+        registerReceiver(ctx)
+        val r = ensureWindow(ctx) ?: return
+        if (shown) return
+        r.configure(Settings.System.getInt(ctx.contentResolver, StatusKeys.SHADE_SINGLE, 0) != 0, which)
+        progress = 0f
+        blurLevel = 0
+        r.render(0f)
+        r.visibility = View.VISIBLE
+        applyWindow(touchable = true, blur = 0)
+        shown = true
+    }
+
+    /** Back to hidden: invisible, not touchable, no blur. One window manager call. */
+    private fun hide() {
+        val r = root ?: return
+        if (shown) {
+            r.visibility = View.INVISIBLE
+            applyWindow(touchable = false, blur = 0)
+        }
+        shown = false
+        progress = 0f
+        blurLevel = 0
+    }
+
+    private fun applyWindow(touchable: Boolean, blur: Int) {
+        val r = root ?: return
+        val lp = r.layoutParams as? WindowManager.LayoutParams ?: return
+        val f = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        lp.flags = if (touchable) lp.flags and f.inv() else lp.flags or f
+        lp.blurBehindRadius = blur
+        try { wm?.updateViewLayout(r, lp) } catch (t: Throwable) { Log.w(TAG, "updateViewLayout failed", t) }
+    }
+
+    private fun setProgress(p: Float) {
+        if (!shown) return
         progress = p
         val r = root ?: return
         r.render(p)
-        val lp = r.layoutParams as? WindowManager.LayoutParams ?: return
-        val radius = (p * BLUR_MAX).toInt()
-        if (attached && (Math.abs(radius - lp.blurBehindRadius) >= 6 || radius == 0 || radius == BLUR_MAX)) {
-            lp.blurBehindRadius = radius
+        // blur is a window manager call: only a few steps per pull, not one per frame
+        val level = ((p * BLUR_MAX) / BLUR_STEP).toInt() * BLUR_STEP
+        if (level != blurLevel) {
+            blurLevel = level
+            val lp = r.layoutParams as? WindowManager.LayoutParams ?: return
+            lp.blurBehindRadius = level
             try { wm?.updateViewLayout(r, lp) } catch (_: Throwable) {}
         }
     }
 
     private fun animateTo(ctx: Context, target: Float) {
         anim?.cancel()
-        if (!attached) { if (target > 0f) begin(ctx) else return }
+        if (!shown) {
+            if (target > 0f) begin(ctx, side) else return
+            if (!shown) return
+        }
         val a = ValueAnimator.ofFloat(progress, target)
-        a.duration = (260 * Math.abs(target - progress)).toLong().coerceAtLeast(120L)
-        a.interpolator = DecelerateInterpolator(1.4f)
-        a.addUpdateListener { setProgress(ctx, it.animatedValue as Float) }
+        a.duration = (320 * Math.abs(target - progress)).toLong().coerceAtLeast(140L)
+        a.interpolator = PathInterpolator(0.2f, 0f, 0f, 1f) // emphasized decelerate, like the OEM shade
+        a.addUpdateListener { setProgress(it.animatedValue as Float) }
         a.addListener(object : android.animation.AnimatorListenerAdapter() {
             private var cancelled = false
             override fun onAnimationCancel(animation: android.animation.Animator) { cancelled = true }
             override fun onAnimationEnd(animation: android.animation.Animator) {
-                if (!cancelled && target == 0f) detach()
+                if (!cancelled && target == 0f) hide()
             }
         })
         anim = a
         a.start()
     }
 
-    /** The window content: the frosted panel with the two cards. Dragging it up closes the shade. */
+    /** The window content: the frosted panel with its card(s). Built once. Dragging it up closes the shade. */
     private class Root(ctx: Context) : FrameLayout(ctx) {
+        private val dim = View(ctx)
         private val panel = FrameLayout(ctx)
-        private val night = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        private val box = LinearLayout(ctx)
+        private val notif = card("Notifications")
+        private val qs = card("Quick settings")
+        private var night = false
         private var closeY = 0f
+        private var startP = 1f
         private var closeVt: VelocityTracker? = null
 
         init {
+            dim.setBackgroundColor(0x3C000000)
+            addView(dim, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(panel, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            panel.addView(box, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            applyTheme()
         }
 
-        fun rebuild() {
+        private fun applyTheme() {
             val c = context
-            val single = Settings.System.getInt(c.contentResolver, StatusKeys.SHADE_SINGLE, 0) != 0
+            night = (c.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             val r = dp(c, 36f)
             panel.background = GradientDrawable().apply {
                 cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
                 setColor(if (night) 0x99101820.toInt() else 0x80FFFFFF.toInt())
             }
-            panel.removeAllViews()
+            for (t in arrayOf(notif, qs)) {
+                t.setTextColor(if (night) 0xFFFFFFFF.toInt() else 0xFF14181F.toInt())
+                t.background = GradientDrawable().apply {
+                    cornerRadius = dp(c, 28f)
+                    setColor(if (night) 0x33FFFFFF else 0x40FFFFFF)
+                }
+            }
+        }
+
+        override fun onConfigurationChanged(newConfig: Configuration?) {
+            super.onConfigurationChanged(newConfig)
+            applyTheme()
+        }
+
+        /** Before a pull: single = Quick settings 40 % on top + Notifications 60 %; split = only the card of the pulled side ([side] 0 notifications, 1 quick settings). */
+        fun configure(single: Boolean, side: Int) {
+            val c = context
             val sbId = c.resources.getIdentifier("status_bar_height", "dimen", "android")
             val sb = if (sbId > 0) c.resources.getDimensionPixelSize(sbId) else dp(c, 28f).toInt()
             val pad = dp(c, 12f).toInt()
-            val box = LinearLayout(c).apply {
-                orientation = if (single) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-                setPadding(pad, sb + pad, pad, dp(c, 28f).toInt())
-            }
-            val notif = card("Notifications")
-            val qs = card("Quick settings")
-            val m = dp(c, 5f).toInt()
+            box.setPadding(pad, sb + pad, pad, dp(c, 28f).toInt())
+            box.removeAllViews()
             if (single) {
-                // Quick settings on the top 40 %, notifications on the bottom 60 %
+                val m = dp(c, 5f).toInt()
+                box.orientation = LinearLayout.VERTICAL
                 box.addView(qs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 4f).apply { setMargins(0, 0, 0, m) })
                 box.addView(notif, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 6f).apply { setMargins(0, m, 0, 0) })
             } else {
-                // notifications on the left, Quick settings on the right
-                box.addView(notif, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(0, 0, m, 0) })
-                box.addView(qs, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(m, 0, 0, 0) })
+                box.orientation = LinearLayout.HORIZONTAL
+                box.addView(if (side == 1) qs else notif, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
             }
-            panel.addView(box, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
 
         private fun card(label: String): TextView = TextView(context).apply {
@@ -258,25 +351,20 @@ object ThunderShade {
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setTextColor(if (night) 0xFFFFFFFF.toInt() else 0xFF14181F.toInt())
-            background = GradientDrawable().apply {
-                cornerRadius = dp(context, 28f)
-                setColor(if (night) 0x33FFFFFF else 0x40FFFFFF)
-            }
         }
 
         private fun dp(c: Context, v: Float) = v * c.resources.displayMetrics.density
 
         fun render(p: Float) {
-            val h = resources.displayMetrics.heightPixels.toFloat()
-            panel.translationY = -(1f - p) * h
-            setBackgroundColor(Color.argb((p * 60).toInt(), 0, 0, 0))
+            panel.translationY = -(1f - p) * resources.displayMetrics.heightPixels
+            dim.alpha = p
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     closeY = e.rawY
+                    startP = progress
                     closeVt?.recycle()
                     closeVt = VelocityTracker.obtain().also { it.addMovement(e) }
                     anim?.cancel()
@@ -284,7 +372,7 @@ object ThunderShade {
                 MotionEvent.ACTION_MOVE -> {
                     closeVt?.addMovement(e)
                     val dy = e.rawY - closeY
-                    if (dy < 0) setProgress(context, (1f + dy / (resources.displayMetrics.heightPixels * 0.5f)).coerceIn(0f, 1f))
+                    if (dy < 0) setProgress((startP + dy / (resources.displayMetrics.heightPixels * 0.5f)).coerceIn(0f, 1f))
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     closeVt?.computeCurrentVelocity(1000)

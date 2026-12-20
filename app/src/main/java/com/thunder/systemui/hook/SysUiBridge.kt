@@ -27,7 +27,7 @@ import java.util.function.Function
  *  - `"bar", view`: the status bar view (home or lock screen), whose two halves get the size / position of BarLayout.
  *  - `"shadeTouch", motionEvent, context, source`: touches of a stock view that would have pulled the stock shade (source 0 status bar, 1 shade window
  *    intercept, 2 panel touch handler); returns Boolean true = the stock view must ignore the event. See [ThunderShade].
- *  - `"shadeOpen", context, mode`: open the Thunder shade (status bar tap, launcher swipe, expand commands); mode 0 notifications, 1 quick settings.
+ *  - `"shadeOpen", context, mode`: open the Thunder shade (status bar tap, launcher swipe, expand commands); mode 0 notifications, 1 quick settings (split shade: the pulled side decides, left = notifications, right = quick settings).
  *  - `"shadeClose", animate`: close it.
  * Returning null (or throwing) always means "stock": the smali falls back to the ROM's own ThemeIconController.
  */
@@ -35,7 +35,12 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
 
     override fun apply(a: Array<Any?>): Any? = try {
         when (a[0] as String) {
-            "init" -> { start(a[1] as Context, a[2] as? List<*>); null }
+            "init" -> {
+                start(a[1] as Context, a[2] as? List<*>)
+                val ic = a[1] as Context
+                Handler(Looper.getMainLooper()).postDelayed({ ThunderShade.prepare(ic) }, 4000) // hidden shade window, ready before the first pull
+                null
+            }
             "signal" -> signal(a[1] as Int, a[2] as Int, a[3] as Context)
             "wifi" -> wifi(a[1] as Int, a[2] as Context)
             "data" -> data(a[1] as Int, a[2] as Context)
@@ -56,7 +61,8 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             "stacked" -> { StackedIconView.install(a[1] as android.view.View); null }
             else -> null
         }
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        if ((a.firstOrNull() as? String)?.startsWith("shade") == true) android.util.Log.e("ThunderShade", "bridge op failed: ${a[0]}", t)
         null
     }
 

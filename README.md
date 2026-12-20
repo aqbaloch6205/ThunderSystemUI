@@ -108,7 +108,7 @@ NotificationPanelViewController
 - **Adding a hook.** (1) find the one stock method that decides the thing, (2) at its start add a static call that returns "handled / not handled"
   (or the replacement value), (3) put the op into `SysUiBridge.apply`, (4) keep a stock fallback when the op returns null.
 
-## Thunder shade (v67): our own shade, bridged into SystemUI
+## Thunder shade (v68): our own shade, bridged into SystemUI
 
 `thunder_shade_block` (Settings.System, 0 / 1, default **1**) is the switch (page: System UI list, **Quick settings**, "Thunder shade").
 - **ON:** the stock shade and quick settings can not be opened anywhere (lock screen, home, apps): not by a swipe from the status bar, not by a pull on the lock
@@ -116,16 +116,19 @@ NotificationPanelViewController
 - **OFF:** stock shade, untouched.
 
 `thunder_shade_single` (0 / 1, default 0) is the layout of the Thunder shade:
-- 0 (dual): **Notifications on the left, Quick settings on the right.**
+- 0 (dual / split): **a pull from the left half of the screen opens Notifications only, a pull from the right half opens Quick settings only** (each card
+  fills the panel). Open commands: `shadeOpen` mode 0 = Notifications, 1 = Quick settings (`expandToNotifications` / `expandToQs`).
 - 1 (single): **Quick settings on the top 40 %, Notifications on the bottom 60 %.**
 
 **Stage 1 (now):** the shade is only an empty frosted panel with a TextView card per area ("Notifications", "Quick settings"). It follows the finger while it is
-pulled down, flings open / closed by velocity, and is closed again by dragging it up, by screen off and by the home gesture (`ACTION_CLOSE_SYSTEM_DIALOGS`).
+pulled down, flings open / closed by velocity, and is closed again by dragging it up, by screen off, by unlock (`USER_PRESENT`) and by the home / recents gesture (`ACTION_CLOSE_SYSTEM_DIALOGS` with reason
+`homekey` / `recentapps` only: other reasons are sent by the ROM while it works on the home screen and used to shut the shade at once).
 Real QS tiles and the real notification list come next, into these two cards.
 
 ### How it works
-`hook/ThunderShade.kt` is one window (`TYPE_NAVIGATION_BAR_PANEL`, 2024, not focusable, `FLAG_BLUR_BEHIND` + a translucent tint = frosted) that is added when a pull
-starts and removed when fully closed. It is **not** a singleton window type (the stock shade owns `TYPE_NOTIFICATION_SHADE`). If the layering ever looks wrong,
+`hook/ThunderShade.kt` is one window (`TYPE_NAVIGATION_BAR_PANEL`, 2024, not focusable, `FLAG_BLUR_BEHIND` + a translucent tint = frosted) that is **added once** (warm-up
+4 s after SystemUI start, `ThunderShade.prepare`) and then only flipped between hidden + `FLAG_NOT_TOUCHABLE` and visible, so a pull never creates a window (v68: no more lock
+screen jank). Views are built once; the blur behind changes in 10 px steps (each change is a window manager call). It is **not** a singleton window type (the stock shade owns `TYPE_NOTIFICATION_SHADE`). If the layering ever looks wrong,
 `WINDOW_TYPE` is the one line to change. The stock views are never fed touches by us; the smali hands us *their* touches:
 
 | Source | Smali hook (in `smali_shade/`) | What it does when `thunder_shade_block` = 1 |
@@ -160,3 +163,8 @@ bouncer are untouched. The same event can arrive through two hooks, it is de-dup
 Replace in the SystemUI smali: `shade/NotificationPanelViewController`, `shade/NotificationPanelViewController$TouchHandler`, `shade/NotificationPanelView`,
 `statusbar/LockscreenShadeTransitionController`, `statusbar/phone/StatusBarKeyguardViewManager`, and add the new `shade/ThunderShade.smali`
 (all in `smali_shade/`). Install the APK (v67), restart SystemUI.
+
+### v68 notes (smooth + stable, split sides)
+- Logs: `adb logcat -s ThunderShade` shows `pull starts source=.. side=..`, `open mode=..` and any failure (`addView failed`, `bridge op failed`). Nothing shown on
+  the home screen = look for the missing line: no `pull starts` = the touch hook did not fire, no `open` = the launcher command did not reach `expandToNotifications`.
+- Hook commit: `fix(shade): keep one hidden shade window, split by pulled side, stable on home`
