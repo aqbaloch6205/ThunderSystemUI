@@ -139,12 +139,14 @@ Tiles, brightness and notification rows are still a look only (skeleton rows, th
 ### Smali files (SystemUI)
 (v75c) the smali now also records where a touch went down (`ThunderSkin.down`, called at the start of `TouchHandler.onInterceptTouchEvent` / `onTouchEvent`) and how a command opened the shade (`ThunderSkin.mode`, in `expandToNotifications` / `expandToQs`); the skin picks the side when it turns on. The stock `scrim_notifications` (the faint rounded panel behind) is hidden too while the skin is on. Log: `open side=..`, `muted <class> id=..`, `skin touch x= y=`.
 
+(v75d, app only, no smali change) the skin has `translationZ = 2000` so it gets touches before any stock child: touches go to children ordered by Z, stock rows / footer buttons have a positive Z and were asked first even when hidden (log: stock opened Notification history from the footer while the skin only saw some DOWNs).
+
 Replace: `shade/NotificationPanelViewController`, `shade/NotificationPanelViewController$TouchHandler`, `statusbar/LockscreenShadeTransitionController`, `shade/ThunderSkin`.
 `shade/NotificationPanelView` (drawChild) and `statusbar/phone/StatusBarKeyguardViewManager` are unchanged since v73. **Delete `shade/ThunderShade.smali`.**
 `thunderBlocked / thunderFilter / thunderForce / thunderTop` in NPVC and `thunderBlocked` in LockscreenShadeTransitionController are pass-through stubs: stock
 `TouchHandler` and the lock screen code still call them, they do nothing.
 
 ### Install
-Install the APK (versionCode 77), restart SystemUI. If `thunder_skin` was saved as 0 earlier: `settings put system thunder_skin 1`.
+Install the APK (versionCode 78), restart SystemUI. If `thunder_skin` was saved as 0 earlier: `settings put system thunder_skin 1`.
 
 Commit: `fix(shade): skin fills to stock max height, hides stock notifications, frosted glass, single + split layout, drop the old shade block (v75b)`
