@@ -25,11 +25,8 @@ import java.util.function.Function
  *  - `"win", controller`: the status bar window controller, so a changed height can be applied without a restart.
  *  - `"barh", context, px`: the status bar window height in px, with the extra height of the Layout tab added.
  *  - `"bar", view`: the status bar view (home or lock screen), whose two halves get the size / position of BarLayout.
- *  - `"shadeTouch", motionEvent, context, source, touchStartedInEmptyArea`: touches of a stock view that would have pulled the stock shade (source 0 status bar, 1 shade window
- *    intercept, 2 panel touch handler); returns Boolean true = the stock view must ignore the event. See [ThunderShade].
- *  - `"shadeArm", context`: the stock panel passed all its gates and would now drag the shade: Thunder starts the pull and returns true; false (upward drag) leaves it to stock (v73).
- *  - `"shadeOpen", context, mode`: open the Thunder shade (status bar tap, launcher swipe, expand commands); mode 0 notifications, 1 quick settings (split shade: the pulled side decides, left = notifications, right = quick settings).
- *  - `"shadeClose", animate`: close it.
+ *  - `"skinUpdate", panelView, expandedHeightPx (Float), barState (Int)`: v75, the stock shade moved; returns Boolean true = the Thunder skin is on (stock children not drawn). See [ThunderSkin].
+ *    (The old ops shadeTouch / shadeArm / shadeOpen / shadeClose are gone: the old smali that still calls them gets null = stock.)
  * Returning null (or throwing) always means "stock": the smali falls back to the ROM's own ThemeIconController.
  */
 class SysUiBridge : Function<Array<Any?>, Any?> {
@@ -38,8 +35,6 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         when (a[0] as String) {
             "init" -> {
                 start(a[1] as Context, a[2] as? List<*>)
-                val ic = a[1] as Context
-                Handler(Looper.getMainLooper()).postDelayed({ ThunderShade.prepare(ic) }, 4000) // hidden shade window, ready before the first pull
                 null
             }
             "signal" -> signal(a[1] as Int, a[2] as Int, a[3] as Context)
@@ -56,15 +51,12 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
                 val ctx = a[1] as Context
                 (a[2] as Int) + com.thunder.systemui.BarLayout.extraPx(ctx)
             }
-            "shadeTouch" -> ThunderShade.touch(a[1] as android.view.MotionEvent, a[2] as Context, a[3] as Int, (a.getOrNull(4) as? Boolean) ?: true)
-            "shadeArm" -> ThunderShade.arm(a[1] as Context)
-            "shadeOpen" -> { ThunderShade.open(a[1] as Context, a[2] as Int); null }
-            "shadeClose" -> { ThunderShade.close(a[1] as Boolean); null }
+            "skinUpdate" -> ThunderSkin.update(a[1] as android.view.View, a[2] as Float, a[3] as Int)
             "stacked" -> { StackedIconView.install(a[1] as android.view.View); null }
             else -> null
         }
     } catch (t: Throwable) {
-        if ((a.firstOrNull() as? String)?.startsWith("shade") == true) android.util.Log.e("ThunderShade", "bridge op failed: ${a[0]}", t)
+        if ((a.firstOrNull() as? String)?.startsWith("skin") == true) android.util.Log.e("ThunderSkin", "bridge op failed: ${a[0]}", t)
         null
     }
 
