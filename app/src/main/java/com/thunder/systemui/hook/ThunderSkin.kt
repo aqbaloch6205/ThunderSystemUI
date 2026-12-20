@@ -499,7 +499,7 @@ object ThunderSkin {
             // positive Z (notification list, footer buttons) were asked BEFORE the skin even when hidden. A big Z puts the skin first for touches
             // and last for drawing; no outline = no shadow.
             translationZ = 2000f
-            outlineProvider = android.view.ViewOutlineProvider.NONE
+            outlineProvider = null
             sheet.setWillNotDraw(false)
             addView(sheet, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             val sbId = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
