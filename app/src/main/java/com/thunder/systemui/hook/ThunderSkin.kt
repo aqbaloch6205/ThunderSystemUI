@@ -49,7 +49,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v75k"
+    private const val BUILD = "v75l"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -153,6 +153,26 @@ object ThunderSkin {
         val r = present(group, s, f, -1, lastDownX)
         if (wasOn && !r) Log.d(TAG, "drag off: keyguard pull ended, f=$f state=$state")
         return r
+    }
+
+    /**
+     * v75l: called by smali `StatusBarStateControllerImpl.setState` with the NEW bar state, whatever opened the shade (a pull from the status bar,
+     * a drag of the notifications, a tap). The lock screen pull can reach SHADE_LOCKED without the panel height or the drag amount telling the
+     * skin, and then the stock quick settings stayed open. So: SHADE_LOCKED = skin on (if it is not already), KEYGUARD = skin off, unless a drag
+     * is still running. SHADE (home) is left to [update]. Returns true = skin on.
+     */
+    fun state(state: Int): Boolean {
+        val before = lastBar
+        lastBar = state
+        if (!enabledCache) return false
+        val s = skin ?: return lastOn
+        val group = s.parent as? ViewGroup ?: return lastOn
+        Log.d(TAG, "state $before -> $state skinOn=$lastOn dragF=$dragF")
+        return when (state) {
+            2 -> if (lastOn) true else present(group, s, 1f, -1, lastDownX)
+            1 -> if (dragF > MIN_OPEN) lastOn else present(group, s, 0f, -1, lastDownX)
+            else -> lastOn
+        }
     }
 
     private var gated = false
