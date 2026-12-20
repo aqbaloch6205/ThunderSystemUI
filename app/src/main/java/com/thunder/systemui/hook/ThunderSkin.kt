@@ -20,54 +20,68 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * v75: the Thunder shade as a SKIN on the stock shade.
+ * v75b: the Thunder shade as a SKIN on the stock shade.
  *
- * The old design (v69..v74) was a second window (TYPE_NAVIGATION_BAR_PANEL) that never reached the screen. It is gone.
- * Now the STOCK shade does everything it always did: gestures, gates, fling, window, lock screen, blur, heads-up, scrim.
- * Two small smali hooks only change what is DRAWN:
- *  - `NotificationPanelViewController.setExpandedHeightInternal` -> `ThunderSkin.update(panel, expandedHeight, barState)` -> bridge op `skinUpdate` -> [update].
- *    It adds ONE child ([SkinView], tag "thunder_skin") to the stock `NotificationPanelView` and gives it the stock expansion (0..1).
- *  - `NotificationPanelView.drawChild`: while the skin is on (returned true from [update]) every stock child is not drawn, only the skin view is.
+ * The STOCK shade does everything: gestures, gates, fling, window, lock screen, blur, heads-up, scrim. Smali only tells us how far it is open:
+ *  - `NotificationPanelViewController.setExpandedHeightInternal` -> smali `ThunderSkin.hook(controller, height)` -> bridge op `skinUpdate`
+ *    (panel view, expanded height, bar state, max panel distance) -> [update]. It adds ONE child ([SkinView], tag "thunder_skin") to the stock
+ *    `NotificationPanelView` and gives it the stock expansion 0..1 = expandedHeight / max panel distance (the height where the stock shade is
+ *    fully open, it depends on the content, so the skin reaches the bottom exactly when stock does).
+ *  - `NotificationPanelView.drawChild`: while the skin is on, stock children of the panel are not drawn.
+ * While the skin is on, the stock notification list / QS frame (found by class and id anywhere in the window) also get `transitionAlpha = 0`
+ * (a separate channel the stock code never touches), and the panel is invalidated when the state flips, so no stale display list keeps them visible.
  * The skin is on when: setting `thunder_skin` != 0 (default 1), the bar state is not KEYGUARD (1) and the shade is more than 2 % open
- * (so heads-up and the lock screen stay stock). Any failure = skin off = stock look. Log tag: ThunderSkin.
+ * (heads-up and the lock screen stay stock). Any failure = skin off = stock look. Log tag: ThunderSkin.
+ *
+ * Settings.System: `thunder_skin` (0 / 1, default 1) is the "Thunder shade" switch. `thunder_shade_single` (0 / 1, default 1): 1 = one panel
+ * (quick settings on top, notifications below), 0 = split (notifications left, quick settings right). Both are read live.
  *
  * Stage 1 is the LOOK: header, 8 quick tiles, brightness pill, notification card (skeleton rows). Nothing in it is wired yet.
  */
 object ThunderSkin {
     private const val TAG = "ThunderSkin"
-    const val KEY = "thunder_skin" // Settings.System 0 / 1, default 1
+    const val KEY = "thunder_skin"
+    const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
 
     private var skin: SkinView? = null
     private var enabledCache = true
+    private var singleCache = true
     private var observing = false
     private var creating = false
     private var lastOn = false
+    private val muted = ArrayList<WeakReference<View>>()
     private val handler = Handler(Looper.getMainLooper())
 
     /** Called on every stock expansion step. Returns true = the skin is on (the smali then hides the stock children). */
-    fun update(panel: View, expandedHeight: Float, barState: Int): Boolean {
+    fun update(panel: View, expandedHeight: Float, barState: Int, maxDistance: Int): Boolean {
         val ctx = panel.context
         if (!observing) observe(ctx)
-        if (!enabledCache) { skin?.visibility = View.GONE; return false }
         val group = panel as? ViewGroup ?: return false
+        if (!enabledCache) {
+            skin?.visibility = View.GONE
+            if (lastOn) applyOn(group, false)
+            return false
+        }
         val s = skin
         if (s == null || s.parent !== group) {
+            if (lastOn) applyOn(group, false)
             if (!creating) {
                 creating = true
                 // never add a view while the stock panel is in a layout pass
                 group.post {
                     try {
                         skin?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                        val v = SkinView(group.context)
+                        val v = SkinView(group.context, singleCache)
                         group.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                         skin = v
-                        Log.i(TAG, "skin added to ${group.javaClass.simpleName} ${group.width}x${group.height}")
+                        Log.i(TAG, "skin added to ${group.javaClass.simpleName} ${group.width}x${group.height} single=$singleCache")
                     } catch (t: Throwable) {
                         Log.e(TAG, "skin add failed", t)
                     }
@@ -76,28 +90,98 @@ object ThunderSkin {
             }
             return false
         }
-        val h = group.height.toFloat()
-        val f = if (h > 0f) (expandedHeight / h).coerceIn(0f, 1f) else 0f
+        // v75b: the stock shade is fully open at maxDistance (content dependent), not at the view height
+        val full = if (maxDistance > 0) maxDistance.toFloat() else group.height.toFloat()
+        val f = if (full > 0f) (expandedHeight / full).coerceIn(0f, 1f) else 0f
         val on = barState != 1 && f > MIN_OPEN
-        if (on != lastOn) { lastOn = on; Log.d(TAG, "skin on=$on f=$f barState=$barState") }
         if (!on) {
             if (s.visibility != View.INVISIBLE) s.visibility = View.INVISIBLE
+            if (lastOn) applyOn(group, false)
             return false
         }
         if (s.visibility != View.VISIBLE) s.visibility = View.VISIBLE
         if (group.getChildAt(group.childCount - 1) !== s) s.bringToFront()
+        if (!lastOn) applyOn(group, true)
         s.setExpansion(f)
         return true
     }
 
+    /** The skin turns on / off: hide or bring back the stock views, and redraw the panel so no old display list stays. */
+    private fun applyOn(group: ViewGroup, on: Boolean) {
+        lastOn = on
+        Log.d(TAG, "skin on=$on")
+        try {
+            if (on) muteStock(group) else unmuteStock()
+        } catch (t: Throwable) {
+            Log.w(TAG, "stock views toggle failed", t)
+        }
+        group.invalidate()
+    }
+
+    private fun muteStock(group: ViewGroup) {
+        unmuteStock()
+        val s = skin
+        for (i in 0 until group.childCount) {
+            val c = group.getChildAt(i)
+            if (c !== s) mute(c)
+        }
+        (group.rootView as? ViewGroup)?.let { findStock(it, 0) }
+    }
+
+    private fun mute(v: View) {
+        if (v.transitionAlpha != 0f) {
+            v.transitionAlpha = 0f
+            muted.add(WeakReference(v))
+        }
+    }
+
+    private fun unmuteStock() {
+        for (r in muted) r.get()?.transitionAlpha = 1f
+        muted.clear()
+    }
+
+    /** The stock notification list and the QS frame, wherever they sit in the window. */
+    private fun findStock(g: ViewGroup, depth: Int) {
+        if (depth > 8) return
+        for (i in 0 until g.childCount) {
+            val c = g.getChildAt(i)
+            if (c === skin) continue
+            if (isStockContent(c)) mute(c) else if (c is ViewGroup) findStock(c, depth + 1)
+        }
+    }
+
+    private fun isStockContent(v: View): Boolean {
+        if (v.javaClass.name.endsWith("NotificationStackScrollLayout")) return true
+        if (v.id == View.NO_ID) return false
+        return try {
+            when (v.resources.getResourceEntryName(v.id)) {
+                "notification_stack_scroller", "qs_frame" -> true
+                else -> false
+            }
+        } catch (_: Throwable) { false }
+    }
+
     private fun observe(ctx: Context) {
         observing = true
-        fun read() { enabledCache = try { Settings.System.getInt(ctx.contentResolver, KEY, 1) != 0 } catch (_: Throwable) { true } }
+        fun read() {
+            enabledCache = try { Settings.System.getInt(ctx.contentResolver, KEY, 1) != 0 } catch (_: Throwable) { true }
+            val single = try { Settings.System.getInt(ctx.contentResolver, KEY_SINGLE, 1) != 0 } catch (_: Throwable) { true }
+            if (single != singleCache) {
+                singleCache = single
+                // the layout is built once per skin: drop it, the next stock step builds a fresh one
+                handler.post {
+                    skin?.let { v -> (v.parent as? ViewGroup)?.let { g -> if (lastOn) applyOn(g, false); g.removeView(v) } }
+                    skin = null
+                }
+            }
+        }
         read()
         try {
-            ctx.contentResolver.registerContentObserver(Settings.System.getUriFor(KEY), false, object : ContentObserver(handler) {
+            val obs = object : ContentObserver(handler) {
                 override fun onChange(selfChange: Boolean) { read() }
-            })
+            }
+            ctx.contentResolver.registerContentObserver(Settings.System.getUriFor(KEY), false, obs)
+            ctx.contentResolver.registerContentObserver(Settings.System.getUriFor(KEY_SINGLE), false, obs)
         } catch (t: Throwable) {
             Log.w(TAG, "observer failed", t)
         }
@@ -107,19 +191,18 @@ object ThunderSkin {
     // look
     // ------------------------------------------------------------------------------------------------------------------------------
 
-    private class Pal(night: Boolean) {
-        val night = night
-        val sheet = if (night) 0xB30D1118.toInt() else 0xB8F2F4F8.toInt()
-        val glass = if (night) 0x33FFFFFF else 0x8CFFFFFF.toInt()
+    /** Frosted dark glass in every theme (never a white sheet): a light tint over the stock window blur. */
+    private class Pal {
+        val night = true
+        val sheet = 0x7312161F                 // smoky tint, the stock blur shows through
+        val glass = 0x2EFFFFFF
         val glassOn = 0xFF2F6BFF.toInt()
-        val strokeA = if (night) 0x55FFFFFF else 0xCCFFFFFF.toInt()
-        val strokeB = if (night) 0x0DFFFFFF else 0x33FFFFFF
-        val text = if (night) 0xFFF4F6FA.toInt() else 0xFF12151C.toInt()
-        val sub = if (night) 0xB3F4F6FA.toInt() else 0x9912151C.toInt()
-        val bar = if (night) 0x26FFFFFF else 0x1F12151C
+        val strokeA = 0x66FFFFFF
+        val strokeB = 0x0DFFFFFF
+        val text = 0xFFF4F6FA.toInt()
+        val sub = 0xB3F4F6FA.toInt()
+        val bar = 0x26FFFFFF
     }
-
-    private fun isNight(c: Context) = (c.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     /** A rounded glass surface: translucent fill + a 1 dp edge light that fades from the top left to the bottom right. */
     private class GlassBox(val pal: Pal, val dens: Float, val radiusDp: Float) {
@@ -245,41 +328,49 @@ object ThunderSkin {
         }
     }
 
-    private class TilesView(ctx: Context, private val pal: Pal) : View(ctx) {
+    /** 8 quick tiles. Normal: 4 columns of square tiles with the name below. Wide (split shade): 2 columns, icon left, short name right. */
+    private class TilesView(ctx: Context, private val pal: Pal, private val wide: Boolean) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
         private val sp = ctx.resources.displayMetrics.scaledDensity
-        private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f * sp; typeface = face(false); textAlign = Paint.Align.CENTER }
+        private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = (if (wide) 12f else 11f) * sp; typeface = face(false); textAlign = if (wide) Paint.Align.LEFT else Paint.Align.CENTER }
         private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
         private val names = arrayOf("Wi-Fi", "Bluetooth", "Mobile data", "Torch", "Auto-rotate", "Airplane", "Do not disturb", "Battery saver")
+        private val short = arrayOf("Wi-Fi", "Bluetooth", "Data", "Torch", "Rotate", "Airplane", "DND", "Saver")
         private val icons = intArrayOf(Glyph.WIFI, Glyph.BT, Glyph.DATA, Glyph.TORCH, Glyph.ROTATE, Glyph.PLANE, Glyph.MOON, Glyph.SAVER)
         private val on = booleanArrayOf(true, true, true, false, true, false, false, false)
-        private val boxes = Array(8) { GlassBox(pal, d, 22f) }
+        private val boxes = Array(8) { GlassBox(pal, d, if (wide) 18f else 22f) }
+        private val cols = if (wide) 2 else 4
+        private val gap = (if (wide) 10f else 12f) * d
+        private val labelH = if (wide) 0f else 26f * d
         private var tile = 0f
-        private val gap = 12f * d
-        private val labelH = 26f * d
+        private val tileH get() = if (wide) 54f * d else tile
 
         override fun onMeasure(wSpec: Int, hSpec: Int) {
             val w = MeasureSpec.getSize(wSpec)
-            tile = (w - 3 * gap) / 4f
-            setMeasuredDimension(w, (2 * tile + 2 * labelH + gap).toInt())
+            tile = (w - (cols - 1) * gap) / cols
+            val rows = 8 / cols
+            setMeasuredDimension(w, (rows * tileH + rows * labelH + (rows - 1) * gap).toInt())
         }
+        private fun x(i: Int) = (i % cols) * (tile + gap)
+        private fun y(i: Int) = (i / cols) * (tileH + labelH + gap)
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-            for (i in 0 until 8) {
-                val x = (i % 4) * (tile + gap)
-                val y = (i / 4) * (tile + labelH + gap)
-                boxes[i].layout(x, y, x + tile, y + tile)
-            }
+            for (i in 0 until 8) boxes[i].layout(x(i), y(i), x(i) + tile, y(i) + tileH)
         }
         override fun onDraw(c: Canvas) {
             for (i in 0 until 8) {
-                val x = (i % 4) * (tile + gap)
-                val y = (i / 4) * (tile + labelH + gap)
+                val x = x(i); val y = y(i)
                 boxes[i].color = if (on[i]) pal.glassOn else pal.glass
                 boxes[i].draw(c)
                 ink.color = if (on[i]) 0xFFFFFFFF.toInt() else pal.text
-                Glyph.draw(c, icons[i], x + tile / 2f, y + tile / 2f, tile * 0.42f, ink)
-                label.color = if (on[i]) pal.text else pal.sub
-                c.drawText(names[i], x + tile / 2f, y + tile + 16f * d, label)
+                label.color = if (on[i]) 0xFFFFFFFF.toInt() else pal.sub
+                if (wide) {
+                    Glyph.draw(c, icons[i], x + 28f * d, y + tileH / 2f, 22f * d, ink)
+                    c.drawText(short[i], x + 50f * d, y + tileH / 2f + 4.5f * d, label)
+                } else {
+                    Glyph.draw(c, icons[i], x + tile / 2f, y + tile / 2f, tile * 0.42f, ink)
+                    label.color = if (on[i]) pal.text else pal.sub
+                    c.drawText(names[i], x + tile / 2f, y + tile + 16f * d, label)
+                }
             }
         }
     }
@@ -333,6 +424,7 @@ object ThunderSkin {
         private val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.bar }
         private val chipBox = GlassBox(pal, d, 14f)
         private val rect = RectF()
+        private fun narrow() = width < 260f * d
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
             box.layout(0f, 0f, w.toFloat(), h.toFloat())
             chipBox.layout(w - 96f * d, 14f * d, w - 16f * d, 14f * d + 28f * d)
@@ -340,15 +432,20 @@ object ThunderSkin {
         override fun onDraw(c: Canvas) {
             box.draw(c)
             c.drawText("Notifications", 20f * d, 33f * d, title)
-            chipBox.draw(c)
-            c.drawText("Clear all", width - 56f * d, 33f * d, chip)
+            if (!narrow()) {
+                chipBox.draw(c)
+                c.drawText("Clear all", width - 56f * d, 33f * d, chip)
+            }
+            val left = 70f * d
+            val avail = width - left - 16f * d
+            if (avail <= 0f) return
             var y = 62f * d
             val rowH = 64f * d
             var i = 0
-            while (y + rowH < height - 8f * d && i < 4) {
+            while (y + rowH < height - 8f * d && i < 6) {
                 c.drawCircle(38f * d, y + 26f * d, 18f * d, bar)
-                rect.set(70f * d, y + 12f * d, width - (90f + (i % 2) * 40f) * d, y + 22f * d); c.drawRoundRect(rect, 5f * d, 5f * d, bar)
-                rect.set(70f * d, y + 30f * d, width - (50f + (i % 3) * 30f) * d, y + 40f * d); c.drawRoundRect(rect, 5f * d, 5f * d, bar)
+                rect.set(left, y + 12f * d, left + avail * (0.9f - 0.15f * (i % 2)), y + 22f * d); c.drawRoundRect(rect, 5f * d, 5f * d, bar)
+                rect.set(left, y + 30f * d, left + avail * (0.62f - 0.1f * (i % 3)), y + 40f * d); c.drawRoundRect(rect, 5f * d, 5f * d, bar)
                 y += rowH; i++
             }
         }
@@ -356,9 +453,9 @@ object ThunderSkin {
 
     // ---- the skin ----
 
-    private class SkinView(ctx: Context) : FrameLayout(ctx) {
+    private class SkinView(ctx: Context, private val single: Boolean) : FrameLayout(ctx) {
         private val d = ctx.resources.displayMetrics.density
-        private val pal = Pal(isNight(ctx))
+        private val pal = Pal()
         private val sheet = object : FrameLayout(ctx) {
             private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
             private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
@@ -399,11 +496,26 @@ object ThunderSkin {
                 content.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h).apply { topMargin = (top * d).toInt() })
             }
             add(HeaderView(ctx, pal), (56 * d).toInt(), 0f)
-            add(TilesView(ctx, pal), ViewGroup.LayoutParams.WRAP_CONTENT, 10f)
-            add(SliderView(ctx, pal), ViewGroup.LayoutParams.WRAP_CONTENT, 6f)
-            val n = NotifCard(ctx, pal)
-            parts.add(n)
-            content.addView(n, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = (16 * d).toInt() })
+            if (single) {
+                // single shade: quick settings on top, notifications below
+                add(TilesView(ctx, pal, false), ViewGroup.LayoutParams.WRAP_CONTENT, 10f)
+                add(SliderView(ctx, pal), ViewGroup.LayoutParams.WRAP_CONTENT, 6f)
+                val n = NotifCard(ctx, pal)
+                parts.add(n)
+                content.addView(n, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = (16 * d).toInt() })
+            } else {
+                // split shade: notifications on the left, quick settings on the right
+                val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+                val right = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+                right.addView(TilesView(ctx, pal, true), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                right.addView(SliderView(ctx, pal), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
+                val n = NotifCard(ctx, pal)
+                row.addView(n, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+                row.addView(right, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { leftMargin = (12 * d).toInt() })
+                parts.add(right)
+                parts.add(n)
+                content.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = (14 * d).toInt() })
+            }
             setExpansion(0f)
         }
 

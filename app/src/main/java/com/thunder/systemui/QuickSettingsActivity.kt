@@ -17,11 +17,10 @@ import android.widget.Toast
 
 /**
  * Quick settings page (opened from the System UI list).
- * Thunder shade: `thunder_shade_block` (Settings.System, default 1). While it is 1 the stock notification shade and
- * quick settings cannot be pulled down anywhere (lock screen, home, any app), nor opened by taps / commands, and the
- * Thunder shade (hook/ThunderShade.kt) opens instead. Turn it off and the stock shade works again.
- * `thunder_shade_single`: 0 notifications left + quick settings right, 1 quick settings top 40 % + notifications 60 %.
- * SystemUI reads both live (smali: NotificationPanelViewController.thunderBlocked, bridge op shadeTouch / shadeOpen).
+ * Thunder shade: `thunder_skin` (Settings.System, default 1). On = the stock shade is dressed in the Thunder glass look (hook/ThunderSkin.kt),
+ * the stock shade itself (gestures, lock screen, heads-up, blur) is untouched. Off = the stock look.
+ * `thunder_shade_single` (default 1): 1 = one panel (quick settings on top, notifications below), 0 = split (notifications left, quick settings right).
+ * SystemUI reads both live, no restart.
  */
 class QuickSettingsActivity : Activity() {
     private lateinit var pal: Pal
@@ -76,15 +75,15 @@ class QuickSettingsActivity : Activity() {
 
         col.addView(toggleCard(
             "Thunder shade",
-            "On: the stock shade and quick settings are blocked everywhere (lock screen, home, apps) and the Thunder shade opens instead. Off: the stock shade works again.",
-            StatusKeys.int(contentResolver, StatusKeys.SHADE_BLOCK, 1) != 0,
-            StatusKeys.SHADE_BLOCK
+            "On: the shade and quick settings get the Thunder frosted glass look. Off: the stock look. Pulling, lock screen and heads-up always stay stock.",
+            StatusKeys.int(contentResolver, StatusKeys.SKIN, 1) != 0,
+            StatusKeys.SKIN
         ), LinearLayout.LayoutParams(full, wrap))
 
         col.addView(toggleCard(
             "Single shade",
-            "On: quick settings on the top 40 %, notifications on the bottom 60 %. Off: notifications on the left, quick settings on the right.",
-            StatusKeys.int(contentResolver, StatusKeys.SHADE_SINGLE, 0) != 0,
+            "On: one panel, quick settings on top and notifications below. Off: split, notifications on the left and quick settings on the right.",
+            StatusKeys.int(contentResolver, StatusKeys.SHADE_SINGLE, 1) != 0,
             StatusKeys.SHADE_SINGLE
         ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
