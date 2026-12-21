@@ -84,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v76"
+    private const val BUILD = "v78"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -300,8 +300,11 @@ object ThunderSkin {
         group.invalidate()
     }
 
+    private var lightSystem = false
+
     private fun muteStock(group: ViewGroup) {
         unmuteStock()
+        lightSystem = (group.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES
         val s = skin
         for (i in 0 until group.childCount) {
             val c = group.getChildAt(i)
@@ -365,6 +368,8 @@ object ThunderSkin {
             when (v.resources.getResourceEntryName(v.id)) {
                 // scrim_notifications is the faint rounded stock panel behind the notifications
                 "notification_stack_scroller", "qs_frame", "scrim_notifications" -> true
+                // the big scrim is bright on a light theme and washed the night look out
+                "scrim_behind" -> lightSystem
                 else -> false
             }
         } catch (_: Throwable) { false }
@@ -401,8 +406,8 @@ object ThunderSkin {
     // ------------------------------------------------------------------------------------------------------------------------------
 
     /** Frosted dark glass in every theme (never a white sheet): a light tint over the stock window blur. */
-    private class Pal(val night: Boolean = true, brightBehind: Boolean = false) {
-        val sheet = if (!night) 0xB8DDE2EC.toInt() else if (brightBehind) 0xE010121A.toInt() else 0x7312161F     // tint, the stock blur shows through
+    private class Pal(val night: Boolean = true) {
+        val sheet = if (!night) 0xB8DDE2EC.toInt() else 0x7312161F     // tint, the stock blur shows through
         val glass = if (night) 0x2EFFFFFF else 0x80343D52.toInt()
         /** Text and icons inside a glass plate: light on both themes. */
         val onGlass = 0xFFF4F6FA.toInt()
@@ -434,30 +439,22 @@ object ThunderSkin {
                         // curved lens: a rounded bevel around a carved (slightly concave) centre. One pass, no loops, no textures.
                         if (cover <= 0.0) return half4(0.0);
                         float px = max(-sd, 0.0) / dens;
-                        float bevel = min(18.0, min(size.x, size.y) * 0.28 / dens);
+                        float bevel = min(14.0, min(size.x, size.y) * 0.22 / dens);
                         float y = (p.y - origin.y) / size.y;
-                        float carve = 0.07 * smoothstep(0.45, 1.0, y);
-                        float carveDark = 0.10 * (1.0 - smoothstep(0.0, 0.6, y));
-                        if (px >= bevel) {
-                            return half4(half3(carve), carve + carveDark * (1.0 - carve)) * half(cover);
-                        }
+                        float sheen = 0.07 * (1.0 - smoothstep(0.0, 0.55, y));
                         float2 m = max(k, 0.0);
                         float2 g = (m.x + m.y > 0.0) ? normalize(m) : (k.x > k.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
                         float2 n = g * float2(q.x < 0.0 ? -1.0 : 1.0, q.y < 0.0 ? -1.0 : 1.0);
                         float d1 = dot(n, float2(-0.55, -0.835));
                         float top = max(d1, 0.0);
                         float low = max(-d1, 0.0);
-                        float t = 1.0 - px / bevel;
-                        float bend = t * t * t;
-                        float rim = exp(-px / 0.9) * (0.22 + 0.75 * top * top + 0.65 * low * low);
-                        float wall = bend * (0.07 + 0.30 * low * low + 0.10 * top);
-                        float w = (px - bevel * 0.45) / (bevel * 0.22);
-                        float groove = exp(-w * w) * (0.08 + 0.16 * top);
-                        float3 c3 = (float3(px) - float3(1.6, 2.7, 3.8)) / 1.1;
-                        float3 fringe = exp(-c3 * c3) * (0.06 + 0.34 * low * low + 0.10 * top);
-                        float3 rgb = min(float3(rim + wall + carve * (1.0 - t)) + fringe, float3(1.0));
-                        float light = max(rgb.r, max(rgb.g, rgb.b));
-                        float alpha = light + (groove + carveDark * (1.0 - t)) * (1.0 - light);
+                        float t = max(1.0 - px / bevel, 0.0);
+                        float rim = exp(-px / 0.7) * (0.08 + 0.62 * top * top + 0.48 * low * low);
+                        float wall = t * t * (0.015 + 0.16 * low * low + 0.07 * top * top);
+                        float3 c3 = (float3(px) - float3(1.2, 2.0, 2.8)) / 0.9;
+                        float3 fringe = exp(-c3 * c3) * (0.14 * low * low * low);
+                        float3 rgb = min(float3(rim + wall + sheen) + fringe, float3(1.0));
+                        float alpha = max(rgb.r, max(rgb.g, rgb.b));
                         return half4(half3(rgb), alpha) * half(cover);
                     }
                     float rim = exp(min(sd, 0.0) / (1.5 * dens));
@@ -3126,10 +3123,8 @@ object ThunderSkin {
 
     private class SkinView(ctx: Context, private val single: Boolean) : FrameLayout(ctx) {
         private val d = ctx.resources.displayMetrics.density
-        // v75z: the shade is always the night look. On a light system theme only the sheet tint gets stronger,
-        // because the stock scrim behind it is bright there.
-        private val pal = Pal(true, (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES)
-            .also { QsStyles.light = false }
+        // v78: always the night look, the same sheet in both system themes (the light stock scrim is hidden instead)
+        private val pal = Pal(true).also { QsStyles.light = false }
         private val sheet = object : FrameLayout(ctx) {
             private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
             private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }

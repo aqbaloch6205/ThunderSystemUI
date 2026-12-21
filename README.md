@@ -234,3 +234,6 @@ Shade is always the night look. No clipping on tile bounce, spring press / pop, 
 
 ## v76 (app only, versionCode 101)
 Glass type 1 is now curved lens glass (AGSL, single pass, flat centre exits early). Not compiled locally.
+
+## v78 (app only, versionCode 103)
+v77 jelly open / close removed. No extra tint on light theme (scrim_behind hidden instead). Cleaner curved glass. Not compiled locally.
