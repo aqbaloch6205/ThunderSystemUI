@@ -21,7 +21,6 @@ import android.view.HapticFeedbackConstants
 import android.view.ViewConfiguration
 import com.thunder.systemui.BatteryArt
 import com.thunder.systemui.BatteryCustom
-import com.thunder.systemui.Luma
 import com.thunder.systemui.QsStyles
 import com.thunder.systemui.SignalArt
 import com.thunder.systemui.StatusKeys
@@ -85,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v75z2"
+    private const val BUILD = "v79"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -366,6 +365,8 @@ object ThunderSkin {
             when (v.resources.getResourceEntryName(v.id)) {
                 // scrim_notifications is the faint rounded stock panel behind the notifications
                 "notification_stack_scroller", "qs_frame", "scrim_notifications" -> true
+                // light system theme: the stock behind scrim is white, hiding it keeps the night look without an extra tint
+                "scrim_behind" -> (v.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES
                 else -> false
             }
         } catch (_: Throwable) { false }
@@ -401,167 +402,19 @@ object ThunderSkin {
     // look
     // ------------------------------------------------------------------------------------------------------------------------------
 
-    /**
-     * The colours of the panel. v75z2: DYNAMIC. [night] = the night look (white text on frosted glass, for a dark backdrop); not night = the
-     * light look (dark text on a light frosted sheet, dark glass plates with white icons, for a bright backdrop). [set] switches, [ver] goes up so
-     * every view / glass box can tell it has to pick the new colours. Everything that is drawn ON a glass plate or card uses [onGlass] / [onSub]
-     * (white in both looks, the cards are dark glass in the light look); what sits directly on the sheet uses [text] / [sub].
-     * [sysLight] = the system theme is light: the night look then gets no tint (the stock blur shows through), as before.
-     */
-    private class Pal(private val sysLight: Boolean) {
-        var night = true
-            private set
-        var ver = 0
-            private set
-        var sheet = 0
-            private set
-        var glass = 0
-            private set
-        var strokeA = 0
-            private set
-        var strokeB = 0
-            private set
-        var text = 0
-            private set
-        var sub = 0
-            private set
-        var bar = 0
-            private set
-        /** Text and icons inside a glass plate: light in both looks. */
+    /** Frosted dark glass in every theme (never a white sheet): a light tint over the stock window blur. */
+    private class Pal(val night: Boolean = true) {
+        val sheet = if (!night) 0xB8DDE2EC.toInt() else 0x7312161F     // tint, the stock blur shows through
+        val glass = if (night) 0x2EFFFFFF else 0x80343D52.toInt()
+        /** Text and icons inside a glass plate: light on both themes. */
         val onGlass = 0xFFF4F6FA.toInt()
         val onSub = 0xCCF4F6FA.toInt()
         val glassOn = 0xFF2F6BFF.toInt()
-        init { set(true) }
-        /**
-         * Switches the look. [luma] = the backdrop brightness (-1 unknown): on a light system theme the night sheet has no tint (the stock blur shows
-         * through), but a backdrop that is dark and not THAT dark (0.25 .. 0.40) gets up to 25 % smoke so the white text keeps its contrast.
-         * Returns true when something visible changed.
-         */
-        fun set(n: Boolean, luma: Float = -1f): Boolean {
-            val sh = if (!n) 0xB8DDE2EC.toInt()
-                else if (sysLight) ((((luma - 0.25f) / 0.15f).coerceIn(0f, 1f) * 0x40).toInt() shl 24) or 0x0012161F
-                else 0x7312161F
-            if (ver > 0 && n == night && sh == sheet) return false
-            night = n
-            sheet = sh
-            glass = if (n) 0x2EFFFFFF else 0x99343D52.toInt()
-            strokeA = if (n) 0x66FFFFFF else 0xCCFFFFFF.toInt()
-            strokeB = if (n) 0x0DFFFFFF else 0x33FFFFFF
-            text = if (n) 0xFFF4F6FA.toInt() else 0xFF171B24.toInt()
-            sub = if (n) 0xB3F4F6FA.toInt() else 0xB3171B24.toInt()
-            bar = if (n) 0x26FFFFFF else 0x1F000000
-            ver++
-            return true
-        }
-    }
-
-    /**
-     * v75z2: what is BEHIND the shade, 0 (black) .. 1 (white), measured when the shade opens, off the main thread.
-     *  - the launcher is on top (or the lock screen is pulled): the wallpaper (WallpaperColors, public API)
-     *  - an app is on top: a fresh snapshot of that task (hidden `IActivityTaskManager.takeTaskSnapshot`, then the cached `getTaskSnapshot`),
-     *    shrunk to a few pixels. SystemUI holds READ_FRAME_BUFFER. Reflection, every step in try / catch.
-     *  - anything fails: -1, the caller falls back to the system theme.
-     * The key `thunder_qs_adapt`: 0 = always the night look, 1 = auto (default), 2 = always the light look.
-     */
-    private object Backdrop {
-        private val main = Handler(Looper.getMainLooper())
-        private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "ThunderBackdrop").apply { isDaemon = true } }
-        private var running = false
-
-        fun mode(c: Context): Int = StatusKeys.int(c.contentResolver, StatusKeys.QS_ADAPT, 1).coerceIn(0, 2)
-
-        /** Reads in the background, then [done] runs on the main thread with the brightness (or -1 = unknown). One read at a time. */
-        fun measure(c: Context, locked: Boolean, done: (Float) -> Unit) {
-            if (running) return
-            running = true
-            val app = c.applicationContext ?: c
-            try {
-                worker.execute {
-                    val v = try { read(app, locked) } catch (t: Throwable) { Log.w(TAG, "backdrop failed", t); -1f }
-                    main.post { running = false; done(v) }
-                }
-            } catch (t: Throwable) { running = false; Log.w(TAG, "backdrop not started", t) }
-        }
-
-        private fun read(c: Context, locked: Boolean): Float {
-            if (locked) {
-                val l = wallpaper(c, android.app.WallpaperManager.FLAG_LOCK)
-                return if (l >= 0f) l else wallpaper(c, android.app.WallpaperManager.FLAG_SYSTEM)
-            }
-            var taskId = -1
-            var home = false
-            try {
-                val am = c.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                val t: Any = am.getRunningTasks(1)?.firstOrNull() ?: return -1f
-                // fields read by reflection: they sit in a hidden base class (TaskInfo) of the SDK stub
-                taskId = try { t.javaClass.getField("id").getInt(t) } catch (_: Throwable) { t.javaClass.getField("taskId").getInt(t) }
-                val pkg = (t.javaClass.getField("topActivity").get(t) as? android.content.ComponentName)?.packageName
-                home = pkg != null && pkg == homePackage(c)
-            } catch (t: Throwable) { Log.w(TAG, "backdrop: top task unknown", t); return -1f }
-            val l = if (home) wallpaper(c, android.app.WallpaperManager.FLAG_SYSTEM) else snapshot(taskId)
-            Log.d(TAG, "backdrop home=$home task=$taskId luma=$l")
-            return l
-        }
-
-        private fun homePackage(c: Context): String? = try {
-            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-            c.packageManager.resolveActivity(i, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
-        } catch (_: Throwable) { null }
-
-        private fun lumaOf(argb: Int): Float =
-            (0.299f * ((argb shr 16) and 255) + 0.587f * ((argb shr 8) and 255) + 0.114f * (argb and 255)) / 255f
-
-        private fun wallpaper(c: Context, which: Int): Float = try {
-            val wc = android.app.WallpaperManager.getInstance(c).getWallpaperColors(which)
-            if (wc == null) -1f else {
-                var sum = lumaOf(wc.primaryColor.toArgb()) * 0.6f
-                var wsum = 0.6f
-                wc.secondaryColor?.let { sum += lumaOf(it.toArgb()) * 0.25f; wsum += 0.25f }
-                wc.tertiaryColor?.let { sum += lumaOf(it.toArgb()) * 0.15f; wsum += 0.15f }
-                var l = sum / wsum
-                // the system says "this wallpaper wants dark text" (HINT_SUPPORTS_DARK_TEXT = 1): it is bright. Reflection: the hint API is hidden in the stub.
-                val hints = try { wc.javaClass.getMethod("getColorHints").invoke(wc) as? Int ?: 0 } catch (_: Throwable) { 0 }
-                if ((hints and 1) != 0) l = maxOf(l, 0.7f)
-                l
-            }
-        } catch (t: Throwable) { Log.w(TAG, "wallpaper colours failed", t); -1f }
-
-        private fun snapshot(taskId: Int): Float {
-            if (taskId < 0) return -1f
-            return try {
-                val svc = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null) ?: return -1f
-                val iface = Class.forName("android.app.IActivityTaskManager")
-                var snap: Any? = null
-                // 1) a fresh one of the task as it is now (what Recents does), 2) the cached one
-                for (name in arrayOf("takeTaskSnapshot", "getTaskSnapshot")) {
-                    if (snap != null) break
-                    val m = iface.methods.firstOrNull { it.name == name } ?: continue
-                    val n = m.parameterTypes.size
-                    if (n < 2 || n > 3) continue
-                    val args = arrayOfNulls<Any>(n)
-                    args[0] = taskId
-                    args[1] = name == "getTaskSnapshot"       // takeTaskSnapshot: updateCache = false; getTaskSnapshot: low resolution
-                    if (n == 3) args[2] = name == "getTaskSnapshot"
-                    snap = try { m.invoke(svc, *args) } catch (t: Throwable) { Log.d(TAG, "backdrop $name failed: ${t.cause ?: t}"); null }
-                }
-                val s = snap ?: return -1f
-                val buf = s.javaClass.getMethod("getHardwareBuffer").invoke(s) as? android.hardware.HardwareBuffer ?: return -1f
-                try {
-                    val cs = try { s.javaClass.getMethod("getColorSpace").invoke(s) as? android.graphics.ColorSpace } catch (_: Throwable) { null }
-                    val hw = Bitmap.wrapHardwareBuffer(buf, cs) ?: return -1f
-                    val soft = hw.copy(Bitmap.Config.ARGB_8888, false)
-                    hw.recycle()
-                    if (soft == null) return -1f
-                    val small = Bitmap.createScaledBitmap(soft, 36, 72, true)
-                    val l = Luma.region(small, 0f, 0f, 1f, 1f)
-                    if (small !== soft) small.recycle()
-                    soft.recycle()
-                    l
-                } finally {
-                    try { buf.close() } catch (_: Throwable) {}
-                }
-            } catch (t: Throwable) { Log.d(TAG, "backdrop snapshot failed: ${t.cause ?: t}"); -1f }
-        }
+        val strokeA = if (night) 0x66FFFFFF else 0xCCFFFFFF.toInt()
+        val strokeB = if (night) 0x0DFFFFFF else 0x33FFFFFF
+        val text = if (night) 0xFFF4F6FA.toInt() else 0xFF171B24.toInt()
+        val sub = if (night) 0xB3F4F6FA.toInt() else 0xB3171B24.toInt()
+        val bar = if (night) 0x26FFFFFF else 0x1F000000
     }
 
     /** A rounded glass surface: translucent fill + a 1 dp edge light that fades from the top left to the bottom right. */
@@ -573,29 +426,39 @@ object ThunderSkin {
                 uniform float2 size;
                 uniform float radius;
                 uniform float dens;
-                uniform float kind;
                 half4 main(float2 p) {
                     float2 q = p - origin - size * 0.5;
                     float2 k = abs(q) - (size * 0.5 - radius);
                     float sd = length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - radius;
                     float cover = clamp(0.5 - sd, 0.0, 1.0);
-                    if (kind > 0.5) {
-                        float s = min(sd, 0.0) / dens;
-                        float2 n = normalize(q / size + 0.0001);
-                        float lit = pow(abs(dot(n, float2(-0.62, -0.78))), 2.0);
-                        float line = exp(s / 0.9) * (0.35 + 0.60 * lit);
-                        float3 lens = float3(exp(-pow((s + 2.0) / 1.8, 2.0)), exp(-pow((s + 3.6) / 1.8, 2.0)), exp(-pow((s + 5.2) / 1.8, 2.0)));
-                        float3 hue = 0.5 + 0.5 * cos(atan(n.y, n.x) + float3(0.0, 2.1, 4.2));
-                        float3 rgb = float3(line) + lens * 0.22 + hue * exp(s / 4.0) * 0.30 * (0.3 + lit);
-                        rgb = min(rgb, float3(1.0)) * cover;
-                        return half4(half3(rgb), max(rgb.r, max(rgb.g, rgb.b)));
+                    // curved lens: a rounded bevel around a carved (slightly concave) centre. One pass, no loops, no textures.
+                    if (cover <= 0.0) return half4(0.0);
+                    float px = max(-sd, 0.0) / dens;
+                    float bevel = min(18.0, min(size.x, size.y) * 0.28 / dens);
+                    float y = (p.y - origin.y) / size.y;
+                    float carve = 0.07 * smoothstep(0.45, 1.0, y);
+                    float carveDark = 0.10 * (1.0 - smoothstep(0.0, 0.6, y));
+                    if (px >= bevel) {
+                        return half4(half3(carve), carve + carveDark * (1.0 - carve)) * half(cover);
                     }
-                    float rim = exp(min(sd, 0.0) / (1.5 * dens));
-                    float light = abs(dot(normalize(q / size + 0.0001), float2(-0.6, -0.8)));
-                    float a = rim * (0.10 + 0.60 * light * light * light)
-                            + 0.10 * (1.0 - smoothstep(0.0, 0.55, (p.y - origin.y) / size.y));
-                    a *= cover;
-                    return half4(half3(a), a);
+                    float2 m = max(k, 0.0);
+                    float2 g = (m.x + m.y > 0.0) ? normalize(m) : (k.x > k.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
+                    float2 n = g * float2(q.x < 0.0 ? -1.0 : 1.0, q.y < 0.0 ? -1.0 : 1.0);
+                    float d1 = dot(n, float2(-0.55, -0.835));
+                    float top = max(d1, 0.0);
+                    float low = max(-d1, 0.0);
+                    float t = 1.0 - px / bevel;
+                    float bend = t * t * t;
+                    float rim = exp(-px / 0.9) * (0.22 + 0.75 * top * top + 0.65 * low * low);
+                    float wall = bend * (0.07 + 0.30 * low * low + 0.10 * top);
+                    float w = (px - bevel * 0.45) / (bevel * 0.22);
+                    float groove = exp(-w * w) * (0.08 + 0.16 * top);
+                    float3 c3 = (float3(px) - float3(1.6, 2.7, 3.8)) / 1.1;
+                    float3 fringe = exp(-c3 * c3) * (0.06 + 0.34 * low * low + 0.10 * top);
+                    float3 rgb = min(float3(rim + wall + carve * (1.0 - t)) + fringe, float3(1.0));
+                    float light = max(rgb.r, max(rgb.g, rgb.b));
+                    float alpha = light + (groove + carveDark * (1.0 - t)) * (1.0 - light);
+                    return half4(half3(rgb), alpha) * half(cover);
                 }
             """)
         }
@@ -607,7 +470,6 @@ object ThunderSkin {
                 shader.setFloatUniform("size", r.width(), r.height())
                 shader.setFloatUniform("radius", minOf(rad, r.width() / 2f, r.height() / 2f))
                 shader.setFloatUniform("dens", d)
-                shader.setFloatUniform("kind", QsCfg.glassType.toFloat())
                 paint.shader = shader
                 c.drawRoundRect(r, rad, rad, paint)
             } catch (t: Throwable) { Log.w(TAG, "glass failed", t) }
@@ -654,25 +516,13 @@ object ThunderSkin {
         private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dens }
         private val rect = RectF()
         private val rad = radiusDp * dens
-        /** 0 = the palette's glass colour (follows the look); a view can set its own (the blue of "Done"). */
-        var color = 0
-        private var gl = 0f
-        private var gt = 0f
-        private var gr = 0f
-        private var gb = 0f
-        private var seen = -1
+        var color = pal.glass
         fun layout(l: Float, t: Float, r: Float, b: Float) {
             rect.set(l + dens / 2, t + dens / 2, r - dens / 2, b - dens / 2)
-            gl = l; gt = t; gr = r; gb = b
-            seen = -1
+            edge.shader = LinearGradient(l, t, r, b, pal.strokeA, pal.strokeB, Shader.TileMode.CLAMP)
         }
         fun draw(c: Canvas) {
-            // the edge light is a gradient with the palette's colours: rebuilt when the look changed (v75z2)
-            if (seen != pal.ver && gr > gl && gb > gt) {
-                seen = pal.ver
-                edge.shader = LinearGradient(gl, gt, gr, gb, pal.strokeA, pal.strokeB, Shader.TileMode.CLAMP)
-            }
-            fill.color = if (color != 0) color else pal.glass
+            fill.color = color
             val r = minOf(rad, rect.width() / 2f, rect.height() / 2f)
             c.drawRoundRect(rect, r, r, fill)
             c.drawRoundRect(rect, r, r, edge)
@@ -1079,7 +929,6 @@ object ThunderSkin {
         var bigTop = true
         var glass = true
         var panelGlass = false
-        var glassType = 0
         var stamp = 0
         fun plate() = QsStyles.plate(style)
         fun read(c: Context) {
@@ -1090,8 +939,7 @@ object ThunderSkin {
             val g = StatusKeys.int(cr, StatusKeys.QS_GLASS, 1) != 0
             if (g != glass) { glass = g; stamp++ }
             val pg = StatusKeys.int(cr, StatusKeys.QS_PANEL_GLASS, 0) != 0
-            val gt = StatusKeys.int(cr, StatusKeys.QS_GLASS_TYPE, 0)
-            if (pg != panelGlass || gt != glassType) { panelGlass = pg; glassType = gt; stamp++ }
+            if (pg != panelGlass) { panelGlass = pg; stamp++ }
             TileColors.read(cr)
             if (s != style || t != titles || b != bigTop) { style = s; titles = t; bigTop = b; stamp++ }
         }
@@ -1481,9 +1329,6 @@ object ThunderSkin {
             a.layout(width - s - 10f * d - ew, t, width - s - 10f * d, t + s)
         }
         override fun onDraw(c: Canvas) {
-            // v75z2: the look can change while the shade is open (bright / dark backdrop)
-            titleP.color = pal.text; text.color = pal.text; sub.color = pal.sub; clockP.color = pal.text; midP.color = pal.text
-            ink.color = pal.onGlass; pill.color = pal.onGlass
             val now = Date()
             if (custom) {
                 c.drawText("Customise", 0f, height / 2f + titleP.textSize * 0.34f, titleP)
@@ -1577,7 +1422,6 @@ object ThunderSkin {
         private class It(val w: Float, val draw: (Canvas, Float, Float) -> Unit)
 
         override fun onDraw(c: Canvas) {
-            time.color = pal.text; carrier.color = pal.sub; ink.color = pal.text
             val cy = height / 2f
             val white = pal.text
             val gap = 7f * d
@@ -1837,11 +1681,86 @@ object ThunderSkin {
                 offX = downX - rects[hitP].left; offY = downY + scroll - rects[hitP].top
                 dragX = downX; dragY = downY
                 parent?.requestDisallowInterceptTouchEvent(true)
+                lift = 1f; liftV = 0f; lastTarget = null
+                removeCallbacks(edger); postOnAnimation(edger)
                 invalidate()
             }
         }
 
         private fun cell(i: Int) = placed.getOrNull(i)
+
+        // ---- edit mode motion: every rect glides to its layout place ----
+        private class Glide(val r: RectF) { val v = FloatArray(4) }
+        private val glides = HashMap<String, Glide>()
+        private var frameAt = 0L
+        private var frameDt = 0.016f
+        private var moving = false
+        private var lift = 1f
+        private var liftV = 0f
+        private var lastTarget: Cell? = null
+        private var sizeX = 0f
+        private var sizeY = 0f
+
+        private fun beginFrame() {
+            val now = System.nanoTime()
+            frameDt = if (frameAt == 0L) 0.016f else minOf(0.034f, (now - frameAt) / 1e9f)
+            frameAt = now
+            moving = false
+        }
+        private fun endFrame() { if (moving) postInvalidateOnAnimation() else frameAt = 0L }
+
+        private fun glideTo(key: String, to: RectF): RectF {
+            val g = glides.getOrPut(key) { Glide(RectF(to)) }
+            val x = floatArrayOf(g.r.left, g.r.top, g.r.right, g.r.bottom)
+            val t = floatArrayOf(to.left, to.top, to.right, to.bottom)
+            for (i in 0..3) {
+                var left = frameDt
+                while (left > 0f) { val h = minOf(left, 0.004f); g.v[i] += (480f * (t[i] - x[i]) - 39f * g.v[i]) * h; x[i] += g.v[i] * h; left -= h }
+                if (kotlin.math.abs(t[i] - x[i]) < 0.5f && kotlin.math.abs(g.v[i]) < 12f) { x[i] = t[i]; g.v[i] = 0f } else moving = true
+            }
+            g.r.set(x[0], x[1], x[2], x[3])
+            return g.r
+        }
+
+        // ---- scrolling: fling, rubber band, spring back ----
+        private val scroller = android.widget.OverScroller(ctx)
+        private var tracker: android.view.VelocityTracker? = null
+        private fun maxScroll() = maxOf(0f, contentH - height)
+        private val flinger = object : Runnable {
+            override fun run() {
+                if (!scroller.computeScrollOffset()) return
+                scroll = scroller.currY.toFloat()
+                invalidate()
+                postOnAnimation(this)
+            }
+        }
+        private fun stopFling() { removeCallbacks(flinger); scroller.forceFinished(true) }
+        private fun release(vy: Float) {
+            val max = maxScroll().toInt()
+            if (scroll < 0f || scroll > max) scroller.springBack(0, scroll.toInt(), 0, 0, 0, max)
+            else scroller.fling(0, scroll.toInt(), 0, -vy.toInt(), 0, 0, 0, max, 0, (36f * d).toInt())
+            postOnAnimation(flinger)
+        }
+
+        /** While a tile is dragged near the top or bottom: scroll every frame, faster nearer the edge. */
+        private val edger = object : Runnable {
+            private var at = 0L
+            override fun run() {
+                if (mode != 3) { at = 0L; return }
+                val now = System.nanoTime()
+                val dt = if (at == 0L) 0.016f else minOf(0.034f, (now - at) / 1e9f)
+                at = now
+                val zone = 64f * d
+                val depth = if (dragY < zone) -((zone - dragY) / zone) else if (dragY > height - zone) (dragY - height + zone) / zone else 0f
+                if (depth != 0f) {
+                    val before = scroll
+                    scroll += depth.coerceIn(-1f, 1f) * 620f * d * dt
+                    clampScroll()
+                    if (scroll != before) { reorder(); invalidate() }
+                }
+                postOnAnimation(this)
+            }
+        }
 
         // ---- data ----
 
@@ -1880,6 +1799,7 @@ object ThunderSkin {
 
         fun setEditing(on: Boolean) {
             if (editing == on) return
+            glides.clear(); frameAt = 0L; stopFling(); removeCallbacks(edger)
             if (on) {
                 cells = Layout.load(context, split)
                 editing = true
@@ -2005,7 +1925,7 @@ object ThunderSkin {
             val old = contentH
             contentH = h
             if (kotlin.math.abs(old - h) > 1f) requestLayout()
-            clampScroll()
+            if (mode != 2 && scroller.isFinished) clampScroll()
         }
 
         private fun clampScroll() { scroll = scroll.coerceIn(0f, maxOf(0f, contentH - height)) }
@@ -2029,35 +1949,40 @@ object ThunderSkin {
         // ---- drawing ----
 
         override fun onDraw(c: Canvas) {
-            // v75z2: the look can change while the shade is open. chip = "Reset" on a glass plate, note / title sit on the sheet.
-            title.color = pal.sub; note.color = pal.sub; chip.color = pal.onGlass
             if (plated) { drawPaged(c); return }
             c.save()
             val bleed = 12f * d
             val scrolls = contentH > height + 1f
             c.clipRect(-bleed, if (scrolls) 0f else -bleed, width + bleed, height + if (scrolls) 0f else bleed)
             c.translate(0f, -scroll)
+            beginFrame()
+            var card1 = cardR
             if (editing && styled) {
                 // vivo "Customise" look: help line, a glass card with the tiles, a divider, a second card with the tiles that can be added
                 c.drawText("Hold and drag to rearrange tiles", width / 2f, 19f * d, note)
+                card1 = glideTo("#card1", cardR)
+                cardBox.layout(card1.left, card1.top, card1.right, card1.bottom)
                 cardBox.draw(c)
+                val c2 = glideTo("#card2", RectF(0f, card2Top, width.toFloat(), card2Bottom))
+                cardBox2.layout(c2.left, c2.top, c2.right, c2.bottom)
                 cardBox2.draw(c)
             }
             for (i in placed.indices) {
                 val p = placed[i]
-                if (p.cell === dragCell) { drawTile(c, rects[i], p.cell.w, p.cell.h, null, false, true); continue }
-                drawTile(c, rects[i], p.cell.w, p.cell.h, st(p.cell.spec), p.cell === sel && editing, false)
-                if (editing) drawBadges(c, rects[i], p.cell === sel)
+                if (p.cell === dragCell) { drawTile(c, glideTo("#ghost", rects[i]), p.cell.w, p.cell.h, null, false, true); continue }
+                val r = if (editing) glideTo(p.cell.spec, rects[i]) else rects[i]
+                drawTile(c, r, p.cell.w, p.cell.h, st(p.cell.spec), p.cell === sel && editing, false)
+                if (editing) drawBadges(c, r, p.cell === sel)
                 if (!editing && p.cell === pressed) { fill.color = 0x22FFFFFF; c.drawRoundRect(rects[i], 22f * d, 22f * d, fill) }
             }
             if (editing) {
                 if (styled) {
                     val msg = "Hold and drag to add tiles"
                     val half = note.measureText(msg) / 2f + 12f * d
-                    stroke.color = if (pal.night) 0x40FFFFFF else 0x40000000; stroke.strokeWidth = d
-                    c.drawLine(padX + 8f * d, divY - 4f * d, width / 2f - half, divY - 4f * d, stroke)
-                    c.drawLine(width / 2f + half, divY - 4f * d, width - padX - 8f * d, divY - 4f * d, stroke)
-                    c.drawText(msg, width / 2f, divY, note)
+                    stroke.color = 0x40FFFFFF; stroke.strokeWidth = d
+                    c.drawLine(padX + 8f * d, card1.bottom + 20f * d, width / 2f - half, card1.bottom + 20f * d, stroke)
+                    c.drawLine(width / 2f + half, card1.bottom + 20f * d, width - padX - 8f * d, card1.bottom + 20f * d, stroke)
+                    c.drawText(msg, width / 2f, card1.bottom + 24f * d, note)
                     if (tray.isEmpty()) c.drawText("Every tile is already on the panel", width / 2f, card2Top + 32f * d, note)
                 } else {
                     title.color = pal.sub
@@ -2068,11 +1993,10 @@ object ThunderSkin {
                     if (tray.isEmpty()) { title.color = pal.sub; c.drawText("Every tile is already on the panel", 2f * d, trayTop + 18f * d, title) }
                 }
                 for (i in tray.indices) {
-                    val st = Src.state(context, tray[i])
-                    drawTile(c, trayRects[i], 1, 1, st, false, false)
+                    val r = glideTo(tray[i], trayRects[i])
+                    drawTile(c, r, 1, 1, st(tray[i]), false, false)
                     // a small plus
                     badge.color = 0xFF2F6BFF.toInt()
-                    val r = trayRects[i]
                     c.drawCircle(r.left + 12f * d, r.top + 12f * d, 8f * d, badge)
                     ink.color = 0xFFFFFFFF.toInt(); ink.style = Paint.Style.STROKE; ink.strokeWidth = 1.6f * d
                     c.drawLine(r.left + 8.5f * d, r.top + 12f * d, r.left + 15.5f * d, r.top + 12f * d, ink)
@@ -2084,7 +2008,13 @@ object ThunderSkin {
                 val w = dc.w * cellS + (dc.w - 1) * gap
                 val h = dc.h * cellS + (dc.h - 1) * gap
                 val r = RectF(dragX - offX, dragY + scroll - offY, dragX - offX + w, dragY + scroll - offY + h)
-                c.saveLayerAlpha(r.left - 8f * d, r.top - 8f * d, r.right + 8f * d, r.bottom + 8f * d, 230)
+                // the tile sticks to the finger; its glide starts here when it is let go
+                glides.getOrPut(dc.spec) { Glide(RectF(r)) }.let { it.r.set(r); it.v.fill(0f) }
+                var left = frameDt
+                while (left > 0f) { val step = minOf(left, 0.004f); liftV += (600f * (1.08f - lift) - 30f * liftV) * step; lift += liftV * step; left -= step }
+                if (kotlin.math.abs(1.08f - lift) > 0.002f) moving = true
+                c.save()
+                c.scale(lift, lift, r.centerX(), r.centerY())
                 drawTile(c, r, dc.w, dc.h, st(dc.spec), true, false)
                 c.restore()
             }
@@ -2099,6 +2029,7 @@ object ThunderSkin {
             }
             c.restore()
             if (colorable()) drawColorBar(c)
+            endFrame()
         }
 
         private fun drawPaged(c: Canvas) {
@@ -2512,7 +2443,7 @@ object ThunderSkin {
                 val icol = (col and 0x00FFFFFF) or ((((col ushr 24) * dim) / 255) shl 24)
                 drawIcon(c, ts, pr.centerX(), pr.centerY(), ps * 0.46f, icol)
                 if (titleOn) {
-                    small.color = (pal.onGlass and 0x00FFFFFF) or (dim shl 24)
+                    small.color = (pal.text and 0x00FFFFFF) or (dim shl 24)
                     val lines = wrap(ts.label, small, r.width() + gap - 2f * d, 2)
                     var y = pr.bottom + 14f * d
                     for (l in lines) { c.drawText(l, r.centerX(), y, small); y += 12f * d }
@@ -2719,6 +2650,12 @@ object ThunderSkin {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.x; downY = e.y; lastY = e.y; lastX = e.x; changed = false
                     anim?.cancel()
+                    val caught = !scroller.isFinished
+                    stopFling()
+                    tracker?.recycle()
+                    tracker = android.view.VelocityTracker.obtain().also { it.addMovement(e) }
+                    // a touch that stops a fling only stops it
+                    if (caught && editing) { mode = 2; hitKind = 0; parent?.requestDisallowInterceptTouchEvent(true); return true }
                     hit(e.x, e.y)
                     val scrollable = contentH > height + 1f && !plated
                     val paged = plated && pages > 1
@@ -2728,7 +2665,7 @@ object ThunderSkin {
                         dragLevel = shown[placed[hitP].cell.spec] ?: 0f; postDelayed(sliderHold, ViewConfiguration.getLongPressTimeout().toLong()); return true
                     }
                     if (hitKind == 0) { if (!scrollable && !editing && !paged) return false; mode = 1; return true }
-                    if (hitKind == 3) { mode = 4; sel = placed[hitP].cell; invalidate(); return true }
+                    if (hitKind == 3) { mode = 4; sel = placed[hitP].cell; sizeX = rects[hitP].left; sizeY = rects[hitP].top; performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); invalidate(); return true }
                     mode = 1
                     if (!editing && hitKind == 1) { pressed = placed[hitP].cell; invalidate() }
                     else if (!editing && (hitKind == 6 || hitKind == 7)) { pressed = head.getOrNull(hitP); invalidate() }
@@ -2736,6 +2673,7 @@ object ThunderSkin {
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    tracker?.addMovement(e)
                     val dy = e.y - lastY
                     lastY = e.y
                     val dx = e.x - lastX
@@ -2751,8 +2689,8 @@ object ThunderSkin {
                             else if ((contentH > height + 1f && !plated) || editing) { mode = 2; parent?.requestDisallowInterceptTouchEvent(true) } else mode = 0
                             invalidate()
                         }
-                        2 -> { scroll -= dy; clampScroll(); invalidate() }
-                        3 -> { dragX = e.x; dragY = e.y; reorder(); edgeScroll(); invalidate() }
+                        2 -> { scroll -= if (scroll < 0f || scroll > maxScroll()) dy * 0.4f else dy; invalidate() }
+                        3 -> { dragX = e.x; dragY = e.y; reorder(); invalidate() }
                         4 -> { resize(e.x, e.y); invalidate() }
                     }
                     return true
@@ -2762,6 +2700,9 @@ object ThunderSkin {
                     val m = mode
                     mode = 0
                     if (m == 1) tap()
+                    if (m == 2) { tracker?.addMovement(e); tracker?.computeCurrentVelocity(1000, 8000f * d); release(tracker?.yVelocity ?: 0f) }
+                    removeCallbacks(edger)
+                    tracker?.recycle(); tracker = null
                     if (m == 6) { removeCallbacks(sliderHold); slide(e.x, e.y, true) }
                     if (m == 5) {
                         val dd = e.x - downX
@@ -2776,6 +2717,9 @@ object ThunderSkin {
                     removeCallbacks(longPress); removeCallbacks(sliderHold)
                     if ((mode == 3 || mode == 4) && changed) save()
                     if (mode == 5) snap(pageNo)
+                    if (mode == 2) release(0f)
+                    removeCallbacks(edger)
+                    tracker?.recycle(); tracker = null
                     mode = 0; dragCell = null; pressed = null
                     invalidate()
                     return true
@@ -2857,18 +2801,15 @@ object ThunderSkin {
             var target: Cell? = null
             for (i in placed.indices) if (placed[i].cell !== dc && rects[i].contains(px, py)) { target = placed[i].cell; break }
             val from = cells.indexOf(dc)
+            // one move per tile entered, so two sizes can never swap back and forth under a still finger
+            if (target != null && target === lastTarget) return
+            lastTarget = target
             if (target != null) {
                 val to = cells.indexOf(target)
-                if (from >= 0 && to >= 0 && from != to) { cells.add(to, cells.removeAt(from)); changed = true; rebuild() }
+                if (from >= 0 && to >= 0 && from != to) { cells.add(to, cells.removeAt(from)); changed = true; rebuild(); performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
             } else if (py > gridEnd && py < gridEnd + padY + 18f * d && from >= 0 && from != cells.size - 1) {
                 cells.add(cells.removeAt(from)); changed = true; rebuild()
             }
-        }
-
-        private fun edgeScroll() {
-            val step = 7f * d
-            if (dragY < 44f * d) { scroll -= step; clampScroll() }
-            else if (dragY > height - 44f * d) { scroll += step; clampScroll() }
         }
 
         /** The handle sets the size in whole cells, 1x1 .. 4x4. */
@@ -2877,14 +2818,16 @@ object ThunderSkin {
             if (sc.spec == Media.CONN) return
             val i = placed.indexOfFirst { it.cell === sc }
             if (i < 0) return
-            val r = rects[i]
             val y = yIn + scroll
             val slider = isSlider(sc.spec)
-            var w = Math.round((x - r.left + gap) / (cellS + gap)).coerceIn(1, 4)
+            // measured from where the handle was grabbed; a size changes only well past the half way point (no flicker)
+            val fw = (x - sizeX + gap) / (cellS + gap)
+            val fh = (y - sizeY + gap) / (cellS + gap)
+            var w = if (kotlin.math.abs(fw - sc.w) > 0.65f) Math.round(fw).coerceIn(1, 4) else sc.w
             // media: half or full width only
-            if (sc.spec == Media.SPEC) w = if (x - r.left > 3f * cellS) 4 else 2
-            val h = Math.round((y - r.top + gap) / (cellS + gap)).coerceIn(1, if (slider) 4 else 2)
-            if (w != sc.w || h != sc.h) { sc.w = w; sc.h = h; changed = true; rebuild() }
+            if (sc.spec == Media.SPEC) w = if (fw > (if (sc.w == 4) 2.8f else 3.2f)) 4 else 2
+            val h = if (kotlin.math.abs(fh - sc.h) > 0.65f) Math.round(fh).coerceIn(1, if (slider) 4 else 2) else sc.h
+            if (w != sc.w || h != sc.h) { sc.w = w; sc.h = h; changed = true; rebuild(); performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
         }
     }
 
@@ -3055,8 +2998,6 @@ object ThunderSkin {
             chipBox.layout(w - 96f * d, 14f * d, w - 16f * d, 14f * d + 28f * d)
         }
         override fun onDraw(c: Canvas) {
-            // the card is glass in both looks: white text and skeleton rows on it
-            title.color = pal.onGlass; chip.color = pal.onSub; bar.color = 0x26FFFFFF
             box.draw(c)
             c.drawText("Notifications", 20f * d, 33f * d, title)
             if (!narrow()) {
@@ -3276,10 +3217,9 @@ object ThunderSkin {
 
     private class SkinView(ctx: Context, private val single: Boolean) : FrameLayout(ctx) {
         private val d = ctx.resources.displayMetrics.density
-        // v75z2: dynamic look. Starts in the night look; every time the shade opens [adapt] measures what is behind it and [setLook] switches
-        // (night look = white text on frosted glass, light look = dark text on a light sheet). On a light system theme the night sheet has no tint.
-        private val sysLight = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES
-        private val pal = Pal(sysLight).also { QsStyles.light = false }
+        // the shade is always the night look
+        private val pal = Pal(true)
+            .also { QsStyles.light = false }
         private val sheet = object : FrameLayout(ctx) {
             private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
             private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
@@ -3371,7 +3311,6 @@ object ThunderSkin {
          */
         fun setSide(side: Int) {
             curSide = side
-            adapt()
             QsCfg.read(context)
             seenCfg = QsCfg.stamp
             applyLayout()
@@ -3415,37 +3354,6 @@ object ThunderSkin {
             }
             header.canEdit = !notifOnly
             header.editing = editing
-        }
-
-        /** Every view redraws with the palette it has now (the colours are read at draw time). */
-        private fun repaint(v: View) {
-            v.invalidate()
-            if (v is ViewGroup) for (i in 0 until v.childCount) repaint(v.getChildAt(i))
-        }
-
-        private fun setLook(light: Boolean, luma: Float = -1f) {
-            if (!pal.set(!light, luma)) return
-            QsStyles.light = light
-            Log.i(TAG, "look -> ${if (light) "light" else "night"}")
-            repaint(this)
-        }
-
-        /**
-         * v75z2 dynamic visibility, once per open: look at what is behind the shade and take the look that can be read on it.
-         * The decision has a dead band (bright from 52 %, back to night at 40 %, in between it keeps the current look) so a mid grey backdrop
-         * does not flip it. Unknown backdrop = the system theme. Setting `thunder_qs_adapt`: 0 night, 1 auto, 2 light.
-         */
-        private fun adapt() {
-            try {
-                when (Backdrop.mode(context)) {
-                    0 -> setLook(false)
-                    2 -> setLook(true)
-                    else -> Backdrop.measure(context, lastBar != 0) { l ->
-                        val v = if (l >= 0f) l else if (sysLight) 0.85f else 0.15f
-                        setLook(if (v >= 0.52f) true else if (v <= 0.40f) false else !pal.night, v)
-                    }
-                }
-            } catch (t: Throwable) { Log.w(TAG, "adapt failed", t) }
         }
 
         private var panel: Panel? = null

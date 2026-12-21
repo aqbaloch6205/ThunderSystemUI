@@ -26,7 +26,6 @@ object StatusKeys {
     const val QS_GLASS = "thunder_qs_glass"             // 0 / 1, default 1: AGSL glass light on the plates, 0 = plain frosted
     const val QS_PANEL_GLASS = "thunder_qs_panel_glass" // 0 / 1, default 0: liquid glass light over the whole panel
     const val QS_GLASS_TYPE = "thunder_qs_glass_type"   // 0 Thunder glass, 1 HyperOS style (edge refraction + colour fringe)
-    const val QS_ADAPT = "thunder_qs_adapt"             // 0 always the night look, 1 auto (default): the panel looks at what is behind it and takes the night or the light look, 2 always the light look
     const val QS_TILE_COLORS = "thunder_qs_tile_colors" // "spec|argb;..." colour of single tiles while on, picked in the panel editor
     const val QS_STYLE = "thunder_qs_style"             // tile style, ids: QsStyles (0 Vivo default, 1 Thunder, 2 Round, 3 Square, 4 iOS, 5 Squircle, 6 Outline, 7 Flat). Read live by hook/ThunderSkin
     const val QS_TITLES = "thunder_qs_titles"           // 0 / 1, default 1: name under every 1x1 tile
@@ -43,7 +42,7 @@ object StatusKeys {
     const val BRIDGE_VER = "thunder_sb_bridge_ver"
 
     /** Bump with every release of the hook / art code. Same number as versionCode in app/build.gradle.kts. */
-    const val VERSION = 102
+    const val VERSION = 105
 
     fun int(cr: ContentResolver, key: String, def: Int): Int =
         try { Settings.System.getInt(cr, key, def) } catch (_: Throwable) { def }

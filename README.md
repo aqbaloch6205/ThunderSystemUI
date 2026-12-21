@@ -232,18 +232,8 @@ Per tile colour in the panel editor, readable light theme, second glass type (Hy
 ## v75z (app only, versionCode 100)
 Shade is always the night look. No clipping on tile bounce, spring press / pop, smoother slider card open and close, card fits short screens. Not compiled locally.
 
-## v75z2 (app only, versionCode 102): dynamic visibility
-The shade is no longer always the night look. On a bright background (white app, light wallpaper) white text on frosted glass was invisible, so the panel now looks at what is behind it every time it opens and picks the look that can be read:
+## v76 (app only, versionCode 101)
+Glass type 1 is now curved lens glass (AGSL, single pass, flat centre exits early). Not compiled locally.
 
-| Look | When | What |
-|---|---|---|
-| Night | dark backdrop | white text + icons on frosted glass (as before; on a light system theme the sheet has no tint, a mid-dark backdrop gets up to 25 % smoke) |
-| Light | bright backdrop | light frosted sheet, dark text / clock / status row directly on it, dark glass cards and plates (a bit stronger than v75y, 60 %) with white icons and labels, lit tiles blue |
-
-- **Measuring** (`ThunderSkin.Backdrop`, off the main thread, once per open): the launcher on top, or the lock screen pulled = the wallpaper (`WallpaperColors`, lock wallpaper on the lock screen); an app on top = a fresh snapshot of that task (hidden `IActivityTaskManager.takeTaskSnapshot`, then the cached `getTaskSnapshot`, reflection, SystemUI has READ_FRAME_BUFFER) shrunk to 36 x 72 and averaged (`Luma.region`). Any failure = unknown = the system theme decides.
-- **Decision**: bright from 52 %, back to night at 40 %, in between it keeps the look it has (dead band, no flipping on mid grey).
-- **Setting** `thunder_qs_adapt` (page: Quick settings, "Panel colours"): 0 always Night, 1 Auto (default), 2 always Light. Read every time the shade opens.
-- `Pal` is now mutable (`Pal.set`, `ver`); `GlassBox` rebuilds its edge gradient when `ver` changes; views read their colours at draw time and the skin repaints the whole tree when the look flips. `QsStyles.light` follows the look (plates).
-- Log: `adb logcat -s ThunderSkin` shows `backdrop home=.. task=.. luma=..` and `look -> light / night`. Build tag `v75z2`. Not compiled here (no Android SDK in the sandbox): CI does the real build. Restart SystemUI after install.
-
-Commit: `feat(shade): dynamic visibility, the panel switches between the night look and a light look from the brightness behind it, Panel colours setting (v75z2)`
+## v79 (app only, versionCode 105, based on v76)
+Curved glass only, no light theme tint. Edit mode: gliding tiles, fling and rubber band scroll, frame driven edge scroll, stable reorder and resize. Not compiled locally.
