@@ -84,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v75y"
+    private const val BUILD = "v76"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -401,8 +401,8 @@ object ThunderSkin {
     // ------------------------------------------------------------------------------------------------------------------------------
 
     /** Frosted dark glass in every theme (never a white sheet): a light tint over the stock window blur. */
-    private class Pal(val night: Boolean = true) {
-        val sheet = if (night) 0x7312161F else 0xB8DDE2EC.toInt()     // tint, the stock blur shows through
+    private class Pal(val night: Boolean = true, brightBehind: Boolean = false) {
+        val sheet = if (!night) 0xB8DDE2EC.toInt() else if (brightBehind) 0xE010121A.toInt() else 0x7312161F     // tint, the stock blur shows through
         val glass = if (night) 0x2EFFFFFF else 0x80343D52.toInt()
         /** Text and icons inside a glass plate: light on both themes. */
         val onGlass = 0xFFF4F6FA.toInt()
@@ -431,15 +431,34 @@ object ThunderSkin {
                     float sd = length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - radius;
                     float cover = clamp(0.5 - sd, 0.0, 1.0);
                     if (kind > 0.5) {
-                        float s = min(sd, 0.0) / dens;
-                        float2 n = normalize(q / size + 0.0001);
-                        float lit = pow(abs(dot(n, float2(-0.62, -0.78))), 2.0);
-                        float line = exp(s / 0.9) * (0.35 + 0.60 * lit);
-                        float3 lens = float3(exp(-pow((s + 2.0) / 1.8, 2.0)), exp(-pow((s + 3.6) / 1.8, 2.0)), exp(-pow((s + 5.2) / 1.8, 2.0)));
-                        float3 hue = 0.5 + 0.5 * cos(atan(n.y, n.x) + float3(0.0, 2.1, 4.2));
-                        float3 rgb = float3(line) + lens * 0.22 + hue * exp(s / 4.0) * 0.30 * (0.3 + lit);
-                        rgb = min(rgb, float3(1.0)) * cover;
-                        return half4(half3(rgb), max(rgb.r, max(rgb.g, rgb.b)));
+                        // curved lens: a rounded bevel around a carved (slightly concave) centre. One pass, no loops, no textures.
+                        if (cover <= 0.0) return half4(0.0);
+                        float px = max(-sd, 0.0) / dens;
+                        float bevel = min(18.0, min(size.x, size.y) * 0.28 / dens);
+                        float y = (p.y - origin.y) / size.y;
+                        float carve = 0.07 * smoothstep(0.45, 1.0, y);
+                        float carveDark = 0.10 * (1.0 - smoothstep(0.0, 0.6, y));
+                        if (px >= bevel) {
+                            return half4(half3(carve), carve + carveDark * (1.0 - carve)) * half(cover);
+                        }
+                        float2 m = max(k, 0.0);
+                        float2 g = (m.x + m.y > 0.0) ? normalize(m) : (k.x > k.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
+                        float2 n = g * float2(q.x < 0.0 ? -1.0 : 1.0, q.y < 0.0 ? -1.0 : 1.0);
+                        float d1 = dot(n, float2(-0.55, -0.835));
+                        float top = max(d1, 0.0);
+                        float low = max(-d1, 0.0);
+                        float t = 1.0 - px / bevel;
+                        float bend = t * t * t;
+                        float rim = exp(-px / 0.9) * (0.22 + 0.75 * top * top + 0.65 * low * low);
+                        float wall = bend * (0.07 + 0.30 * low * low + 0.10 * top);
+                        float w = (px - bevel * 0.45) / (bevel * 0.22);
+                        float groove = exp(-w * w) * (0.08 + 0.16 * top);
+                        float3 c3 = (float3(px) - float3(1.6, 2.7, 3.8)) / 1.1;
+                        float3 fringe = exp(-c3 * c3) * (0.06 + 0.34 * low * low + 0.10 * top);
+                        float3 rgb = min(float3(rim + wall + carve * (1.0 - t)) + fringe, float3(1.0));
+                        float light = max(rgb.r, max(rgb.g, rgb.b));
+                        float alpha = light + (groove + carveDark * (1.0 - t)) * (1.0 - light);
+                        return half4(half3(rgb), alpha) * half(cover);
                     }
                     float rim = exp(min(sd, 0.0) / (1.5 * dens));
                     float light = abs(dot(normalize(q / size + 0.0001), float2(-0.6, -0.8)));
@@ -1686,7 +1705,7 @@ object ThunderSkin {
             active = on
             if (on) {
                 shown.clear(); stamp.clear(); levelAt.clear()
-                openAt = android.os.SystemClock.uptimeMillis(); press.clear()
+                openAt = android.os.SystemClock.uptimeMillis(); springs.clear()
                 Media.onChange = { invalidate() }
                 QsCfg.read(context)
                 Media.refresh(context)
@@ -1866,7 +1885,9 @@ object ThunderSkin {
         override fun onDraw(c: Canvas) {
             if (plated) { drawPaged(c); return }
             c.save()
-            c.clipRect(0f, 0f, width.toFloat(), height.toFloat())
+            val bleed = 12f * d
+            val scrolls = contentH > height + 1f
+            c.clipRect(-bleed, if (scrolls) 0f else -bleed, width + bleed, height + if (scrolls) 0f else bleed)
             c.translate(0f, -scroll)
             if (editing && styled) {
                 // vivo "Customise" look: help line, a glass card with the tiles, a divider, a second card with the tiles that can be added
@@ -2399,9 +2420,22 @@ object ThunderSkin {
             }
         }
 
-        private val press = HashMap<String, Float>()
+        private class Spring {
+            var x = 1f
+            var v = 0f
+            private var last = 0L
+            /** One frame toward [target]; true while still moving. */
+            fun step(target: Float, now: Long, k: Float, zeta: Float): Boolean {
+                var dt = if (last == 0L) 0.016f else minOf(0.048f, (now - last) / 1000f)
+                last = now
+                val c = 2f * zeta * kotlin.math.sqrt(k)
+                while (dt > 0f) { val h = minOf(dt, 0.004f); v += (k * (target - x) - c * v) * h; x += v * h; dt -= h }
+                if (kotlin.math.abs(target - x) < 0.002f && kotlin.math.abs(v) < 0.03f) { x = target; v = 0f; last = 0L; return false }
+                return true
+            }
+        }
+        private val springs = HashMap<String, Spring>()
         private val lastState = HashMap<String, Int>()
-        private val popAt = HashMap<String, Long>()
         private var openAt = 0L
 
         private fun drawTile(c: Canvas, r: RectF, w: Int, h: Int, ts: TS?, selected: Boolean, ghost: Boolean, isPressed: Boolean = false) {
@@ -2410,15 +2444,13 @@ object ThunderSkin {
             val now = android.os.SystemClock.uptimeMillis()
             val key = ts.spec
             var moving = false
-            val target = if (pressed?.spec == key && !isSlider(key) && key != Media.CONN && key != Media.SPEC) 0.90f else 1f
-            var sc = press[key] ?: 1f
-            sc += (target - sc) * 0.28f
-            if (kotlin.math.abs(target - sc) < 0.004f) sc = target else moving = true
-            press[key] = sc
+            val down = pressed?.spec == key && !isSlider(key) && key != Media.CONN && key != Media.SPEC
+            val target = if (!down) 1f else if (w > 1) 0.955f else 0.90f
+            val sp0 = springs.getOrPut(key) { Spring() }
             val old = lastState.put(key, ts.state)
-            if (old != null && old != ts.state) popAt[key] = now
-            val pop = now - (popAt[key] ?: 0L)
-            if (pop < 320L) { sc *= 1f + 0.09f * kotlin.math.sin(Math.PI * pop / 320.0).toFloat(); moving = true }
+            if (old != null && old != ts.state) sp0.v += if (w > 1) 0.9f else 1.8f
+            if (sp0.step(target, now, if (down) 900f else 420f, if (down) 0.85f else 0.48f)) moving = true
+            var sc = sp0.x
             val age = now - openAt - (maxOf(0f, r.top) / d * 0.22f + r.left / d * 0.10f).toLong()
             if (age < 420L) {
                 val t = (age / 420f).coerceIn(0f, 1f) - 1f
@@ -2936,13 +2968,15 @@ object ThunderSkin {
             Src.listen(context, specs.filter { !own(it) }, true)
             read()
             postDelayed({ read() }, 300)
-            run(1f, 460L, android.view.animation.PathInterpolator(0.22f, 1.18f, 0.36f, 1f)) {}
+            // soft spring: about 2 % overshoot, long settle
+            run(1f, 520L, android.animation.TimeInterpolator { p -> if (p >= 1f) 1f else 1f - kotlin.math.exp(-7.5f * p) * (kotlin.math.cos(6f * p) + 1.25f * kotlin.math.sin(6f * p)) }) {}
         }
 
         fun close() {
             if (closing) return
             closing = true
-            run(0f, 340L, android.view.animation.PathInterpolator(0.3f, 0f, 0.15f, 1f)) { (parent as? ViewGroup)?.removeView(this) }
+            // no bounce on the way back, so it lands exactly on its slider
+            run(0f, 360L, android.animation.TimeInterpolator { p -> if (p >= 1f) 1f else (1f - (1f + 9f * p) * kotlin.math.exp(-9f * p)) / 0.99877f }) { (parent as? ViewGroup)?.removeView(this) }
         }
 
         private fun run(to: Float, ms: Long, curve: android.animation.TimeInterpolator, end: () -> Unit) {
@@ -2962,7 +2996,7 @@ object ThunderSkin {
 
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
             val cw = minOf(w - 40f * d, 320f * d)
-            val sh = minOf(400f * d, h * 0.50f)
+            val sh = minOf(400f * d, h * 0.50f, h - 196f * d - 32f * d).coerceAtLeast(96f * d)
             val ch = sh + 196f * d
             card.set((w - cw) / 2f, (h - ch) / 2f, (w + cw) / 2f, (h + ch) / 2f)
             slot.set(w / 2f - 70f * d, card.top + 68f * d, w / 2f + 70f * d, card.top + 68f * d + sh)
@@ -2982,6 +3016,10 @@ object ThunderSkin {
             val f = t.coerceIn(0f, 1f)
             mix(box, src, card, t)
             mix(cur, src, slot, t)
+            if (t > 1f) { // the overshoot never leaves the screen
+                box.left = maxOf(box.left, 4f * d); box.top = maxOf(box.top, 4f * d)
+                box.right = minOf(box.right, width - 4f * d); box.bottom = minOf(box.bottom, height - 4f * d)
+            }
             val rad = 36f * d
             pt.style = Paint.Style.FILL
             val base = if (pal.night) 0x2A303C else 0x4A5368
@@ -2991,11 +3029,15 @@ object ThunderSkin {
             grid.drawTall(c, cur, spec, false, value, cur.height() > cur.width(), false)
             val a = ((f - 0.55f) / 0.45f).coerceIn(0f, 1f)
             if (a <= 0f) return
-            val save = c.saveLayerAlpha(box.left, box.top, box.right, box.bottom, (255 * a).toInt())
+            val save = c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * a).toInt())
             c.translate(0f, (1f - a) * 14f * d)
             pt.color = pal.onGlass; pt.textAlign = Paint.Align.CENTER; pt.typeface = face(true); pt.textSize = 19f * d
             c.drawText((if (bright) "Brightness  " else "Volume  ") + Math.round(value * 100) + "%", card.centerX(), card.top + 42f * d, pt)
-            for ((s, r) in keys) {
+            for ((i, key) in keys.withIndex()) {
+                val (s, r) = key
+                val rise = ((f - 0.60f - 0.08f * i) / 0.24f).coerceIn(0f, 1f)
+                c.save()
+                c.translate(0f, (1f - rise) * 18f * d)
                 val ts = states[s]
                 val ringer = try { am.ringerMode } catch (_: Throwable) { 2 }
                 val on = if (s == "auto") isAuto() else if (s == "ringer") ringer != 2 else ts?.state == 2
@@ -3012,6 +3054,7 @@ object ThunderSkin {
                 pt.style = Paint.Style.FILL; pt.color = pal.onGlass; pt.textSize = 12f * d; pt.typeface = face(false); pt.textAlign = Paint.Align.CENTER
                 val label = when (s) { "auto" -> "Auto"; "ringer" -> if (ringer == 2) "Ring" else if (ringer == 1) "Vibrate" else "Silent"; "dark" -> "Dark"; "night" -> "Night light"; else -> "DND" }
                 c.drawText(label, r.centerX(), r.bottom + 19f * d, pt)
+                c.restore()
             }
             c.restoreToCount(save)
         }
@@ -3083,8 +3126,10 @@ object ThunderSkin {
 
     private class SkinView(ctx: Context, private val single: Boolean) : FrameLayout(ctx) {
         private val d = ctx.resources.displayMetrics.density
-        private val pal = Pal((ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_NO)
-            .also { QsStyles.light = !it.night }
+        // v75z: the shade is always the night look. On a light system theme only the sheet tint gets stronger,
+        // because the stock scrim behind it is bright there.
+        private val pal = Pal(true, (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES)
+            .also { QsStyles.light = false }
         private val sheet = object : FrameLayout(ctx) {
             private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
             private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
@@ -3142,6 +3187,7 @@ object ThunderSkin {
             val sb = if (sbId > 0) ctx.resources.getDimensionPixelSize(sbId) else (28 * d).toInt()
             val side = (18 * d).toInt()
             content.orientation = LinearLayout.VERTICAL
+            for (g in listOf<ViewGroup>(this, sheet, content, qs, gridCard, sliderCard)) { g.clipChildren = false; g.clipToPadding = false }
             content.setPadding(side, 0, side, (28 * d).toInt())
             sheet.addView(content, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             fun add(v: View, h: Int, top: Float) {
