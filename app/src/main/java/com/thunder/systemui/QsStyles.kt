@@ -71,19 +71,35 @@ object QsStyles {
         else -> 0.5f
     }
 
-    /** The colour a lit tile takes (iOS: per tile, the other styles use it for the icon or not at all). */
+    /** The colour a lit tile takes (v86: one clean premium palette per tile; iOS / Leaf / Gem / Candy colour the plate with it, Vivo / Neon colour the icon). */
     fun accent(spec: String): Int {
         val s = spec.lowercase()
         return when {
-            s == "wifi" || s == "internet" -> 0xFF2F6BFF.toInt()
-            s == "cell" || s.contains("data") || s.contains("hotspot") || s.contains("saver") || s == "battery" -> 0xFF30B85A.toInt()
-            s.contains("airplane") || s.contains("flight") || s.contains("plane") || s.contains("rotat") -> 0xFFFF9F0A.toInt()
-            s.contains("flash") || s.contains("torch") -> 0xFFFFB800.toInt()
-            s == "dnd" || s.contains("mode") -> 0xFF6E5CE6.toInt()
-            s.contains("ring") || s.contains("alarm") -> 0xFFFF9F0A.toInt()
-            else -> 0xFF2F6BFF.toInt()
+            s.contains("flash") || s.contains("torch") -> 0xFFFFA800.toInt()                       // amber
+            s == "wifi" || s == "internet" || s.contains("wifi") -> 0xFF2F7BFF.toInt()              // blue
+            s == "bt" || s.contains("bluetooth") -> 0xFF2F7BFF.toInt()                             // blue
+            s == "cell" || s.contains("data") -> 0xFF30C25E.toInt()                                // green
+            s.contains("hotspot") || s.contains("tether") -> 0xFF30C25E.toInt()
+            s.contains("saver") || s == "battery" -> 0xFF34C759.toInt()
+            s.contains("airplane") || s.contains("flight") || s.contains("plane") -> 0xFFFF9500.toInt() // orange
+            s.contains("rotat") -> 0xFF14B8D4.toInt()                                              // cyan
+            s.contains("alarm") || s.contains("ring") -> 0xFFFF9F0A.toInt()
+            s.contains("dnd") || s.contains("mode") || s.contains("zen") -> 0xFF7A5CFF.toInt()      // violet
+            s.contains("dark") || s.contains("night") -> 0xFF5E5CE6.toInt()                        // indigo
+            s.contains("record") || s.contains("screenrecord") -> 0xFFFF453A.toInt()               // red
+            s.contains("location") || s.contains("gps") -> 0xFF2F7BFF.toInt()
+            s.contains("nfc") -> 0xFF14B8D4.toInt()
+            s.contains("cast") -> 0xFF2F7BFF.toInt()
+            s.contains("wallet") || s.contains("qr") -> 0xFFFF7A2F.toInt()
+            s.contains("blur") -> 0xFF14B8D4.toInt()
+            s.contains("sound") || s.contains("dac") || s.contains("audio") -> 0xFFFF4F8B.toInt()
+            s.contains("sim") || s.contains("card") -> 0xFF30C25E.toInt()
+            else -> 0xFF2F7BFF.toInt()
         }
     }
+
+    /** Frosted white for a lit Vivo plate / icon circle: glass, not a solid sheet. */
+    val GLASS_ON: Int = 0xB8FFFFFF.toInt()
 
     /** Styles that colour a lit plate with the tile's own colour. */
     private fun colourful(style: Int) = style == IOS || style == LEAF || style == GEM || style == CANDY
@@ -94,7 +110,7 @@ object QsStyles {
     } else if (light) {
         if (style == NEON) (if (on) 0x332F6BFF else 0x1A343D52) else if (on) (if (colourful(style)) accent else 0xFF2F6BFF.toInt()) else 0x80343D52.toInt()
     } else when (style) {
-        VIVO -> if (on) 0xFFFFFFFF.toInt() else 0x30FFFFFF
+        VIVO -> if (on) GLASS_ON else 0x30FFFFFF
         NEON -> if (on) (accent and 0x00FFFFFF) or (0x3A shl 24) else 0x14FFFFFF
         ROUND, SQUIRCLE -> if (on) 0xFF2F6BFF.toInt() else 0x30FFFFFF
         else -> if (on) accent else 0x33FFFFFF

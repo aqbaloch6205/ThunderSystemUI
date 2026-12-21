@@ -1277,8 +1277,8 @@ object ThunderSkin {
         }
     }
 
-    /** The four round buttons of the connectivity box: Wi-Fi, mobile data, Bluetooth, airplane (first spec this ROM has). */
-    private fun connSpecs(c: Context): List<String> = listOf(listOf("internet", "wifi"), listOf("cell", "data"), listOf("bt"), listOf("airplane", "plane"))
+    /** The three buttons of the connectivity box (v86): one wide Wi-Fi on top, mobile data and airplane below with a hairline between (first spec this ROM has). */
+    private fun connSpecs(c: Context): List<String> = listOf(listOf("internet", "wifi"), listOf("cell", "data"), listOf("airplane", "plane"))
         .mapNotNull { alt -> alt.firstOrNull { Src.has(c, it) } }
 
     /** One front for both sources. */
@@ -2376,7 +2376,7 @@ object ThunderSkin {
         /** The connectivity box button under the finger (2 x 2). */
         private fun connAt(i: Int): String? {
             val r = rects.getOrNull(i) ?: return null
-            val n = (if (downY + scroll > r.centerY()) 2 else 0) + (if (downX > r.centerX()) 1 else 0)
+            val n = if (downY + scroll <= r.centerY()) 0 else if (downX > r.centerX()) 2 else 1
             return connSpecs(context).getOrNull(n)
         }
 
@@ -2427,12 +2427,36 @@ object ThunderSkin {
                 box(r, radFor(r))
                 if (w < 2) { for (i in 0..3) { pt.color = white; c.drawCircle(r.centerX() + (if (i % 2 == 0) -1 else 1) * 9f * d, r.centerY() + (if (i < 2) -1 else 1) * 9f * d, 6f * d, pt) }; return }
                 val half = r.width() * 0.19f
-                for ((i, sp) in conn.withIndex()) {
+                val pad = r.width() * 0.09f
+                // top: one wide Wi-Fi plate with its icon and name
+                conn.getOrNull(0)?.let { sp ->
+                    val t = st(sp) ?: return@let
+                    val cy = r.top + r.height() * 0.28f
+                    val b = RectF(r.left + pad, cy - half, r.right - pad, cy + half)
+                    val lit = t.state == 2
+                    val acc = QsStyles.accent(t.spec)
+                    QsStyles.onColor = TileColors.of(t.spec)
+                    QsStyles.drawPlate(c, b, st, lit, acc, d, pt)
+                    pt.style = Paint.Style.FILL
+                    plateGlass(c, b, st, minOf(QsStyles.radiusFrac(st) * b.height(), b.height() / 2f), d)
+                    val col = QsStyles.ink(st, lit, acc)
+                    val ic = if (t.state == 0) (col and 0x00FFFFFF) or (0x80 shl 24) else col
+                    drawIcon(c, t, b.left + b.height() * 0.5f, b.centerY(), b.height() * 0.44f, ic)
+                    pt.style = Paint.Style.FILL; pt.textSize = 14f * sp; pt.typeface = face(true); pt.textAlign = Paint.Align.LEFT
+                    pt.color = if (lit && st == QsStyles.VIVO && !QsStyles.light) 0xFF1C1F26.toInt() else if (lit) col else white
+                    c.drawText(ellipsize(t.label, pt, b.width() - b.height() - 8f * d), b.left + b.height() * 0.5f + b.height() * 0.22f + 10f * d, b.centerY() + 5f * d, pt)
+                }
+                // bottom: mobile data and airplane, a hairline between them
+                for (i in 1..2) {
+                    val sp = conn.getOrNull(i) ?: continue
                     val t = st(sp) ?: continue
-                    val cx = r.left + r.width() * (if (i % 2 == 0) 0.28f else 0.72f)
-                    val cy = r.top + r.height() * (if (i < 2) 0.28f else 0.72f)
+                    val cx = r.left + r.width() * (if (i == 1) 0.28f else 0.72f)
+                    val cy = r.top + r.height() * 0.72f
                     key(t, RectF(cx - half, cy - half, cx + half, cy + half))
                 }
+                pt.style = Paint.Style.FILL; pt.color = 0x47FFFFFF
+                val hy = r.top + r.height() * 0.72f
+                c.drawRoundRect(r.centerX() - 0.6f * d, hy - half * 0.62f, r.centerX() + 0.6f * d, hy + half * 0.62f, d, d, pt)
                 return
             }
             if (isSlider(ts.spec)) {
@@ -2567,7 +2591,7 @@ object ThunderSkin {
             val soft = (pal.onSub and 0x00FFFFFF) or (dim shl 24)
             // the round icon plate: white (iOS: the tile colour) when on, glass when off
             val bold = st == QsStyles.IOS || st == QsStyles.LEAF || st == QsStyles.GEM || st == QsStyles.CANDY
-            val circle = if (on && QsStyles.onColor != 0) QsStyles.onColor else if (on) (if (bold || !pal.night) accent else if (st == QsStyles.NEON) (accent and 0x00FFFFFF) or (0x3A shl 24) else 0xFFFFFFFF.toInt()) else 0x33FFFFFF
+            val circle = if (on && QsStyles.onColor != 0) QsStyles.onColor else if (on) (if (bold || !pal.night) accent else if (st == QsStyles.NEON) (accent and 0x00FFFFFF) or (0x3A shl 24) else QsStyles.GLASS_ON) else 0x33FFFFFF
             val iconCol = if (on && !bold && pal.night) accent else 0xFFFFFFFF.toInt()
             val pick = if (on && (QsStyles.onIcon != 0 || QsStyles.onColor != 0)) QsStyles.ink(st, true, accent) else iconCol
             val icol = (pick and 0x00FFFFFF) or ((((pick ushr 24) * dim) / 255) shl 24)

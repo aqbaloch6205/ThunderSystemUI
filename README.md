@@ -255,3 +255,8 @@ Slightly thinner slider pills. Tap on the sun of the brightness slider (card and
 
 ## v85 (app only, versionCode 111, based on v84)
 Tile styles: kept iOS, Vivo, Circle, Squircle (shown first in that order). Thunder, Square, Outline and Flat are gone; their saved ids now map to four new looks: Neon (glowing outline, id 1), Leaf (two big and two small corners, id 3), Gem (cut-corner octagon with a lit gradient, id 6), Candy (glossy bubble, id 7). Every style is now a plate with the name under it. Not compiled locally.
+
+### v86 (app only, versionCode 112)
+- Connectivity box: Bluetooth removed. Wide Wi-Fi plate on top (icon + name), mobile data and airplane below with a thin hairline between them (`connSpecs`, `connAt`, `drawCc` in ThunderSkin.kt).
+- Lit Vivo plates and icon circles are frosted glass white (`QsStyles.GLASS_ON`, 72 % white) instead of solid white.
+- `QsStyles.accent` is one palette per tile for every style: torch amber, Wi-Fi / Bluetooth / cast blue, data / hotspot / saver green, airplane orange, rotate / NFC / blur cyan, DND violet, dark theme indigo, record red, wallet coral, sound pink.
