@@ -210,3 +210,6 @@ Commit: `fix(qs): limit tile resize to 2x2 (v75r)`
 
 ## v75s: split quick settings + media widget
 The split quick settings side has its own layout (`thunder_qs_layout_split`), a resizable media widget (`thunder_media`: 2x2 default, 2x1, 4x1, 4x2), brightness and volume.
+
+## v75t
+Split side = own OriginOS style control centre (`thunder_qs_layout_cc`): connectivity box, media, pills, tall sliders, round tiles, full page.

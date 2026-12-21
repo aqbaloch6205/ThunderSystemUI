@@ -83,7 +83,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v75s"
+    private const val BUILD = "v75t"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -983,6 +983,11 @@ object ThunderSkin {
     /** v75s: the media widget, a grid cell like a tile (spec [SPEC]). Reads and drives the active media session (SystemUI may do that). */
     private object Media {
         const val SPEC = "thunder_media"
+        // v75t: the other split control centre widgets
+        const val CONN = "thunder_conn"
+        const val BRIGHT = "thunder_bright"
+        const val VOLUME = "thunder_volume"
+        val widgets = listOf(CONN, SPEC, BRIGHT, VOLUME)
         var title = ""
         var artist = ""
         var art: Bitmap? = null
@@ -1028,34 +1033,42 @@ object ThunderSkin {
         }
     }
 
+    /** The four round buttons of the connectivity box: Wi-Fi, mobile data, Bluetooth, airplane (first spec this ROM has). */
+    private fun connSpecs(c: Context): List<String> = listOf(listOf("internet", "wifi"), listOf("cell", "data"), listOf("bt"), listOf("airplane", "plane"))
+        .mapNotNull { alt -> alt.firstOrNull { Src.has(c, it) } }
+
     /** One front for both sources. */
     private object Src {
         fun stock(c: Context) = StockSrc.ok(c)
         fun defaults(c: Context): List<String> = if (stock(c)) StockSrc.current(c).keys.toList() else Builtin.specs
-        fun all(c: Context): List<String> = listOf(Media.SPEC) + (if (stock(c)) StockSrc.all(c) else Builtin.specs)
-        fun has(c: Context, spec: String): Boolean = if (spec == Media.SPEC) true else if (stock(c)) StockSrc.has(c, spec) else Builtin.specs.contains(spec)
-        fun state(c: Context, spec: String): TS? = if (spec == Media.SPEC) TS("Media", "", 1, null, -1, spec) else if (stock(c)) StockSrc.read(c, spec) else Builtin.state(spec)
+        fun all(c: Context): List<String> = Media.widgets + (if (stock(c)) StockSrc.all(c) else Builtin.specs)
+        fun has(c: Context, spec: String): Boolean = if (spec in Media.widgets) true else if (stock(c)) StockSrc.has(c, spec) else Builtin.specs.contains(spec)
+        fun state(c: Context, spec: String): TS? = if (spec in Media.widgets) TS("", "", 1, null, -1, spec) else if (stock(c)) StockSrc.read(c, spec) else Builtin.state(spec)
         fun click(c: Context, spec: String, v: View) { if (stock(c)) StockSrc.click(c, spec, v) else Builtin.click(spec) }
         fun longClick(c: Context, spec: String, v: View) { if (stock(c)) StockSrc.longClick(c, spec, v) else Builtin.longClick(spec) }
-        fun listen(c: Context, specs: Collection<String>, on: Boolean) { if (stock(c)) StockSrc.listen(c, specs.filter { it != Media.SPEC }, on) }
+        fun listen(c: Context, specs: Collection<String>, on: Boolean) { if (stock(c)) StockSrc.listen(c, specs.filter { it !in Media.widgets } + (if (specs.contains(Media.CONN)) connSpecs(c) else emptyList()), on) }
         fun release(c: Context, keep: Set<String>) { if (stock(c)) StockSrc.release(keep) }
     }
 
     /** `thunder_qs_layout` = "spec|w|h;spec|w|h;..." (order = order on screen), "" = default (the stock list, all 1x1), "none" = nothing. */
     private object Layout {
         const val KEY = "thunder_qs_layout"
-        const val KEY_SPLIT = "thunder_qs_layout_split"
+        const val KEY_SPLIT = "thunder_qs_layout_cc"
         fun load(c: Context, split: Boolean = false): ArrayList<Cell> {
             val out = ArrayList<Cell>()
             val raw = try { Settings.System.getString(c.contentResolver, if (split) KEY_SPLIT else KEY) } catch (_: Throwable) { null }
             if (split && raw.isNullOrEmpty()) {
-                // first split layout: the single panel's tiles + the media widget right under the big tiles
-                val base = load(c)
-                base.removeAll { it.spec == Media.SPEC }
-                var at = 0
-                if (QsCfg.bigTop) while (at < 2 && at < base.size && base[at].w == 2 && base[at].h == 1) at++
-                base.add(at, Cell(Media.SPEC, 2, 2))
-                return base
+                // OriginOS order: connectivity box + media, two pills beside two tall sliders, then round tiles
+                fun first(vararg a: String) = a.firstOrNull { Src.has(c, it) }
+                val pillA = first("dnd", "modes")
+                val pillB = first("controls", "flashlight", "torch")
+                out.add(Cell(Media.CONN, 2, 2)); out.add(Cell(Media.SPEC, 2, 2))
+                if (pillA != null) out.add(Cell(pillA, 2, 1))
+                out.add(Cell(Media.BRIGHT, 1, 2)); out.add(Cell(Media.VOLUME, 1, 2))
+                if (pillB != null) out.add(Cell(pillB, 2, 1))
+                val used = connSpecs(c) + listOfNotNull(pillA, pillB)
+                for (sp in Src.defaults(c)) if (sp !in used) out.add(Cell(sp, 1, 1))
+                return out
             }
             if (raw.isNullOrEmpty()) {
                 for (s in Src.defaults(c)) out.add(Cell(s, 1, 1))
@@ -1396,7 +1409,8 @@ object ThunderSkin {
     private class QsGrid(ctx: Context, private val pal: Pal) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
         private val sp = ctx.resources.displayMetrics.scaledDensity
-        private val gap = 10f * d
+        private val baseGap = 10f * d
+        private var gap = baseGap
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -1493,7 +1507,7 @@ object ThunderSkin {
                 if (p != null && hitKind == 1) {
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     mode = 0; pressed = null
-                    if (p.cell.spec == Media.SPEC) Media.open(context) else Src.longClick(context, p.cell.spec, this)
+                    if (p.cell.spec == Media.SPEC) Media.open(context) else Src.longClick(context, if (p.cell.spec == Media.CONN) connAt(hitP) ?: return@Runnable else p.cell.spec, this)
                     invalidate()
                 } else if (hitKind == 6 || hitKind == 7) {
                     val hc = head.getOrNull(hitP)
@@ -1561,7 +1575,7 @@ object ThunderSkin {
                 sel = null; dragCell = null
                 Layout.save(context, cells, split)
                 tray = ArrayList()
-                Src.release(context, cells.map { it.spec }.toSet())
+                Src.release(context, (cells.map { it.spec } + (if (split) connSpecs(context) else emptyList())).toSet())
             }
             scroll = 0f
             rebuild()
@@ -1584,6 +1598,7 @@ object ThunderSkin {
         private fun relayout(w: Int) {
             if (w <= 0) return
             padX = if (styled) 14f * d else 0f
+            gap = if (split) 12f * d else baseGap
             padY = if (styled) 14f * d else 0f
             cellS = (w - 2f * padX - 3 * gap) / 4f
             head.clear(); headRects.clear(); headH = 0f
@@ -1949,6 +1964,100 @@ object ThunderSkin {
             }
         }
 
+        private fun isSlider(spec: String) = spec == Media.BRIGHT || spec == Media.VOLUME
+        private val audio get() = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+        private fun level(spec: String): Float = try {
+            if (spec == Media.BRIGHT) Live.brightness(context) else audio.getStreamVolume(3) / maxOf(1, audio.getStreamMaxVolume(3)).toFloat()
+        } catch (_: Throwable) { 0.5f }
+
+        /** A finger on a tall slider: the top of the cell is 100 %. */
+        private fun slide(y: Float, last: Boolean) {
+            val p = placed.getOrNull(hitP) ?: return
+            val r = rects[hitP]
+            val v = ((r.bottom - (y + scroll)) / r.height()).coerceIn(0f, 1f)
+            try {
+                if (p.cell.spec == Media.BRIGHT) Live.setBrightness(v.coerceAtLeast(0.04f), last)
+                else audio.setStreamVolume(3, Math.round(v * audio.getStreamMaxVolume(3)), 0)
+            } catch (t: Throwable) { Log.w(TAG, "slider failed", t) }
+            invalidate()
+        }
+
+        /** The connectivity box button under the finger (2 x 2). */
+        private fun connAt(i: Int): String? {
+            val r = rects.getOrNull(i) ?: return null
+            val n = (if (downY + scroll > r.centerY()) 2 else 0) + (if (downX > r.centerX()) 1 else 0)
+            return connSpecs(context).getOrNull(n)
+        }
+
+        /** v75t: the split control centre look: glass boxes, round tiles without names, pills, tall sliders. */
+        private fun drawCc(c: Canvas, r: RectF, w: Int, h: Int, ts: TS, selected: Boolean) {
+            val pt = Paint(Paint.ANTI_ALIAS_FLAG)
+            val white = 0xFFFFFFFF.toInt()
+            val dark = 0xFF2A2F3A.toInt()
+            val on = ts.state == 2
+            fun plate(b: RectF, rad: Float, color: Int) {
+                pt.style = Paint.Style.FILL; pt.color = color; c.drawRoundRect(b, rad, rad, pt)
+                if (selected) { pt.style = Paint.Style.STROKE; pt.strokeWidth = 2f * d; pt.color = white; c.drawRoundRect(b, rad, rad, pt); pt.style = Paint.Style.FILL }
+            }
+            fun icon(t: TS, cx: Float, cy: Float, size: Float, color: Int) = drawIcon(c, t, cx, cy, size, color)
+
+            if (ts.spec == Media.CONN) {
+                plate(r, 28f * d, pal.glass)
+                val specs = connSpecs(context)
+                if (w < 2) { for (i in 0..3) { pt.color = white; c.drawCircle(r.centerX() + (if (i % 2 == 0) -1 else 1) * 9f * d, r.centerY() + (if (i < 2) -1 else 1) * 9f * d, 6f * d, pt) }; return }
+                val rad = r.width() * 0.19f
+                for ((i, sp) in specs.withIndex()) {
+                    val t = Src.state(context, sp) ?: continue
+                    val cx = r.left + r.width() * (if (i % 2 == 0) 0.28f else 0.72f)
+                    val cy = r.top + r.height() * (if (i < 2) 0.28f else 0.72f)
+                    pt.color = if (t.state == 2) pal.glassOn else pal.glass
+                    c.drawCircle(cx, cy, rad, pt)
+                    icon(t, cx, cy, rad * 1.05f, white)
+                }
+                return
+            }
+            if (isSlider(ts.spec)) {
+                val rad = minOf(28f * d, r.width() / 2f)
+                plate(r, rad, pal.glass)
+                val v = level(ts.spec)
+                c.save()
+                c.clipPath(Path().apply { addRoundRect(r, rad, rad, Path.Direction.CW) })
+                pt.color = white
+                if (h > 1) c.drawRect(r.left, r.bottom - r.height() * v, r.right, r.bottom, pt)
+                c.restore()
+                val cx = r.centerX()
+                val cy = if (h > 1) r.bottom - 26f * d else r.centerY()
+                pt.color = if (h > 1 && r.height() * v > 34f * d) dark else white
+                if (ts.spec == Media.BRIGHT) {
+                    c.drawCircle(cx, cy, 5f * d, pt)
+                    for (i in 0 until 8) { val a = i * Math.PI / 4; c.drawCircle(cx + (Math.cos(a) * 9.5 * d).toFloat(), cy + (Math.sin(a) * 9.5 * d).toFloat(), 1.5f * d, pt) }
+                } else {
+                    val path = Path()
+                    path.moveTo(cx - 9f * d, cy - 4f * d); path.lineTo(cx - 3f * d, cy - 4f * d); path.lineTo(cx + 5f * d, cy - 10f * d)
+                    path.lineTo(cx + 5f * d, cy + 10f * d); path.lineTo(cx - 3f * d, cy + 4f * d); path.lineTo(cx - 9f * d, cy + 4f * d); path.close()
+                    c.drawPath(path, pt)
+                }
+                return
+            }
+            if (w >= 2 && h == 1) {
+                // pill: round icon + name, as tall as a tile
+                val rad = r.height() / 2f
+                plate(r, rad, pal.glass)
+                pt.color = if (on) white else pal.glass
+                val cx = r.left + rad
+                c.drawCircle(cx, r.centerY(), rad - 10f * d, pt)
+                icon(ts, cx, r.centerY(), rad * 0.72f, if (on) pal.glassOn else white)
+                pt.color = white; pt.textSize = 13f * sp; pt.typeface = face(true)
+                c.drawText(ellipsize(ts.label, pt, r.right - (cx + rad) - 8f * d), cx + rad - 2f * d, r.centerY() + 5f * d, pt)
+                return
+            }
+            val size = minOf(r.width(), r.height())
+            val b = RectF(r.centerX() - size / 2f, r.centerY() - size / 2f, r.centerX() + size / 2f, r.centerY() + size / 2f)
+            plate(b, size / 2f, if (on) white else pal.glass)
+            icon(ts, b.centerX(), b.centerY(), size * 0.40f, if (on) pal.glassOn else if (ts.state == 0) 0x80FFFFFF.toInt() else white)
+        }
+
         private fun drawStyled(c: Canvas, r: RectF, w: Int, h: Int, ts: TS?, selected: Boolean, ghost: Boolean, isPressed: Boolean) {
             val st = QsCfg.style
             if (ghost || ts == null) {
@@ -2030,6 +2139,7 @@ object ThunderSkin {
         }
 
         private fun drawTile(c: Canvas, r: RectF, w: Int, h: Int, ts: TS?, selected: Boolean, ghost: Boolean, isPressed: Boolean = false) {
+            if (split && !ghost && ts != null && ts.spec != Media.SPEC) { drawCc(c, r, w, h, ts, selected); return }
             if (!ghost && ts?.spec == Media.SPEC) { drawMedia(c, r, w, h, selected); return }
             if (styled) { drawStyled(c, r, w, h, ts, selected, ghost, isPressed); return }
             val on = ts != null && ts.state == 2
@@ -2116,6 +2226,9 @@ object ThunderSkin {
                     val scrollable = contentH > height + 1f && !plated
                     val paged = plated && pages > 1
                     if (editing || scrollable || paged) parent?.requestDisallowInterceptTouchEvent(true)
+                    if (!editing && hitKind == 1 && isSlider(placed[hitP].cell.spec)) {
+                        mode = 6; parent?.requestDisallowInterceptTouchEvent(true); slide(e.y, false); return true
+                    }
                     if (hitKind == 0) { if (!scrollable && !editing && !paged) return false; mode = 1; return true }
                     if (hitKind == 3) { mode = 4; sel = placed[hitP].cell; invalidate(); return true }
                     mode = 1
@@ -2130,6 +2243,7 @@ object ThunderSkin {
                     val dx = e.x - lastX
                     lastX = e.x
                     when (mode) {
+                        6 -> slide(e.y, false)
                         5 -> { pageX = (pageX - dx).coerceIn(0f, (pages - 1) * width.toFloat()); invalidate() }
                         1 -> if (Math.abs(e.x - downX) > slop || Math.abs(e.y - downY) > slop) {
                             removeCallbacks(longPress); pressed = null
@@ -2148,6 +2262,7 @@ object ThunderSkin {
                     val m = mode
                     mode = 0
                     if (m == 1) tap()
+                    if (m == 6) slide(e.y, true)
                     if (m == 5) {
                         val dd = e.x - downX
                         snap(if (Math.abs(dd) > width * 0.16f) (if (dd < 0) pageNo + 1 else pageNo - 1) else pageNo)
@@ -2176,7 +2291,7 @@ object ThunderSkin {
                 val p = placed.getOrNull(hitP)
                 if (hitKind == 1 && p != null) {
                     performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    if (p.cell.spec == Media.SPEC) tapMedia(hitP) else Src.click(context, p.cell.spec, this)
+                    if (p.cell.spec == Media.SPEC) tapMedia(hitP) else Src.click(context, if (p.cell.spec == Media.CONN) connAt(hitP) ?: return else p.cell.spec, this)
                     // the tile answers a moment later: redraw a few times
                     for (t in longArrayOf(150, 400, 800, 1500)) postDelayed({ Media.refresh(context); invalidate() }, t)
                 } else if (hitKind == 6) {
@@ -2208,7 +2323,11 @@ object ThunderSkin {
                 4 -> {
                     val spec = tray[hitTray]
                     tray.removeAt(hitTray)
-                    val cell = if (spec == Media.SPEC) Cell(spec, 2, 2) else Cell(spec, 1, 1)
+                    val cell = when (spec) {
+                        Media.CONN, Media.SPEC -> Cell(spec, 2, 2)
+                        Media.BRIGHT, Media.VOLUME -> Cell(spec, 1, 2)
+                        else -> Cell(spec, 1, 1)
+                    }
                     cells.add(cell); sel = cell
                     save(); rebuild()
                 }
@@ -2254,6 +2373,7 @@ object ThunderSkin {
         /** The handle sets the size in whole cells, 1x1 .. 4x4. */
         private fun resize(x: Float, yIn: Float) {
             val sc = sel ?: return
+            if (sc.spec == Media.CONN || sc.spec == Media.BRIGHT || sc.spec == Media.VOLUME) return
             val i = placed.indexOfFirst { it.cell === sc }
             if (i < 0) return
             val r = rects[i]
@@ -2550,10 +2670,10 @@ object ThunderSkin {
             val big = qsOnly || editing
             // v75q: every plate style (Vivo, Round, iOS ...) gives the vivo control centre layout: big clock header, glass cards, brightness +
             // volume card. It is for the single shade, the quick settings side of the split shade and the editor ("Customise"). Thunder = the old box look.
-            val styled = QsCfg.plate() && !notifOnly
+            val styled = QsCfg.plate() && !notifOnly && !qsOnly
             qs.visibility = if (notifOnly) View.GONE else View.VISIBLE
             notif.visibility = if (big) View.GONE else View.VISIBLE
-            sliderCard.visibility = if (editing) View.GONE else View.VISIBLE
+            sliderCard.visibility = if (editing || qsOnly) View.GONE else View.VISIBLE
             volume.visibility = if ((styled || qsOnly) && !editing) View.VISIBLE else View.GONE
             slider.flat = styled; volume.flat = styled
             gridCard.styled = false // the plate grid draws its own cards (the big tiles sit above the first one)
