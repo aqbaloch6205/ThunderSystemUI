@@ -1090,9 +1090,8 @@ object ThunderSkin {
                 val dc = rootWindowInsets?.displayCutout ?: return null
                 val loc = IntArray(2)
                 getLocationInWindow(loc)
-                var best: Pair<Float, Float>? = null
-                for (r in dc.boundingRectTop) if (r.width() > 0 && r.height() > 0) best = Pair((r.left - loc[0]).toFloat(), (r.right - loc[0]).toFloat())
-                best
+                val r = dc.boundingRectTop
+                if (r.width() > 0 && r.height() > 0) Pair((r.left - loc[0]).toFloat(), (r.right - loc[0]).toFloat()) else null
             } catch (_: Throwable) { null }
         }
 
