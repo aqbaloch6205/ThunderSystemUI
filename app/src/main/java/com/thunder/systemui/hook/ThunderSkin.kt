@@ -84,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v83"
+    private const val BUILD = "v84"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -2797,7 +2797,19 @@ object ThunderSkin {
                     if (m == 2) { tracker?.addMovement(e); tracker?.computeCurrentVelocity(1000, 8000f * d); release(tracker?.yVelocity ?: 0f) }
                     removeCallbacks(edger)
                     tracker?.recycle(); tracker = null
-                    if (m == 6) { removeCallbacks(sliderHold); slide(e.x, e.y, true) }
+                    if (m == 6) {
+                        removeCallbacks(sliderHold)
+                        val sp = placed.getOrNull(hitP)
+                        val sr = rects.getOrNull(hitP)
+                        val onSun = !sliding && sp != null && sr != null && sp.cell.spec == Media.BRIGHT && run {
+                            val vert = sp.cell.w <= sp.cell.h
+                            val ix = if (vert) sr.centerX() else sr.left + 28f * d
+                            val iy = if (vert) sr.bottom - 28f * d else sr.centerY()
+                            Math.hypot((e.x - ix).toDouble(), (e.y + scroll - iy).toDouble()) < 28f * d
+                        }
+                        if (onSun) { Live.setAuto(context, !Live.autoBright(context)); performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); invalidate() }
+                        else slide(e.x, e.y, true)
+                    }
                     if (m == 5) {
                         val dd = e.x - downX
                         snap(if (Math.abs(dd) > width * 0.16f) (if (dd < 0) pageNo + 1 else pageNo - 1) else pageNo)
@@ -3143,6 +3155,8 @@ object ThunderSkin {
         private val names = if (bright) arrayOf("Brightness") else arrayOf("Media", "Call", "Notification", "Alarm")
         private val vals = FloatArray(4)
         private var drag = -1
+        private var iconDown = false
+        private var downYv = 0f
         private var active = 0
         private val src = RectF()
         private val cur = RectF()
@@ -3219,10 +3233,10 @@ object ThunderSkin {
             card.set((w - cw) / 2f, (h - ch) / 2f, (w + cw) / 2f, (h + ch) / 2f)
             val top = card.top + 62f * d
             cols.clear()
-            if (bright) slot.set(w / 2f - 44f * d, top, w / 2f + 44f * d, top + sh)
+            if (bright) slot.set(w / 2f - 38f * d, top, w / 2f + 38f * d, top + sh)
             else {
                 val colW = (cw - 20f * d) / streams.size
-                val pw = minOf(colW - 4f * d, 84f * d)
+                val pw = minOf(colW - 10f * d, 74f * d)
                 for (i in streams.indices) {
                     val cx = card.left + 10f * d + (i + 0.5f) * colW
                     if (i == 0) slot.set(cx - pw / 2f, top, cx + pw / 2f, top + sh) else cols.add(RectF(cx - pw / 2f, top, cx + pw / 2f, top + sh))
@@ -3251,8 +3265,8 @@ object ThunderSkin {
             }
             val rad = 36f * d
             pt.style = Paint.Style.FILL
-            val base = if (pal.night) 0x2A303C else 0x4A5368
-            pt.color = base or (((if (pal.night) 0x99 else 0xC0) * f).toInt() shl 24)
+            // same frosted tint as the media player card (pal.glass), not a dark slab
+            pt.color = (pal.glass and 0x00FFFFFF) or (((pal.glass ushr 24) * f).toInt() shl 24)
             c.drawRoundRect(box, rad, rad, pt)
             if (f > 0.3f) GlassFx.draw(c, box, rad, d)
             grid.drawTall(c, cur, spec, false, vals[0], cur.height() > cur.width(), false, 0.09f * (1f - f))
@@ -3358,11 +3372,24 @@ object ThunderSkin {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     parent?.requestDisallowInterceptTouchEvent(true)
-                    drag = cols.indexOfFirst { RectF(it).apply { inset(-8f * d, 0f) }.contains(e.x, e.y) }
+                    // brightness: a tap on the sun switches auto brightness, a drag from it moves the slider
+                    iconDown = bright && Math.hypot((e.x - slot.centerX()).toDouble(), (e.y - (slot.bottom - 28f * d)).toDouble()) < 30f * d
+                    downYv = e.y
+                    drag = if (iconDown) -1 else cols.indexOfFirst { RectF(it).apply { inset(-8f * d, 0f) }.contains(e.x, e.y) }
                     if (dragging) slide(e.y, false)
                 }
-                MotionEvent.ACTION_MOVE -> if (dragging) slide(e.y, false)
+                MotionEvent.ACTION_MOVE -> {
+                    if (iconDown && Math.abs(e.y - downYv) > 10f * d) { iconDown = false; drag = 0 }
+                    if (dragging) slide(e.y, false)
+                }
                 MotionEvent.ACTION_UP -> {
+                    if (iconDown) {
+                        iconDown = false
+                        Live.setAuto(context, !isAuto())
+                        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        invalidate(); for (ms in longArrayOf(120, 500)) postDelayed({ read() }, ms)
+                        return true
+                    }
                     if (dragging) slide(e.y, true)
                     else {
                         val key = keys.firstOrNull { it.second.contains(e.x, e.y) }?.first
@@ -3376,7 +3403,7 @@ object ThunderSkin {
                     }
                     drag = -1
                 }
-                MotionEvent.ACTION_CANCEL -> drag = -1
+                MotionEvent.ACTION_CANCEL -> { drag = -1; iconDown = false }
             }
             return true
         }

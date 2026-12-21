@@ -249,3 +249,6 @@ Volume / brightness cards: chunkier pills, wider and shorter cards, filled OEM-s
 
 ## v83 (app only, versionCode 109, based on v82)
 Volume card: all four pills now the same width (the media pill had an extra inner margin) and a bit thicker. Brightness pill slimmer (same width as a volume pill), card narrower. Not compiled locally.
+
+## v84 (app only, versionCode 110, based on v83)
+Slightly thinner slider pills. Tap on the sun of the brightness slider (card and shade) switches auto brightness on / off; a drag still moves the slider. Card tint is the media player glass tint instead of a dark slab. Not compiled locally.
