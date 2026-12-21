@@ -202,3 +202,11 @@ Tile styles for the quick settings tiles. Settings.System keys (read live in Sys
 - No smali change. Build tag `v75q`. Not compiled here (no Android SDK in the sandbox): CI does the real build. After install: restart SystemUI (the page shows the card).
 
 Commit: `feat(qs): tile styles (Vivo, Thunder, Round, Square, iOS, Squircle, Outline, Flat), style-following editor, big Wi-Fi/data tiles, show-title switch, own Wi-Fi tile icon (v75q)`
+
+### v75r (app only, versionCode 92)
+Tile resize is 1x1 .. 2x2 now (was 4x4): the split shade has its own notifications page, so bigger tiles are not needed. Saved layouts with bigger sizes are clamped to 2x2 on load. Build tag `v75r`.
+
+Commit: `fix(qs): limit tile resize to 2x2 (v75r)`
+
+## v75s: split quick settings + media widget
+The split quick settings side has its own layout (`thunder_qs_layout_split`), a resizable media widget (`thunder_media`: 2x2 default, 2x1, 4x1, 4x2), brightness and volume.

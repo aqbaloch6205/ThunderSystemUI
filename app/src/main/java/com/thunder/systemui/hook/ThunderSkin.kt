@@ -26,6 +26,14 @@ import com.thunder.systemui.SignalArt
 import com.thunder.systemui.StatusKeys
 import android.database.ContentObserver
 import android.graphics.Canvas
+import android.view.KeyEvent
+import android.media.session.PlaybackState
+import android.media.session.MediaSessionManager
+import android.media.session.MediaController
+import android.media.MediaMetadata
+import android.media.AudioManager
+import android.graphics.Rect
+import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -75,7 +83,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v75q"
+    private const val BUILD = "v75s"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -972,25 +980,83 @@ object ThunderSkin {
         fun longClick(spec: String) { val i = specs.indexOf(spec); if (i >= 0) Live.open(i) }
     }
 
+    /** v75s: the media widget, a grid cell like a tile (spec [SPEC]). Reads and drives the active media session (SystemUI may do that). */
+    private object Media {
+        const val SPEC = "thunder_media"
+        var title = ""
+        var artist = ""
+        var art: Bitmap? = null
+        var playing = false
+        private var ctl: MediaController? = null
+
+        fun refresh(c: Context) {
+            try {
+                val sm = c.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+                val list = sm.getActiveSessions(null)
+                val now = list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: list.firstOrNull()
+                ctl = now
+                val m = now?.metadata
+                title = m?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: ""
+                artist = m?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: ""
+                art = m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                playing = now?.playbackState?.state == PlaybackState.STATE_PLAYING
+            } catch (t: Throwable) { Log.w(TAG, "media read failed", t) }
+        }
+
+        /** 0 = previous, 1 = play / pause, 2 = next. Without a session the media key goes to the last player. */
+        fun press(c: Context, i: Int) {
+            try {
+                val t = ctl?.transportControls
+                if (t != null) {
+                    when (i) { 0 -> t.skipToPrevious(); 2 -> t.skipToNext(); else -> if (playing) t.pause() else t.play() }
+                } else {
+                    val am = c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    val key = when (i) { 0 -> KeyEvent.KEYCODE_MEDIA_PREVIOUS; 2 -> KeyEvent.KEYCODE_MEDIA_NEXT; else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE }
+                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+                    am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+                }
+            } catch (t: Throwable) { Log.w(TAG, "media key failed", t) }
+        }
+
+        fun open(c: Context) {
+            try {
+                val pi = ctl?.sessionActivity ?: return
+                pi.send()
+                val bar = c.getSystemService("statusbar") ?: return
+                bar.javaClass.getMethod("collapsePanels").invoke(bar)
+            } catch (t: Throwable) { Log.w(TAG, "media open failed", t) }
+        }
+    }
+
     /** One front for both sources. */
     private object Src {
         fun stock(c: Context) = StockSrc.ok(c)
         fun defaults(c: Context): List<String> = if (stock(c)) StockSrc.current(c).keys.toList() else Builtin.specs
-        fun all(c: Context): List<String> = if (stock(c)) StockSrc.all(c) else Builtin.specs
-        fun has(c: Context, spec: String): Boolean = if (stock(c)) StockSrc.has(c, spec) else Builtin.specs.contains(spec)
-        fun state(c: Context, spec: String): TS? = if (stock(c)) StockSrc.read(c, spec) else Builtin.state(spec)
+        fun all(c: Context): List<String> = listOf(Media.SPEC) + (if (stock(c)) StockSrc.all(c) else Builtin.specs)
+        fun has(c: Context, spec: String): Boolean = if (spec == Media.SPEC) true else if (stock(c)) StockSrc.has(c, spec) else Builtin.specs.contains(spec)
+        fun state(c: Context, spec: String): TS? = if (spec == Media.SPEC) TS("Media", "", 1, null, -1, spec) else if (stock(c)) StockSrc.read(c, spec) else Builtin.state(spec)
         fun click(c: Context, spec: String, v: View) { if (stock(c)) StockSrc.click(c, spec, v) else Builtin.click(spec) }
         fun longClick(c: Context, spec: String, v: View) { if (stock(c)) StockSrc.longClick(c, spec, v) else Builtin.longClick(spec) }
-        fun listen(c: Context, specs: Collection<String>, on: Boolean) { if (stock(c)) StockSrc.listen(c, specs, on) }
+        fun listen(c: Context, specs: Collection<String>, on: Boolean) { if (stock(c)) StockSrc.listen(c, specs.filter { it != Media.SPEC }, on) }
         fun release(c: Context, keep: Set<String>) { if (stock(c)) StockSrc.release(keep) }
     }
 
     /** `thunder_qs_layout` = "spec|w|h;spec|w|h;..." (order = order on screen), "" = default (the stock list, all 1x1), "none" = nothing. */
     private object Layout {
         const val KEY = "thunder_qs_layout"
-        fun load(c: Context): ArrayList<Cell> {
+        const val KEY_SPLIT = "thunder_qs_layout_split"
+        fun load(c: Context, split: Boolean = false): ArrayList<Cell> {
             val out = ArrayList<Cell>()
-            val raw = try { Settings.System.getString(c.contentResolver, KEY) } catch (_: Throwable) { null }
+            val raw = try { Settings.System.getString(c.contentResolver, if (split) KEY_SPLIT else KEY) } catch (_: Throwable) { null }
+            if (split && raw.isNullOrEmpty()) {
+                // first split layout: the single panel's tiles + the media widget right under the big tiles
+                val base = load(c)
+                base.removeAll { it.spec == Media.SPEC }
+                var at = 0
+                if (QsCfg.bigTop) while (at < 2 && at < base.size && base[at].w == 2 && base[at].h == 1) at++
+                base.add(at, Cell(Media.SPEC, 2, 2))
+                return base
+            }
             if (raw.isNullOrEmpty()) {
                 for (s in Src.defaults(c)) out.add(Cell(s, 1, 1))
                 if (QsCfg.bigTop) bigTop(out)
@@ -1000,7 +1066,7 @@ object ThunderSkin {
             for (part in raw.split(';')) {
                 val f = part.split('|')
                 if (f.size < 3 || f[0].isEmpty()) continue
-                out.add(Cell(f[0], (f[1].toIntOrNull() ?: 1).coerceIn(1, 4), (f[2].toIntOrNull() ?: 1).coerceIn(1, 4)))
+                out.add(Cell(f[0], (f[1].toIntOrNull() ?: 1).coerceIn(1, if (f[0] == Media.SPEC) 4 else 2), (f[2].toIntOrNull() ?: 1).coerceIn(1, 2)))
             }
             return out
         }
@@ -1016,11 +1082,11 @@ object ThunderSkin {
             }
         }
 
-        fun save(c: Context, cells: List<Cell>) {
+        fun save(c: Context, cells: List<Cell>, split: Boolean = false) {
             val s = if (cells.isEmpty()) "none" else cells.joinToString(";") { "${it.spec}|${it.w}|${it.h}" }
-            try { Settings.System.putString(c.contentResolver, KEY, s) } catch (t: Throwable) { Log.w(TAG, "layout save failed", t) }
+            try { Settings.System.putString(c.contentResolver, if (split) KEY_SPLIT else KEY, s) } catch (t: Throwable) { Log.w(TAG, "layout save failed", t) }
         }
-        fun reset(c: Context) { try { Settings.System.putString(c.contentResolver, KEY, "") } catch (_: Throwable) {} }
+        fun reset(c: Context, split: Boolean = false) { try { Settings.System.putString(c.contentResolver, if (split) KEY_SPLIT else KEY, "") } catch (_: Throwable) {} }
     }
 
     /** The system icons of the stock status bar (alarm, VPN, hotspot, location, ringer, ...), read from the stock icon list (smali: `sIcons`). */
@@ -1375,7 +1441,16 @@ object ThunderSkin {
         private var active = false
 
         // v75p: plate style (split quick settings side): rounded icon plates + label, 3 rows per page, swipe between pages
-        private val pageRows = 3
+        /** v75s: true on the quick settings side of the split shade: its own tile layout, 4 rows on tall screens. */
+        var split = false
+            set(v) {
+                if (field == v) return
+                field = v
+                pageX = 0f; pageNo = 0
+                if (active) { cells = Layout.load(context, v); Media.refresh(context); rebuild() }
+                requestLayout(); invalidate()
+            }
+        private val pageRows get() = if (split && resources.displayMetrics.heightPixels / d >= 840f) 4 else 3
         private var pages = 1
         private var pageX = 0f
         private var pageNo = 0
@@ -1418,7 +1493,7 @@ object ThunderSkin {
                 if (p != null && hitKind == 1) {
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     mode = 0; pressed = null
-                    Src.longClick(context, p.cell.spec, this)
+                    if (p.cell.spec == Media.SPEC) Media.open(context) else Src.longClick(context, p.cell.spec, this)
                     invalidate()
                 } else if (hitKind == 6 || hitKind == 7) {
                     val hc = head.getOrNull(hitP)
@@ -1449,7 +1524,8 @@ object ThunderSkin {
             active = on
             if (on) {
                 QsCfg.read(context)
-                if (!editing) cells = Layout.load(context)
+                Media.refresh(context)
+                if (!editing) cells = Layout.load(context, split)
                 rebuild()
                 Src.listen(context, cells.map { it.spec } + tray, true)
             } else {
@@ -1463,8 +1539,9 @@ object ThunderSkin {
         fun tick() {
             if (!active) return
             QsCfg.read(context)
+            Media.refresh(context)
             if (!editing) {
-                cells = Layout.load(context)
+                cells = Layout.load(context, split)
                 Src.listen(context, cells.map { it.spec }, true)
             }
             rebuild()
@@ -1474,7 +1551,7 @@ object ThunderSkin {
         fun setEditing(on: Boolean) {
             if (editing == on) return
             if (on) {
-                cells = Layout.load(context)
+                cells = Layout.load(context, split)
                 editing = true
                 sel = null
                 tray = computeTray()
@@ -1482,7 +1559,7 @@ object ThunderSkin {
             } else {
                 editing = false
                 sel = null; dragCell = null
-                Layout.save(context, cells)
+                Layout.save(context, cells, split)
                 tray = ArrayList()
                 Src.release(context, cells.map { it.spec }.toSet())
             }
@@ -1516,7 +1593,7 @@ object ThunderSkin {
                 val vg = 2f * d
                 val body = ArrayList(vis)
                 // the big Wi-Fi / mobile data tiles (2x1 at the front of the list) sit above the card, like the vivo control centre
-                if (QsCfg.bigTop) while (head.size < 2 && body.isNotEmpty() && body[0].w == 2 && body[0].h == 1) head.add(body.removeAt(0))
+                if (QsCfg.bigTop) while (head.size < 2 && body.isNotEmpty() && body[0].w == 2 && body[0].h == 1 && body[0].spec != Media.SPEC) head.add(body.removeAt(0))
                 if (head.isNotEmpty()) {
                     val th = 62f * d
                     val tw = (w - gap) / 2f
@@ -1781,6 +1858,97 @@ object ThunderSkin {
          * with "Show tile titles" off); wider or taller = a glass tile with a round icon, the name, and for one row a chevron (tap = switch,
          * chevron / long press = the details page).
          */
+        /** Centres of previous / play / next inside a media cell (same numbers for drawing and touch). */
+        private fun mediaButtons(r: RectF, w: Int, h: Int): List<Pair<Float, Float>> {
+            val tall = r.height() > 100f * d
+            val y = if (tall) r.bottom - 28f * d else r.centerY()
+            val from = if (!tall && w >= 4) r.right - r.width() * 0.45f else r.left
+            val step = (r.right - from) / 3f
+            return List(3) { Pair(from + step * (it + 0.5f), y) }
+        }
+
+        private fun tapMedia(i: Int) {
+            val p = placed.getOrNull(i) ?: return
+            val r = rects[i]
+            // a one-row widget is drawn only as tall as a plate (see drawPaged)
+            val box = if (plated && p.cell.h == 1) RectF(r.left, r.top, r.right, r.top + plateS) else r
+            val x = downX + (if (plated) pageX else 0f)
+            val y = downY + scroll
+            val hit = mediaButtons(box, p.cell.w, p.cell.h).indexOfFirst { Math.hypot((x - it.first).toDouble(), (y - it.second).toDouble()) < 26f * d }
+            if (hit >= 0) Media.press(context, hit) else Media.open(context)
+        }
+
+        private fun drawMedia(c: Canvas, r: RectF, w: Int, h: Int, selected: Boolean) {
+            val pt = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val white = 0xFFFFFFFF.toInt()
+            val rad = minOf(26f * d, r.height() / 2f, r.width() / 2f)
+            // a dark base keeps the white text readable on both themes
+            pt.color = 0x8C000000.toInt()
+            c.drawRoundRect(r, rad, rad, pt)
+            pt.style = Paint.Style.STROKE
+            pt.strokeWidth = if (selected) 2f * d else d
+            pt.color = if (selected) white else 0x40FFFFFF
+            c.drawRoundRect(r, rad, rad, pt)
+            pt.style = Paint.Style.FILL
+
+            fun note(cx: Float, cy: Float, s: Float) {
+                pt.color = white
+                c.drawCircle(cx - s * 0.18f, cy + s * 0.25f, s * 0.17f, pt)
+                c.drawRect(cx - s * 0.07f, cy - s * 0.4f, cx + s * 0.03f, cy + s * 0.25f, pt)
+                c.drawRect(cx - s * 0.07f, cy - s * 0.4f, cx + s * 0.32f, cy - s * 0.24f, pt)
+            }
+            if (w < 2) { note(r.centerX(), r.centerY(), r.width() * 0.5f); return }
+
+            val tall = r.height() > 100f * d
+            val showInfo = tall || w >= 4
+            if (showInfo) {
+                val s = if (tall) (if (w >= 4) 72f * d else 46f * d) else r.height() - 16f * d
+                val left = r.left + (if (tall) 14f else 8f) * d
+                val top = r.top + (if (tall) 14f * d else 8f * d)
+                val box = RectF(left, top, left + s, top + s)
+                val art = Media.art
+                if (art != null) {
+                    val clip = Path().apply { addRoundRect(box, 12f * d, 12f * d, Path.Direction.CW) }
+                    val side = minOf(art.width, art.height)
+                    val ax = (art.width - side) / 2
+                    val ay = (art.height - side) / 2
+                    c.save(); c.clipPath(clip)
+                    pt.color = white
+                    c.drawBitmap(art, Rect(ax, ay, ax + side, ay + side), box, pt)
+                    c.restore()
+                } else {
+                    pt.color = 0x33FFFFFF
+                    c.drawRoundRect(box, 12f * d, 12f * d, pt)
+                    note(box.centerX(), box.centerY(), s * 0.6f)
+                }
+                val beside = !tall || w >= 4
+                val tx = if (beside) box.right + 10f * d else left
+                val ty = if (beside) box.centerY() - 3f * d else box.bottom + 24f * d
+                val maxW = (if (!tall) r.right - r.width() * 0.45f else r.right - 12f * d) - tx
+                pt.color = white; pt.textSize = 14f * sp; pt.typeface = face(true)
+                c.drawText(ellipsize(Media.title.ifEmpty { "Not playing" }, pt, maxW), tx, ty, pt)
+                pt.color = 0xB3FFFFFF.toInt(); pt.textSize = 12f * sp; pt.typeface = face(false)
+                c.drawText(ellipsize(Media.artist.ifEmpty { "Media" }, pt, maxW), tx, ty + 17f * d, pt)
+            }
+
+            val u = 8f * d
+            for ((i, b) in mediaButtons(r, w, h).withIndex()) {
+                val (x, y) = b
+                pt.color = white
+                val path = Path()
+                fun tri(left: Float, dir: Float) { path.moveTo(left, y - u); path.lineTo(left + dir * u * 1.3f, y); path.lineTo(left, y + u); path.close() }
+                when (i) {
+                    0 -> { tri(x + u, -1f); c.drawRect(x - u, y - u, x - u * 0.6f, y + u, pt) }
+                    2 -> { tri(x - u, 1f); c.drawRect(x + u * 0.6f, y - u, x + u, y + u, pt) }
+                    else -> if (Media.playing) {
+                        c.drawRect(x - u * 0.8f, y - u, x - u * 0.2f, y + u, pt)
+                        c.drawRect(x + u * 0.2f, y - u, x + u * 0.8f, y + u, pt)
+                    } else tri(x - u * 0.5f, 1f)
+                }
+                c.drawPath(path, pt)
+            }
+        }
+
         private fun drawStyled(c: Canvas, r: RectF, w: Int, h: Int, ts: TS?, selected: Boolean, ghost: Boolean, isPressed: Boolean) {
             val st = QsCfg.style
             if (ghost || ts == null) {
@@ -1862,6 +2030,7 @@ object ThunderSkin {
         }
 
         private fun drawTile(c: Canvas, r: RectF, w: Int, h: Int, ts: TS?, selected: Boolean, ghost: Boolean, isPressed: Boolean = false) {
+            if (!ghost && ts?.spec == Media.SPEC) { drawMedia(c, r, w, h, selected); return }
             if (styled) { drawStyled(c, r, w, h, ts, selected, ghost, isPressed); return }
             val on = ts != null && ts.state == 2
             fill.style = Paint.Style.FILL
@@ -2000,16 +2169,16 @@ object ThunderSkin {
             return true
         }
 
-        private fun save() { Layout.save(context, cells); changed = false }
+        private fun save() { Layout.save(context, cells, split); changed = false }
 
         private fun tap() {
             if (!editing) {
                 val p = placed.getOrNull(hitP)
                 if (hitKind == 1 && p != null) {
                     performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    Src.click(context, p.cell.spec, this)
+                    if (p.cell.spec == Media.SPEC) tapMedia(hitP) else Src.click(context, p.cell.spec, this)
                     // the tile answers a moment later: redraw a few times
-                    for (t in longArrayOf(150, 400, 800, 1500)) postDelayed({ invalidate() }, t)
+                    for (t in longArrayOf(150, 400, 800, 1500)) postDelayed({ Media.refresh(context); invalidate() }, t)
                 } else if (hitKind == 6) {
                     val hc = head.getOrNull(hitP)
                     if (hc != null) {
@@ -2039,7 +2208,7 @@ object ThunderSkin {
                 4 -> {
                     val spec = tray[hitTray]
                     tray.removeAt(hitTray)
-                    val cell = Cell(spec, 1, 1)
+                    val cell = if (spec == Media.SPEC) Cell(spec, 2, 2) else Cell(spec, 1, 1)
                     cells.add(cell); sel = cell
                     save(); rebuild()
                 }
@@ -2051,8 +2220,8 @@ object ThunderSkin {
         /** Back to the stock list (the reset chip, or the round reset button of the plate style editor). */
         fun resetLayout() {
             if (!editing) return
-            Layout.reset(context)
-            cells = Layout.load(context)
+            Layout.reset(context, split)
+            cells = Layout.load(context, split)
             sel = null
             tray = computeTray()
             Src.listen(context, cells.map { it.spec } + tray, true)
@@ -2089,8 +2258,10 @@ object ThunderSkin {
             if (i < 0) return
             val r = rects[i]
             val y = yIn + scroll
-            val w = Math.round((x - r.left + gap) / (cellS + gap)).coerceIn(1, 4)
-            val h = Math.round((y - r.top + gap) / (cellS + gap)).coerceIn(1, 4)
+            var w = Math.round((x - r.left + gap) / (cellS + gap)).coerceIn(1, 2)
+            // media: half or full width only
+            if (sc.spec == Media.SPEC) w = if (x - r.left > 3f * cellS) 4 else 2
+            val h = Math.round((y - r.top + gap) / (cellS + gap)).coerceIn(1, 2)
             if (w != sc.w || h != sc.h) { sc.w = w; sc.h = h; changed = true; rebuild() }
         }
     }
@@ -2383,10 +2554,11 @@ object ThunderSkin {
             qs.visibility = if (notifOnly) View.GONE else View.VISIBLE
             notif.visibility = if (big) View.GONE else View.VISIBLE
             sliderCard.visibility = if (editing) View.GONE else View.VISIBLE
-            volume.visibility = if (styled && !editing) View.VISIBLE else View.GONE
+            volume.visibility = if ((styled || qsOnly) && !editing) View.VISIBLE else View.GONE
             slider.flat = styled; volume.flat = styled
             gridCard.styled = false // the plate grid draws its own cards (the big tiles sit above the first one)
             sliderCard.styled = styled && !editing
+            grid.split = qsOnly
             grid.styled = styled
             statusRow.showClock = !styled
             header.big = styled
