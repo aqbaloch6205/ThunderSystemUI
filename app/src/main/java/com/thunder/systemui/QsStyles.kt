@@ -28,6 +28,9 @@ object QsStyles {
 
     val NAMES = arrayOf("Vivo", "Thunder", "Round", "Square", "iOS", "Squircle", "Outline", "Flat")
 
+    /** Set by the shade skin on a light system theme. */
+    var light = false
+
     const val KEY_LAYOUT = "thunder_qs_layout"
 
     /** THUNDER keeps the old glass box (icon + name inside, scrolling grid); every other style is a plate with the name under it, 3 rows per page. */
@@ -62,7 +65,9 @@ object QsStyles {
     }
 
     /** Fill of the plate (or of the icon circle of a big tile). */
-    fun fill(style: Int, on: Boolean, accent: Int): Int = when (style) {
+    fun fill(style: Int, on: Boolean, accent: Int): Int = if (light) {
+        if (style == OUTLINE || style == FLAT) (if (on) 0x332F6BFF else 0) else if (on) (if (style == IOS) accent else 0xFF2F6BFF.toInt()) else 0x14000000
+    } else when (style) {
         VIVO -> if (on) 0xFFFFFFFF.toInt() else 0x30FFFFFF
         THUNDER -> if (on) 0xFF2F6BFF.toInt() else 0x2EFFFFFF
         ROUND -> if (on) 0xFF2F6BFF.toInt() else 0x30FFFFFF
@@ -74,7 +79,9 @@ object QsStyles {
     }
 
     /** Colour of the icon on that plate. */
-    fun ink(style: Int, on: Boolean, accent: Int): Int = when (style) {
+    fun ink(style: Int, on: Boolean, accent: Int): Int = if (light) {
+        if (!on) 0xFF171B24.toInt() else if (style == OUTLINE || style == FLAT) 0xFF2F6BFF.toInt() else 0xFFFFFFFF.toInt()
+    } else when (style) {
         VIVO -> if (on) accent else 0xFFFFFFFF.toInt()
         SQUARE -> if (on) 0xFF14171F.toInt() else 0xFFFFFFFF.toInt()
         OUTLINE -> if (on) 0xFFA9C4FF.toInt() else 0xFFFFFFFF.toInt()

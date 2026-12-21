@@ -219,3 +219,6 @@ Split control centre follows the tile style, new animated capsule sliders, `thun
 
 ## v75v
 Same tile size in edit mode, tall/big cards, resize up to 4 wide, horizontal sliders, frosted media, long press slider = jelly panel, fewer reads and allocations per frame.
+
+## v75w
+Light / dark follows the system theme; one card per slider growing out of it; tile press / pop / entrance motion; tile style on every size.
