@@ -231,9 +231,3 @@ Per tile colour in the panel editor, readable light theme, second glass type (Hy
 
 ## v75z (app only, versionCode 100)
 Shade is always the night look. No clipping on tile bounce, spring press / pop, smoother slider card open and close, card fits short screens. Not compiled locally.
-
-## v76 (app only, versionCode 101)
-Glass type 1 is now curved lens glass (AGSL, single pass, flat centre exits early). Not compiled locally.
-
-## v78 (app only, versionCode 103)
-v77 jelly open / close removed. No extra tint on light theme (scrim_behind hidden instead). Cleaner curved glass. Not compiled locally.

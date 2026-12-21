@@ -111,8 +111,8 @@ class QuickSettingsActivity : Activity() {
         ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
         col.addView(toggleCard(
-            "Curved glass",
-            "On: curved lens edge, carved centre and a colour fringe. Off: Thunder glass. Needs Liquid glass on.",
+            "HyperOS glass",
+            "On: HyperOS style glass edges with a colour fringe. Off: Thunder glass. Needs Liquid glass on.",
             StatusKeys.int(contentResolver, StatusKeys.QS_GLASS_TYPE, 0) == 1,
             StatusKeys.QS_GLASS_TYPE
         ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
