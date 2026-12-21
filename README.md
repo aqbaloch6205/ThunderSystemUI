@@ -177,3 +177,8 @@ Replace: `shade/NotificationShadeWindowView`, `shade/ThunderSkin`, `shade/Notifi
 Install the APK (versionCode 83), restart SystemUI. If `thunder_skin` was saved as 0 earlier: `settings put system thunder_skin 1`.
 
 Commit: `fix(shade): skin fills to stock max height, hides stock notifications, frosted glass, single + split layout, drop the old shade block (v75b)`
+
+### v75p (app only, versionCode 90)
+- Tile grid: the half-screen height cap is gone (it cut the last tile row); a tile never has a blank icon (stock drawable copy, else glyph, else a ring with the first letter).
+- Split shade, quick settings side, redesigned like the vivo control centre: big clock + two line date + round edit / settings buttons, no clock in the status row, a glass card with rounded icon plates (active = white plate / blue icon), 3 rows per page with swipe + page dots, a glass card with brightness (trailing "A" = auto brightness) and media volume (trailing bell = ringer / vibrate). The single shade and the edit mode keep the box style.
+- No new smali. Build tag `v75p`.

@@ -74,7 +74,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v75o"
+    private const val BUILD = "v75p"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -1017,7 +1017,14 @@ object ThunderSkin {
         private val b = GlassBox(pal, d, 20f)
         private val day = SimpleDateFormat("EEEE", Locale.getDefault())
         private val date = SimpleDateFormat("d MMMM", Locale.getDefault())
+        private val clockP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.text; textSize = 46f * sp; typeface = face(true) }
+        private val midP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.text; textSize = 15f * sp; typeface = face(true) }
+        private val dm = SimpleDateFormat("d MMM", Locale.getDefault())
+        private val dw = SimpleDateFormat("EEE", Locale.getDefault())
         private var downOn = 0 // 1 = edit button, 2 = gear
+        /** v75p: the quick settings side of the split shade shows a big clock and a two line date (like the vivo control centre). */
+        var big = false
+            set(v) { field = v; invalidate() }
         /** The tile edit button is only there when the quick settings are on screen. */
         var canEdit = true
             set(v) { field = v; invalidate() }
@@ -1033,8 +1040,17 @@ object ThunderSkin {
         }
         override fun onDraw(c: Canvas) {
             val now = Date()
-            c.drawText(day.format(now), 0f, height / 2f - 1f * d, text)
-            c.drawText(date.format(now), 0f, height / 2f + 17f * d, sub)
+            if (big) {
+                val tf = SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(context)) "H:mm" else "h:mm", Locale.getDefault())
+                val t = tf.format(now)
+                c.drawText(t, 0f, height / 2f + clockP.textSize * 0.36f, clockP)
+                val x = clockP.measureText(t) + 12f * d
+                c.drawText(dm.format(now), x, height / 2f - 2f * d, midP)
+                c.drawText(dw.format(now), x, height / 2f + 16f * d, sub)
+            } else {
+                c.drawText(day.format(now), 0f, height / 2f - 1f * d, text)
+                c.drawText(date.format(now), 0f, height / 2f + 17f * d, sub)
+            }
             layoutBoxes()
             b.draw(c)
             Glyph.draw(c, Glyph.GEAR, width - s / 2f, height / 2f, 21f * d, ink)
@@ -1083,6 +1099,9 @@ object ThunderSkin {
         private val icon = Paint(Paint.ANTI_ALIAS_FLAG)
         private val bat = Paint(Paint.ANTI_ALIAS_FLAG)
         private fun int(k: String, def: Int) = try { Settings.System.getInt(context.contentResolver, k, def) } catch (_: Throwable) { def }
+        /** v75p: false on the split quick settings side (the big clock of the header is there instead). */
+        var showClock = true
+            set(v) { field = v; invalidate() }
 
         /** x range (view coordinates) of the camera cutout at the top, null = none. */
         private fun cutout(): Pair<Float, Float>? {
@@ -1142,7 +1161,7 @@ object ThunderSkin {
             // ---- clock + zones ----
             val fmt = SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm", Locale.getDefault())
             val t = fmt.format(Date())
-            val clockW = time.measureText(t)
+            val clockW = if (showClock) time.measureText(t) else 0f
             val cut = cutout()
             val pad = 8f * d
             val rightEnd = width.toFloat()
@@ -1159,8 +1178,8 @@ object ThunderSkin {
                     if (leftEdge - it.w >= clockW + 14f * d) { it.draw(c, leftEdge - it.w, cy); leftEdge -= it.w + gap }
                 }
             }
-            c.drawText(t, 0f, cy + time.textSize * 0.35f, time)
-            val cx = clockW + 10f * d
+            if (showClock) c.drawText(t, 0f, cy + time.textSize * 0.35f, time)
+            val cx = if (showClock) clockW + 10f * d else 0f
             val room = leftEdge - cx - 4f * d
             val name = Live.carrier
             if (name.isNotEmpty() && room > 30f * d) {
@@ -1177,15 +1196,17 @@ object ThunderSkin {
     /** Which cells fit where: first fit, row by row, on a 4 column grid (like the OEM control centres). */
     private class P(val cell: Cell, val col: Int, val row: Int)
 
-    private fun place(list: List<Cell>): ArrayList<P> {
+    private fun place(list: List<Cell>, pageRows: Int = 0): ArrayList<P> {
         val occ = ArrayList<BooleanArray>()
         val out = ArrayList<P>()
         for (cell in list) {
             val w = cell.w.coerceIn(1, 4)
-            val h = cell.h.coerceIn(1, 4)
+            val h = cell.h.coerceIn(1, if (pageRows > 0) minOf(4, pageRows) else 4)
             var r = 0
             var done = false
             while (!done) {
+                // paged: a tile never straddles two pages
+                if (pageRows > 0 && (r % pageRows) + h > pageRows) r = (r / pageRows + 1) * pageRows
                 while (occ.size < r + h) occ.add(BooleanArray(4))
                 for (col in 0..(4 - w)) {
                     var ok = true
@@ -1257,6 +1278,26 @@ object ThunderSkin {
         var editing = false
             private set
         private var active = false
+
+        // v75p: plate style (split quick settings side): rounded icon plates + label, 3 rows per page, swipe between pages
+        private val pageRows = 3
+        private var pages = 1
+        private var pageX = 0f
+        private var pageNo = 0
+        private var plateS = 0f
+        private var rowH = 0f
+        private var lastX = 0f
+        private var anim: android.animation.ValueAnimator? = null
+        private val dcache = java.util.WeakHashMap<Drawable, Drawable>()
+        var styled = false
+            set(v) {
+                if (field == v) return
+                field = v
+                pageX = 0f; pageNo = 0
+                relayout(width)
+                requestLayout(); invalidate()
+            }
+        private val plated get() = styled && !editing
 
         // touch
         private var mode = 0 // 0 idle, 1 pressing, 2 scrolling, 3 dragging, 4 resizing
@@ -1361,6 +1402,36 @@ object ThunderSkin {
         private fun relayout(w: Int) {
             if (w <= 0) return
             cellS = (w - 3 * gap) / 4f
+            if (plated) {
+                plateS = cellS * 0.74f
+                rowH = plateS + 34f * d
+                val vg = 2f * d
+                placed = place(vis, pageRows)
+                rects.clear()
+                var maxRow = 0
+                var maxPage = 0
+                for (p in placed) {
+                    val pg = p.row / pageRows
+                    val rr = p.row % pageRows
+                    val hh = minOf(p.cell.h, pageRows)
+                    val l = pg * w + p.col * (cellS + gap)
+                    val t = rr * (rowH + vg)
+                    rects.add(RectF(l, t, l + p.cell.w * cellS + (p.cell.w - 1) * gap, t + hh * rowH + (hh - 1) * vg))
+                    maxRow = maxOf(maxRow, rr + hh); maxPage = maxOf(maxPage, pg)
+                }
+                pages = maxPage + 1
+                pageNo = pageNo.coerceIn(0, pages - 1)
+                gridH = if (maxRow == 0) 0f else maxRow * rowH + (maxRow - 1) * vg
+                trayRects.clear()
+                val hp = gridH + (if (pages > 1) 22f * d else 0f)
+                val oldp = contentH
+                contentH = hp
+                if (kotlin.math.abs(oldp - hp) > 1f) requestLayout()
+                pageX = pageX.coerceIn(0f, (pages - 1) * w.toFloat())
+                scroll = 0f
+                return
+            }
+            pages = 1; pageX = 0f; pageNo = 0
             placed = place(vis)
             rects.clear()
             var rows = 0
@@ -1395,7 +1466,8 @@ object ThunderSkin {
         override fun onMeasure(wSpec: Int, hSpec: Int) {
             val w = MeasureSpec.getSize(wSpec)
             relayout(w)
-            val cap = resources.displayMetrics.heightPixels * 0.5f
+            // v75p: no half-screen cap any more (it cut the last tile row); the notifications take what is left
+            val cap = if (plated) Float.MAX_VALUE else resources.displayMetrics.heightPixels * 0.68f
             val want = minOf(contentH, cap).toInt()
             val h = when (MeasureSpec.getMode(hSpec)) {
                 MeasureSpec.EXACTLY -> MeasureSpec.getSize(hSpec)
@@ -1410,6 +1482,7 @@ object ThunderSkin {
         // ---- drawing ----
 
         override fun onDraw(c: Canvas) {
+            if (plated) { drawPaged(c); return }
             c.save()
             c.clipRect(0f, 0f, width.toFloat(), height.toFloat())
             c.translate(0f, -scroll)
@@ -1460,6 +1533,66 @@ object ThunderSkin {
             c.restore()
         }
 
+        private fun drawPaged(c: Canvas) {
+            c.save()
+            c.clipRect(0f, 0f, width.toFloat(), height.toFloat())
+            c.translate(-pageX, 0f)
+            for (i in placed.indices) {
+                val r = rects[i]
+                if (r.right < pageX || r.left > pageX + width) continue
+                val p = placed[i]
+                drawPlate(c, r, p.cell.w, p.cell.h, Src.state(context, p.cell.spec), p.cell === pressed)
+            }
+            c.restore()
+            if (pages > 1) {
+                val cy = height - 8f * d
+                val total = (pages - 1) * 14f * d
+                val x0 = width / 2f - total / 2f
+                val pos = pageX / maxOf(1, width)
+                for (i in 0 until pages) {
+                    val f = 1f - minOf(1f, kotlin.math.abs(pos - i))
+                    badge.color = ((90 + (165 * f).toInt()) shl 24) or 0x00FFFFFF
+                    c.drawCircle(x0 + i * 14f * d, cy, (3f + 1.2f * f) * d, badge)
+                }
+            }
+        }
+
+        private fun drawPlate(c: Canvas, r: RectF, w: Int, h: Int, ts: TS?, isPressed: Boolean) {
+            if (ts == null) return
+            if (w > 1 || h > 1) {
+                if (h == 1) {
+                    val cy = r.centerY()
+                    drawTile(c, RectF(r.left, cy - plateS / 2f, r.right, cy + plateS / 2f), w, h, ts, false, false)
+                } else drawTile(c, r, w, h, ts, false, false)
+                return
+            }
+            val on = ts.state == 2
+            val dim = if (ts.state == 0) 0x80 else 0xFF
+            val pr = RectF(r.centerX() - plateS / 2f, r.top, r.centerX() + plateS / 2f, r.top + plateS)
+            fill.style = Paint.Style.FILL
+            fill.color = if (on) 0xFFFFFFFF.toInt() else 0x30FFFFFF
+            val rad = plateS * 0.32f
+            c.drawRoundRect(pr, rad, rad, fill)
+            if (isPressed) { fill.color = if (on) 0x33000000 else 0x22FFFFFF; c.drawRoundRect(pr, rad, rad, fill) }
+            val ic = ((if (on) 0xFF2F6BFF.toInt() else 0xFFFFFFFF.toInt()) and 0x00FFFFFF) or (dim shl 24)
+            drawIcon(c, ts, pr.centerX(), pr.centerY(), plateS * 0.46f, ic)
+            small.color = (pal.text and 0x00FFFFFF) or (dim shl 24)
+            val lines = wrap(ts.label, small, r.width() + gap - 2f * d, 2)
+            var y = pr.bottom + 14f * d
+            for (l in lines) { c.drawText(l, r.centerX(), y, small); y += 12f * d }
+        }
+
+        private fun snap(target: Int) {
+            anim?.cancel()
+            val t = target.coerceIn(0, pages - 1)
+            pageNo = t
+            val a = android.animation.ValueAnimator.ofFloat(pageX, t * width.toFloat())
+            a.duration = 220
+            a.addUpdateListener { pageX = it.animatedValue as Float; invalidate() }
+            anim = a
+            a.start()
+        }
+
         private fun drawBadges(c: Canvas, r: RectF, selected: Boolean) {
             badge.color = 0xFFE5484D.toInt()
             c.drawCircle(r.left + 12f * d, r.top + 12f * d, 9f * d, badge)
@@ -1473,8 +1606,21 @@ object ThunderSkin {
             }
         }
 
+        private fun privateCopy(src: Drawable): Drawable {
+            val hit = dcache[src]
+            if (hit != null) return hit
+            var cp: Drawable? = null
+            try { cp = src.constantState?.newDrawable()?.mutate() } catch (_: Throwable) {}
+            val out = cp ?: src
+            if (dcache.size > 80) dcache.clear()
+            dcache[src] = out
+            return out
+        }
+
         private fun drawIcon(c: Canvas, ts: TS, cx: Float, cy: Float, size: Float, color: Int) {
-            val dr = ts.icon
+            val src = ts.icon
+            // the stock drawable is shared with the stock tile: tint / resize a private copy
+            val dr = if (src == null) null else privateCopy(src)
             if (dr != null) {
                 dr.setBounds((cx - size / 2f).toInt(), (cy - size / 2f).toInt(), (cx + size / 2f).toInt(), (cy + size / 2f).toInt())
                 dr.setTint(color)
@@ -1482,6 +1628,14 @@ object ThunderSkin {
             } else if (ts.glyph >= 0) {
                 ink.color = color
                 Glyph.draw(c, ts.glyph, cx, cy, size, ink)
+            } else {
+                // never an empty tile: a ring with the first letter
+                ink.color = color
+                ink.style = Paint.Style.STROKE; ink.strokeWidth = 1.6f * d
+                c.drawCircle(cx, cy, size * 0.46f, ink)
+                ink.style = Paint.Style.FILL; ink.textAlign = Paint.Align.CENTER; ink.textSize = size * 0.5f; ink.typeface = face(true)
+                c.drawText(ts.label.trim().take(1).uppercase().ifEmpty { "?" }, cx, cy + size * 0.18f, ink)
+                ink.textAlign = Paint.Align.LEFT
             }
         }
 
@@ -1532,7 +1686,8 @@ object ThunderSkin {
 
         // ---- touch ----
 
-        private fun hit(x: Float, yIn: Float) {
+        private fun hit(xIn: Float, yIn: Float) {
+            val x = if (plated) xIn + pageX else xIn
             val y = yIn + scroll
             hitP = -1; hitTray = -1; hitKind = 0
             if (editing) {
@@ -1551,11 +1706,13 @@ object ThunderSkin {
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = e.x; downY = e.y; lastY = e.y; changed = false
+                    downX = e.x; downY = e.y; lastY = e.y; lastX = e.x; changed = false
+                    anim?.cancel()
                     hit(e.x, e.y)
-                    val scrollable = contentH > height + 1f
-                    if (editing || scrollable) parent?.requestDisallowInterceptTouchEvent(true)
-                    if (hitKind == 0) { if (!scrollable && !editing) return false; mode = 1; return true }
+                    val scrollable = contentH > height + 1f && !plated
+                    val paged = plated && pages > 1
+                    if (editing || scrollable || paged) parent?.requestDisallowInterceptTouchEvent(true)
+                    if (hitKind == 0) { if (!scrollable && !editing && !paged) return false; mode = 1; return true }
                     if (hitKind == 3) { mode = 4; sel = placed[hitP].cell; invalidate(); return true }
                     mode = 1
                     if (!editing && hitKind == 1) { pressed = placed[hitP].cell; invalidate() }
@@ -1565,10 +1722,14 @@ object ThunderSkin {
                 MotionEvent.ACTION_MOVE -> {
                     val dy = e.y - lastY
                     lastY = e.y
+                    val dx = e.x - lastX
+                    lastX = e.x
                     when (mode) {
+                        5 -> { pageX = (pageX - dx).coerceIn(0f, (pages - 1) * width.toFloat()); invalidate() }
                         1 -> if (Math.abs(e.x - downX) > slop || Math.abs(e.y - downY) > slop) {
                             removeCallbacks(longPress); pressed = null
-                            if (contentH > height + 1f || editing) { mode = 2; parent?.requestDisallowInterceptTouchEvent(true) } else mode = 0
+                            if (plated && pages > 1 && Math.abs(e.x - downX) > Math.abs(e.y - downY)) { mode = 5; parent?.requestDisallowInterceptTouchEvent(true) }
+                            else if ((contentH > height + 1f && !plated) || editing) { mode = 2; parent?.requestDisallowInterceptTouchEvent(true) } else mode = 0
                             invalidate()
                         }
                         2 -> { scroll -= dy; clampScroll(); invalidate() }
@@ -1582,6 +1743,10 @@ object ThunderSkin {
                     val m = mode
                     mode = 0
                     if (m == 1) tap()
+                    if (m == 5) {
+                        val dd = e.x - downX
+                        snap(if (Math.abs(dd) > width * 0.16f) (if (dd < 0) pageNo + 1 else pageNo - 1) else pageNo)
+                    }
                     if (m == 3 || m == 4) { if (changed) save() }
                     dragCell = null; pressed = null
                     invalidate()
@@ -1590,6 +1755,7 @@ object ThunderSkin {
                 MotionEvent.ACTION_CANCEL -> {
                     removeCallbacks(longPress)
                     if ((mode == 3 || mode == 4) && changed) save()
+                    if (mode == 5) snap(pageNo)
                     mode = 0; dragCell = null; pressed = null
                     invalidate()
                     return true
@@ -1675,42 +1841,143 @@ object ThunderSkin {
         }
     }
 
-    private class SliderView(ctx: Context, private val pal: Pal) : View(ctx) {
+    /** A pill slider: kind 0 = brightness (trailing "A" = auto brightness), kind 1 = media volume (trailing bell = ringer / vibrate). [flat] = inside a card. */
+    private class SliderView(ctx: Context, private val pal: Pal, private val kind: Int = 0) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
+        private val sp = ctx.resources.displayMetrics.scaledDensity
         private val box = GlassBox(pal, d, 28f)
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
         private val rect = RectF()
+        private val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+        private val lo = if (kind == 0) 0.04f else 0f
         private var value = 0.62f
+        private var lastIdx = -1
+        private var onTrail = false
+        var flat = false
+            set(v) { field = v; requestLayout(); invalidate() }
         init { reload() }
-        /** Reads the real brightness (the slider is a perceptual position, see [Live.brightness]). */
-        fun reload() { value = Live.brightness(context).coerceIn(0.04f, 1f); invalidate() }
-        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (56f * d).toInt())
+        /** Reads the real value (brightness: a perceptual position, see [Live.brightness]; volume: the music stream). */
+        fun reload() {
+            value = if (kind == 0) Live.brightness(context).coerceIn(lo, 1f) else try {
+                val mx = maxOf(1, am?.getStreamMaxVolume(3) ?: 15)
+                ((am?.getStreamVolume(3) ?: 0) / mx.toFloat()).coerceIn(0f, 1f)
+            } catch (_: Throwable) { 0.5f }
+            invalidate()
+        }
+        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), ((if (flat) 50f else 56f) * d).toInt())
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = box.layout(0f, 0f, w.toFloat(), h.toFloat())
+        private fun trackR() = if (flat) width - height - 8f * d else width.toFloat()
+
+        private fun speaker(c: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
+            ink.color = color; ink.style = Paint.Style.FILL
+            val p = Path()
+            p.moveTo(cx - s * 0.45f, cy - s * 0.18f); p.lineTo(cx - s * 0.2f, cy - s * 0.18f); p.lineTo(cx + s * 0.05f, cy - s * 0.4f)
+            p.lineTo(cx + s * 0.05f, cy + s * 0.4f); p.lineTo(cx - s * 0.2f, cy + s * 0.18f); p.lineTo(cx - s * 0.45f, cy + s * 0.18f); p.close()
+            c.drawPath(p, ink)
+            ink.style = Paint.Style.STROKE; ink.strokeWidth = 1.8f * d; ink.strokeCap = Paint.Cap.ROUND
+            rect.set(cx - s * 0.12f, cy - s * 0.2f, cx + s * 0.32f, cy + s * 0.2f)
+            c.drawArc(rect, -50f, 100f, false, ink)
+            rect.set(cx - s * 0.12f, cy - s * 0.4f, cx + s * 0.5f, cy + s * 0.4f)
+            c.drawArc(rect, -50f, 100f, false, ink)
+            ink.style = Paint.Style.FILL
+        }
+
+        private fun bell(c: Canvas, cx: Float, cy: Float, s: Float, color: Int, muted: Boolean) {
+            ink.color = color; ink.style = Paint.Style.STROKE; ink.strokeWidth = 1.8f * d; ink.strokeCap = Paint.Cap.ROUND; ink.strokeJoin = Paint.Join.ROUND
+            val p = Path()
+            p.moveTo(cx - s * 0.32f, cy + s * 0.22f)
+            p.lineTo(cx + s * 0.32f, cy + s * 0.22f)
+            p.lineTo(cx + s * 0.22f, cy + s * 0.08f)
+            p.lineTo(cx + s * 0.22f, cy - s * 0.2f)
+            rect.set(cx - s * 0.22f, cy - s * 0.42f, cx + s * 0.22f, cy + s * 0.02f)
+            p.arcTo(rect, 0f, -180f)
+            p.lineTo(cx - s * 0.22f, cy + s * 0.08f)
+            p.close()
+            c.drawPath(p, ink)
+            c.drawLine(cx - s * 0.08f, cy + s * 0.34f, cx + s * 0.08f, cy + s * 0.34f, ink)
+            if (muted) c.drawLine(cx - s * 0.4f, cy - s * 0.4f, cx + s * 0.4f, cy + s * 0.4f, ink)
+            ink.style = Paint.Style.FILL
+        }
+
+        private fun autoOn() = try { Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0) == 1 } catch (_: Throwable) { false }
+        private fun ringerNormal() = try { (am?.ringerMode ?: 2) == 2 } catch (_: Throwable) { true }
+
         override fun onDraw(c: Canvas) {
-            box.draw(c)
             val w = width.toFloat(); val h = height.toFloat()
             val r = h / 2f
-            val fw = (r * 2f + (w - r * 2f) * value)
+            val tr = trackR()
+            if (flat) { fill.color = 0x30FFFFFF; rect.set(0f, 0f, tr, h); c.drawRoundRect(rect, r, r, fill) } else box.draw(c)
+            val fw = r * 2f + (tr - r * 2f) * value
             c.save()
-            rect.set(0f, 0f, w, h); val clip = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
+            rect.set(0f, 0f, tr, h); val clip = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
             c.clipPath(clip)
             fill.color = if (pal.night) 0xFFEAF0FF.toInt() else 0xFFFFFFFF.toInt()
             rect.set(0f, 0f, fw, h); c.drawRoundRect(rect, r, r, fill)
             c.restore()
-            ink.color = 0xFF2A2F3A.toInt()
-            Glyph.draw(c, Glyph.SUN, 28f * d, h / 2f, 22f * d, ink)
+            val dark = 0xFF2A2F3A.toInt()
+            if (kind == 0) { ink.color = dark; Glyph.draw(c, Glyph.SUN, 28f * d, h / 2f, 22f * d, ink) }
+            else speaker(c, 28f * d, h / 2f, 22f * d, dark)
+            if (flat) {
+                val on = if (kind == 0) autoOn() else false
+                fill.color = if (on) 0xFFFFFFFF.toInt() else 0x30FFFFFF
+                c.drawCircle(w - r, r, r, fill)
+                val fg = if (on) 0xFF2F6BFF.toInt() else 0xFFFFFFFF.toInt()
+                if (kind == 0) {
+                    ink.color = fg; ink.style = Paint.Style.FILL; ink.textAlign = Paint.Align.CENTER; ink.textSize = 17f * sp; ink.typeface = face(true)
+                    c.drawText("A", w - r, r + 6f * d, ink)
+                    ink.textAlign = Paint.Align.LEFT
+                } else bell(c, w - r, r, 22f * d, fg, !ringerNormal())
+            }
         }
+
+        private fun apply(force: Boolean) {
+            if (kind == 0) { Live.setBrightness(value, force); return }
+            try {
+                val mx = maxOf(1, am?.getStreamMaxVolume(3) ?: 15)
+                val idx = Math.round(value * mx)
+                if (idx != lastIdx) { lastIdx = idx; am?.setStreamVolume(3, idx, 0) }
+            } catch (_: Throwable) {}
+        }
+
+        private fun trailClick() {
+            performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            try {
+                if (kind == 0) {
+                    val cr = context.contentResolver
+                    val cur = Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, 0)
+                    Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, if (cur == 1) 0 else 1)
+                } else am?.ringerMode = if (ringerNormal()) 1 else 2
+            } catch (_: Throwable) {}
+            invalidate()
+            postDelayed({ invalidate() }, 300)
+        }
+
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> parent?.requestDisallowInterceptTouchEvent(true)
+                MotionEvent.ACTION_DOWN -> { parent?.requestDisallowInterceptTouchEvent(true); onTrail = flat && e.x > trackR() }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
             }
-            value = ((e.x - height / 2f) / (width - height)).coerceIn(0.04f, 1f)
+            if (onTrail) {
+                if (e.actionMasked == MotionEvent.ACTION_UP) trailClick()
+                return true
+            }
+            value = ((e.x - height / 2f) / (trackR() - height)).coerceIn(lo, 1f)
             invalidate()
-            if (e.actionMasked != MotionEvent.ACTION_CANCEL) Live.setBrightness(value, e.actionMasked == MotionEvent.ACTION_UP)
+            if (e.actionMasked != MotionEvent.ACTION_CANCEL) apply(e.actionMasked == MotionEvent.ACTION_UP)
             return true
         }
+    }
+
+    /** A glass card (only drawn while [styled]); with it off the children sit directly on the sheet. */
+    private class Card(ctx: Context, pal: Pal) : LinearLayout(ctx) {
+        private val d = ctx.resources.displayMetrics.density
+        private val box = GlassBox(pal, d, 28f)
+        var styled = false
+            set(v) { field = v; val p = if (v) (14f * d).toInt() else 0; setPadding(p, p, p, p); invalidate(); requestLayout() }
+        init { orientation = VERTICAL; setWillNotDraw(false) }
+        override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); box.layout(0f, 0f, w.toFloat(), h.toFloat()) }
+        override fun onDraw(c: Canvas) { if (styled) box.draw(c); super.onDraw(c) }
     }
 
     private class NotifCard(ctx: Context, private val pal: Pal) : View(ctx) {
@@ -1779,13 +2046,16 @@ object ThunderSkin {
         private val parts = ArrayList<View>()
         private val qs = LinearLayout(ctx)
         private val grid = QsGrid(ctx, pal)
-        private val slider = SliderView(ctx, pal)
+        private val slider = SliderView(ctx, pal, 0)
+        private val volume = SliderView(ctx, pal, 1)
+        private val gridCard = Card(ctx, pal)
+        private val sliderCard = Card(ctx, pal)
         private val statusRow = StatusRow(ctx, pal)
         private val header = HeaderView(ctx, pal) { toggleEdit() }
         private val notif = NotifCard(ctx, pal)
         private var curSide = 0
         private var editing = false
-        private val liveRedraw = Runnable { statusRow.invalidate(); grid.tick() }
+        private val liveRedraw = Runnable { statusRow.invalidate(); header.invalidate(); grid.tick() }
 
         init {
             tag = "thunder_skin"
@@ -1811,8 +2081,12 @@ object ThunderSkin {
             add(statusRow, maxOf(sb, (24 * d).toInt()), 0f)
             add(header, (56 * d).toInt(), 6f)
             qs.orientation = LinearLayout.VERTICAL
-            qs.addView(grid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            qs.addView(slider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
+            gridCard.addView(grid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            qs.addView(gridCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            sliderCard.addView(slider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            sliderCard.addView(volume, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
+            volume.visibility = View.GONE
+            qs.addView(sliderCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
             parts.add(qs)
             content.addView(qs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
             parts.add(notif)
@@ -1827,7 +2101,7 @@ object ThunderSkin {
         fun setSide(side: Int) {
             curSide = side
             applyLayout()
-            slider.reload()
+            slider.reload(); volume.reload()
             Live.refresh()
             requestLayout()
         }
@@ -1840,15 +2114,26 @@ object ThunderSkin {
             val qsOnly = !single && curSide == 1
             val notifOnly = !single && curSide == 0
             val big = qsOnly || editing
+            val styled = qsOnly && !editing // v75p: the vivo style quick settings page
             qs.visibility = if (notifOnly) View.GONE else View.VISIBLE
             notif.visibility = if (big) View.GONE else View.VISIBLE
-            slider.visibility = if (editing) View.GONE else View.VISIBLE
-            val qlp = qs.layoutParams as LinearLayout.LayoutParams
-            val glp = grid.layoutParams as LinearLayout.LayoutParams
-            val wantH = if (big) 0 else ViewGroup.LayoutParams.WRAP_CONTENT
-            val wantW = if (big) 1f else 0f
-            if (qlp.height != wantH || qlp.weight != wantW) { qlp.height = wantH; qlp.weight = wantW; qs.layoutParams = qlp }
-            if (glp.height != wantH || glp.weight != wantW) { glp.height = wantH; glp.weight = wantW; grid.layoutParams = glp }
+            sliderCard.visibility = if (editing) View.GONE else View.VISIBLE
+            volume.visibility = if (styled) View.VISIBLE else View.GONE
+            slider.flat = styled; volume.flat = styled
+            gridCard.styled = styled; sliderCard.styled = styled
+            grid.styled = styled
+            statusRow.showClock = !styled
+            header.big = styled
+            val hlp = header.layoutParams
+            val hh = ((if (styled) 84 else 56) * d).toInt()
+            if (hlp.height != hh) { hlp.height = hh; header.layoutParams = hlp }
+            val fillH = big && !styled
+            val wantH = if (fillH) 0 else ViewGroup.LayoutParams.WRAP_CONTENT
+            val wantW = if (fillH) 1f else 0f
+            for (v in listOf<View>(qs, gridCard, grid)) {
+                val lp = v.layoutParams as LinearLayout.LayoutParams
+                if (lp.height != wantH || lp.weight != wantW) { lp.height = wantH; lp.weight = wantW; v.layoutParams = lp }
+            }
             header.canEdit = !notifOnly
             header.editing = editing
         }
