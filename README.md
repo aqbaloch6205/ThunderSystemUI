@@ -260,3 +260,7 @@ Tile styles: kept iOS, Vivo, Circle, Squircle (shown first in that order). Thund
 - Connectivity box: Bluetooth removed. Wide Wi-Fi plate on top (icon + name), mobile data and airplane below with a thin hairline between them (`connSpecs`, `connAt`, `drawCc` in ThunderSkin.kt).
 - Lit Vivo plates and icon circles are frosted glass white (`QsStyles.GLASS_ON`, 72 % white) instead of solid white.
 - `QsStyles.accent` is one palette per tile for every style: torch amber, Wi-Fi / Bluetooth / cast blue, data / hotspot / saver green, airplane orange, rotate / NFC / blur cyan, DND violet, dark theme indigo, record red, wallet coral, sound pink.
+
+## v91: live tile icons
+
+On / off motion for quick tile icons (`hook/IconMotion.kt`). Restart SystemUI after installing.

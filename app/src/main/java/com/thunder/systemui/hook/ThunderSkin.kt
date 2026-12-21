@@ -2222,7 +2222,24 @@ object ThunderSkin {
 
         fun drawIcon(c: Canvas, ts: TS, cx: Float, cy: Float, size: Float, color: Int) {
             // v87: Thunder icons for the common tiles, then the older line glyphs, then the stock drawable
-            ThunderGlyphs.nameFor(ts.spec)?.let { ThunderGlyphs.draw(c, it, ts.state == 2, cx, cy, size, color); return }
+            // v91: live on / off motion
+            val on = ts.state == 2
+            val name = ThunderGlyphs.nameFor(ts.spec)
+            val t = IconMotion.progress(ts.spec, on)
+            if (t < 1f) {
+                val u = size / 24f
+                c.save()
+                c.translate(cx - 12f * u, cy - 12f * u); c.scale(u, u)
+                IconMotion.whole(c, name, on, t)
+                c.scale(1f / u, 1f / u); c.translate(12f * u - cx, 12f * u - cy)
+                drawStill(c, ts, name, on, t, cx, cy, size, color)
+                c.restore()
+                postInvalidateOnAnimation()
+            } else drawStill(c, ts, name, on, t, cx, cy, size, color)
+        }
+
+        private fun drawStill(c: Canvas, ts: TS, name: String?, on: Boolean, t: Float, cx: Float, cy: Float, size: Float, color: Int) {
+            if (name != null) { ThunderGlyphs.draw(c, name, on, cx, cy, size, color, t = t); return }
             if (ts.glyph >= 0) {
                 ink.color = color
                 Glyph.draw(c, ts.glyph, cx, cy, size, ink)

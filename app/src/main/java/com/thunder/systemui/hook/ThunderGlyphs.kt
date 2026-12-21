@@ -161,18 +161,23 @@ object ThunderGlyphs {
     )
 
     /** One pass of the plain icon, shifted by (dx, dy). [line] > 0 draws every part as an outline that wide. */
-    private fun plain(c: Canvas, parts: List<Part>, on: Boolean, color: Int, dx: Float = 0f, dy: Float = 0f, line: Float = 0f) {
+    private fun plain(c: Canvas, parts: List<Part>, on: Boolean, color: Int, dx: Float = 0f, dy: Float = 0f, line: Float = 0f, motion: String? = null, t: Float = 1f) {
         c.save()
         c.translate(dx, dy)
         paint.strokeCap = Paint.Cap.ROUND
         paint.strokeJoin = Paint.Join.ROUND
-        for (part in parts) {
+        for ((i, part) in parts.withIndex()) {
             if (part.onOnly && !on) continue
             paint.color = color
             paint.alpha = ((color ushr 24) * part.alpha).toInt()
             paint.style = if (line > 0f || part.width > 0f) Paint.Style.STROKE else Paint.Style.FILL
             paint.strokeWidth = if (line > 0f) line else part.width
-            c.drawPath(part.path, paint)
+            if (motion != null && t < 1f) {
+                c.save()
+                paint.alpha = (paint.alpha * IconMotion.part(c, motion, i, on, t)).toInt()
+                c.drawPath(part.path, paint)
+                c.restore()
+            } else c.drawPath(part.path, paint)
         }
         c.restore()
     }
@@ -195,7 +200,7 @@ object ThunderGlyphs {
 
     private fun alphaOf(color: Int, of: Int) = (of and 0x00FFFFFF) or (color and 0xFF000000.toInt())
 
-    fun draw(c: Canvas, name: String, on: Boolean, cx: Float, cy: Float, size: Float, color: Int, look: Int = style) {
+    fun draw(c: Canvas, name: String, on: Boolean, cx: Float, cy: Float, size: Float, color: Int, look: Int = style, t: Float = 1f) {
         val parts = (if (look == SOLID) solid[name] ?: icons[name] else icons[name] ?: solid[name]) ?: return
         c.save()
         c.translate(cx - size / 2f, cy - size / 2f)
@@ -234,7 +239,7 @@ object ThunderGlyphs {
                 paint.maskFilter = null
                 plain(c, parts, on, if (light) alphaOf(color, 0xE1FFFF) else color, line = 1f)
             }
-            else -> plain(c, parts, on, color)
+            else -> plain(c, parts, on, color, motion = if (look == SOLID) name else null, t = t)
         }
         c.restore()
     }
