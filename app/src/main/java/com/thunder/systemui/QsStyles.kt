@@ -78,7 +78,7 @@ object QsStyles {
     fun fill(style: Int, on: Boolean, accent: Int): Int = if (on && onColor != 0) {
         if (style == OUTLINE || style == FLAT) (onColor and 0x00FFFFFF) or (0x33 shl 24) else onColor
     } else if (light) {
-        if (style == OUTLINE || style == FLAT) (if (on) 0x332F6BFF else 0) else if (on) (if (style == IOS) accent else 0xFF2F6BFF.toInt()) else 0x14000000
+        if (style == OUTLINE || style == FLAT) (if (on) 0x332F6BFF else 0) else if (on) (if (style == IOS) accent else 0xFF2F6BFF.toInt()) else 0x80343D52.toInt()
     } else when (style) {
         VIVO -> if (on) 0xFFFFFFFF.toInt() else 0x30FFFFFF
         THUNDER -> if (on) 0xFF2F6BFF.toInt() else 0x2EFFFFFF
@@ -94,7 +94,7 @@ object QsStyles {
     fun ink(style: Int, on: Boolean, accent: Int): Int = if (on && onIcon != 0) onIcon else if (on && onColor != 0) {
         if (style == OUTLINE || style == FLAT) onColor else contrast(onColor)
     } else if (light) {
-        if (!on) 0xFF171B24.toInt() else if (style == OUTLINE || style == FLAT) 0xFF2F6BFF.toInt() else 0xFFFFFFFF.toInt()
+        if (!on) 0xFFFFFFFF.toInt() else if (style == OUTLINE || style == FLAT) 0xFF2F6BFF.toInt() else 0xFFFFFFFF.toInt()
     } else when (style) {
         VIVO -> if (on) accent else 0xFFFFFFFF.toInt()
         SQUARE -> if (on) 0xFF14171F.toInt() else 0xFFFFFFFF.toInt()

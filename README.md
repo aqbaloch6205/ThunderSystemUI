@@ -225,3 +225,6 @@ Light / dark follows the system theme; one card per slider growing out of it; ti
 
 ## v75x
 Bigger slider cards with drawn icons, user colours for enabled tiles / icons, lighter light theme, `thunder_qs_panel_glass`.
+
+## v75y
+Per tile colour in the panel editor, readable light theme, second glass type (HyperOS style).
