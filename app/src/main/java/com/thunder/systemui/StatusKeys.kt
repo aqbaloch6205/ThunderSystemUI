@@ -23,6 +23,9 @@ object StatusKeys {
     const val SPEED_IDLE = "thunder_sb_speed_idle"       // 1 = hidden while nothing moves, default 0
     const val SHADE_SINGLE = "thunder_shade_single"      // 0 / 1, default 1: skin layout, 1 = single (quick settings on top, notifications below), 0 = split (notifications left, quick settings right). Read live by hook/ThunderSkin
     const val SKIN = "thunder_skin"                      // 0 / 1, default 1: the "Thunder shade" switch, the Thunder glass look on the stock shade; 0 = stock look. Read live by hook/ThunderSkin
+    const val QS_STYLE = "thunder_qs_style"             // tile style, ids: QsStyles (0 Vivo default, 1 Thunder, 2 Round, 3 Square, 4 iOS, 5 Squircle, 6 Outline, 7 Flat). Read live by hook/ThunderSkin
+    const val QS_TITLES = "thunder_qs_titles"           // 0 / 1, default 1: name under every 1x1 tile
+    const val QS_BIG_TOP = "thunder_qs_big_top"         // 0 / 1, default 1: Wi-Fi + mobile data as two big tiles on top
     const val DIM_EMPTY = "thunder_sb_dim_empty"         // 0 / 1, default 1
 
     const val DUAL_STACK = "thunder_sb_dual_stack"       // 0 / 1, default 1: both SIMs in one icon
@@ -35,7 +38,7 @@ object StatusKeys {
     const val BRIDGE_VER = "thunder_sb_bridge_ver"
 
     /** Bump with every release of the hook / art code. Same number as versionCode in app/build.gradle.kts. */
-    const val VERSION = 90
+    const val VERSION = 91
 
     fun int(cr: ContentResolver, key: String, def: Int): Int =
         try { Settings.System.getInt(cr, key, def) } catch (_: Throwable) { def }

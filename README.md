@@ -182,3 +182,23 @@ Commit: `fix(shade): skin fills to stock max height, hides stock notifications, 
 - Tile grid: the half-screen height cap is gone (it cut the last tile row); a tile never has a blank icon (stock drawable copy, else glyph, else a ring with the first letter).
 - Split shade, quick settings side, redesigned like the vivo control centre: big clock + two line date + round edit / settings buttons, no clock in the status row, a glass card with rounded icon plates (active = white plate / blue icon), 3 rows per page with swipe + page dots, a glass card with brightness (trailing "A" = auto brightness) and media volume (trailing bell = ringer / vibrate). The single shade and the edit mode keep the box style.
 - No new smali. Build tag `v75p`.
+
+
+### v75q (app only, versionCode 91)
+Tile styles for the quick settings tiles. Settings.System keys (read live in SystemUI, no restart; `QsStyles.kt` is shared by the shade skin and the settings page preview):
+
+| Key | Meaning |
+|---|---|
+| `thunder_qs_style` | 0 Vivo (default), 1 Thunder (old glass box: icon + name inside, scrolling grid), 2 Round, 3 Square, 4 iOS (per tile colour), 5 Squircle, 6 Outline, 7 Flat. Ids are append-only |
+| `thunder_qs_titles` | 0 / 1, default 1: name under every 1x1 tile (off = icons only) |
+| `thunder_qs_big_top` | 0 / 1, default 1: Wi-Fi + mobile data as two big 2x1 tiles on top (vivo). The settings page switch also rewrites an already saved `thunder_qs_layout` (`QsStyles.applyBigTop`) |
+
+- **Every style except Thunder = the vivo control centre layout**, in the single shade, the quick settings side of the split shade and the editor: big clock header, big tiles above a glass card (3 rows per page, swipe, dots), brightness + volume card. The grid now draws its own cards (`QsGrid.cardBox`), the big tiles (`head`) sit above the first card. Thunder keeps the old box look.
+- **Editor follows the style.** Plate styles: "Customise" header with round reset + check buttons (`HeaderView.custom`), help line, a glass card with the tiles, divider "Hold and drag to add tiles", a card with the available tiles. Thunder: the old editor (pencil / Done, Reset chip). Drag, resize handle and remove button work in every style.
+- **Big tile** (2x1): round icon plate, name (+ state), chevron. Tap = switch, chevron or long press = details page (`hitKind` 6 / 7).
+- **Wi-Fi tile icon fixed**: the stock drawable came out with a tilted fan and a drop under it when tinted. Wi-Fi / internet and mobile data tiles now use our own icons (`Glyph.WIFI`, `Glyph.DATA`, chosen by `glyphFor(spec)`); `drawIcon` prefers our glyph, then the stock drawable.
+- Settings page (Quick settings): Tile style picker (preview chips), Show tile titles, Big Wi-Fi and data tiles.
+- Edit mode keeps all pages in one scrolling list (no page dots in the editor).
+- No smali change. Build tag `v75q`. Not compiled here (no Android SDK in the sandbox): CI does the real build. After install: restart SystemUI (the page shows the card).
+
+Commit: `feat(qs): tile styles (Vivo, Thunder, Round, Square, iOS, Squircle, Outline, Flat), style-following editor, big Wi-Fi/data tiles, show-title switch, own Wi-Fi tile icon (v75q)`

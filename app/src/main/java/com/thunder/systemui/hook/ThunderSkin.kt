@@ -21,6 +21,7 @@ import android.view.HapticFeedbackConstants
 import android.view.ViewConfiguration
 import com.thunder.systemui.BatteryArt
 import com.thunder.systemui.BatteryCustom
+import com.thunder.systemui.QsStyles
 import com.thunder.systemui.SignalArt
 import com.thunder.systemui.StatusKeys
 import android.database.ContentObserver
@@ -74,7 +75,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v75p"
+    private const val BUILD = "v75q"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -426,6 +427,7 @@ object ThunderSkin {
     private object Glyph {
         const val WIFI = 0; const val BT = 1; const val DATA = 2; const val TORCH = 3; const val ROTATE = 4
         const val PLANE = 5; const val MOON = 6; const val SAVER = 7; const val SUN = 8; const val GEAR = 9; const val PENCIL = 10
+        const val CHEVRON = 11; const val CHECK = 12; const val RESET = 13
         private val path = Path()
         private val tmp = Path()
         private val oval = RectF()
@@ -442,8 +444,24 @@ object ThunderSkin {
             p.strokeJoin = Paint.Join.ROUND
             when (id) {
                 WIFI -> {
-                    for (r in floatArrayOf(4.2f, 8.2f, 12.2f)) { oval.set(12f - r, 18f - r, 12f + r, 18f + r); c.drawArc(oval, 227f, 86f, false, p) }
-                    p.style = Paint.Style.FILL; c.drawCircle(12f, 18.2f, 1.5f, p)
+                    // v75q: our own clean fan (the stock tile drawable came out with a tilted fan and a drop under it)
+                    p.strokeWidth = 2.5f
+                    for (r in floatArrayOf(4.6f, 8.8f, 13f)) { oval.set(12f - r, 19f - r, 12f + r, 19f + r); c.drawArc(oval, 220f, 100f, false, p) }
+                    p.style = Paint.Style.FILL; c.drawCircle(12f, 19.2f, 1.9f, p)
+                }
+                CHEVRON -> { p.strokeWidth = 2.4f; path.reset(); path.moveTo(9f, 5f); path.lineTo(16f, 12f); path.lineTo(9f, 19f); c.drawPath(path, p) }
+                CHECK -> { p.strokeWidth = 2.4f; path.reset(); path.moveTo(5f, 12.5f); path.lineTo(10f, 17.5f); path.lineTo(19f, 7f); c.drawPath(path, p) }
+                RESET -> {
+                    p.strokeWidth = 2.1f
+                    oval.set(5f, 5f, 19f, 19f); c.drawArc(oval, -60f, 300f, false, p)
+                    // arrow head at the end of the arc (angle 240 deg), pointing along the clockwise tangent
+                    val ex = 12f + 7f * Math.cos(Math.toRadians(240.0)).toFloat(); val ey = 12f + 7f * Math.sin(Math.toRadians(240.0)).toFloat()
+                    val tx = 0.866f; val ty = -0.5f
+                    for (a in doubleArrayOf(35.0, -35.0)) {
+                        val ca = Math.cos(Math.toRadians(a)).toFloat(); val sa = Math.sin(Math.toRadians(a)).toFloat()
+                        val bx = -tx * ca + ty * sa; val by = -tx * sa - ty * ca
+                        c.drawLine(ex, ey, ex + bx * 4.2f, ey + by * 4.2f, p)
+                    }
                 }
                 BT -> { path.reset(); path.moveTo(7f, 8f); path.lineTo(17f, 16f); path.lineTo(12f, 20.5f); path.lineTo(12f, 3.5f); path.lineTo(17f, 8f); path.lineTo(7f, 16f); c.drawPath(path, p) }
                 DATA -> {
@@ -764,11 +782,36 @@ object ThunderSkin {
     // v75o: tiles from the STOCK tile list, our own view
     // ------------------------------------------------------------------------------------------------------------------------------
 
+    /** v75q: our own icon for the tiles whose stock drawable looks wrong when tinted (Wi-Fi) or is not the usual picture (mobile data). -1 = use the stock drawable. */
+    private fun glyphFor(spec: String): Int {
+        val s = spec.lowercase()
+        return if (s == "wifi" || s == "internet") Glyph.WIFI else if (s == "cell") Glyph.DATA else -1
+    }
+
+    /**
+     * v75q: the tile look, read live from Settings.System ([QsStyles]): `thunder_qs_style`, `thunder_qs_titles`, `thunder_qs_big_top`.
+     * [stamp] goes up whenever one of them changed, so every view can tell if it has seen the latest.
+     */
+    private object QsCfg {
+        var style = QsStyles.VIVO
+        var titles = true
+        var bigTop = true
+        var stamp = 0
+        fun plate() = QsStyles.plate(style)
+        fun read(c: Context) {
+            val cr = c.contentResolver
+            val s = QsStyles.clamp(StatusKeys.int(cr, StatusKeys.QS_STYLE, QsStyles.VIVO))
+            val t = StatusKeys.int(cr, StatusKeys.QS_TITLES, 1) != 0
+            val b = StatusKeys.int(cr, StatusKeys.QS_BIG_TOP, 1) != 0
+            if (s != style || t != titles || b != bigTop) { style = s; titles = t; bigTop = b; stamp++ }
+        }
+    }
+
     /** One tile of the Thunder layout: a stock tile spec ("internet", "bt", "flashlight", "custom(...)" ...) and its size in grid cells (1x1 .. 4x4). */
     private class Cell(val spec: String, var w: Int = 1, var h: Int = 1)
 
     /** What a tile shows right now. state: 0 unavailable, 1 off, 2 on (the stock Tile.STATE_*). Either [icon] (stock drawable) or [glyph] (our own line icon, built-in tiles). */
-    private class TS(val label: String, val sub: String, val state: Int, val icon: Drawable?, val glyph: Int)
+    private class TS(val label: String, val sub: String, val state: Int, val icon: Drawable?, val glyph: Int, val spec: String = "")
 
     private fun fld(o: Any?, name: String): Any? = if (o == null) null else try { o.javaClass.getField(name).get(o) } catch (_: Throwable) { null }
 
@@ -870,7 +913,7 @@ object ThunderSkin {
                 iconCache[tile] = Pair(ic, d)
                 d
             }
-            return TS(label, sub, state, dr, -1)
+            return TS(label, sub, state, dr, glyphFor(spec), spec)
         }
 
         private fun expandable(c: Context, v: View): Any? = try {
@@ -923,7 +966,7 @@ object ThunderSkin {
             val i = specs.indexOf(spec)
             if (i < 0) return null
             val on = Live.isOn(i)
-            return TS(names[i], if (on) "On" else "Off", if (on) 2 else 1, null, glyphs[i])
+            return TS(names[i], if (on) "On" else "Off", if (on) 2 else 1, null, glyphs[i], spec)
         }
         fun click(spec: String) { val i = specs.indexOf(spec); if (i >= 0) Live.toggle(i) }
         fun longClick(spec: String) { val i = specs.indexOf(spec); if (i >= 0) Live.open(i) }
@@ -948,7 +991,11 @@ object ThunderSkin {
         fun load(c: Context): ArrayList<Cell> {
             val out = ArrayList<Cell>()
             val raw = try { Settings.System.getString(c.contentResolver, KEY) } catch (_: Throwable) { null }
-            if (raw.isNullOrEmpty()) { for (s in Src.defaults(c)) out.add(Cell(s, 1, 1)); return out }
+            if (raw.isNullOrEmpty()) {
+                for (s in Src.defaults(c)) out.add(Cell(s, 1, 1))
+                if (QsCfg.bigTop) bigTop(out)
+                return out
+            }
             if (raw == "none") return out
             for (part in raw.split(';')) {
                 val f = part.split('|')
@@ -957,6 +1004,18 @@ object ThunderSkin {
             }
             return out
         }
+        /** The first Wi-Fi and the first mobile data tile become two big (2x1) tiles on top, like the vivo control centre. */
+        private fun bigTop(list: ArrayList<Cell>) {
+            val wifi = list.firstOrNull { it.spec == "wifi" || it.spec == "internet" }
+            val cell = list.firstOrNull { it.spec == "cell" || it.spec == "data" }
+            var at = 0
+            for (t in listOf(wifi, cell)) {
+                if (t == null) continue
+                list.remove(t); list.add(at++, t)
+                t.w = 2; t.h = 1
+            }
+        }
+
         fun save(c: Context, cells: List<Cell>) {
             val s = if (cells.isEmpty()) "none" else cells.joinToString(";") { "${it.spec}|${it.w}|${it.h}" }
             try { Settings.System.putString(c.contentResolver, KEY, s) } catch (t: Throwable) { Log.w(TAG, "layout save failed", t) }
@@ -1007,6 +1066,9 @@ object ThunderSkin {
     }
 
     private class HeaderView(ctx: Context, private val pal: Pal, private val onEdit: () -> Unit) : View(ctx) {
+        /** v75q: the round reset button of the plate style editor ("Customise" header). */
+        var onReset: () -> Unit = {}
+        private val titleP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.text; textSize = 28f * ctx.resources.displayMetrics.scaledDensity; typeface = face(true) }
         private val d = ctx.resources.displayMetrics.density
         private val sp = ctx.resources.displayMetrics.scaledDensity
         private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.text; textSize = 22f * sp; typeface = face(true) }
@@ -1031,7 +1093,9 @@ object ThunderSkin {
         var editing = false
             set(v) { field = v; invalidate() }
         private val s get() = 40f * d
-        private fun editW() = if (editing) 76f * d else s
+        /** v75q: plate styles edit like the vivo "Customise" page: big title, round reset + check buttons. */
+        private val custom get() = big && editing
+        private fun editW() = if (editing && !custom) 76f * d else s
         private fun layoutBoxes() {
             val t = (height - s) / 2f
             b.layout(width - s, t, width.toFloat(), t + s)
@@ -1040,6 +1104,15 @@ object ThunderSkin {
         }
         override fun onDraw(c: Canvas) {
             val now = Date()
+            if (custom) {
+                c.drawText("Customise", 0f, height / 2f + titleP.textSize * 0.34f, titleP)
+                layoutBoxes()
+                a.color = pal.glass; b.color = pal.glass
+                a.draw(c); b.draw(c)
+                Glyph.draw(c, Glyph.RESET, width - s - 10f * d - s / 2f, height / 2f, 20f * d, ink)
+                Glyph.draw(c, Glyph.CHECK, width - s / 2f, height / 2f, 20f * d, ink)
+                return
+            }
             if (big) {
                 val tf = SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(context)) "H:mm" else "h:mm", Locale.getDefault())
                 val t = tf.format(now)
@@ -1073,6 +1146,12 @@ object ThunderSkin {
                 MotionEvent.ACTION_UP -> {
                     val on = downOn
                     downOn = 0
+                    if (custom) {
+                        // right button = done, left button = reset
+                        if (on == 2 && hitGear(e.x, e.y)) { performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); onEdit() }
+                        if (on == 1 && hitEdit(e.x, e.y)) { performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); onReset() }
+                        return on != 0
+                    }
                     if (on == 2 && hitGear(e.x, e.y)) { performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); Live.openAction(Settings.ACTION_SETTINGS) }
                     if (on == 1 && hitEdit(e.x, e.y)) { performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); onEdit() }
                     return on != 0
@@ -1261,7 +1340,23 @@ object ThunderSkin {
         private val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 14f * sp; typeface = face(true); color = pal.sub }
         private val chip = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f * sp; typeface = face(true); color = pal.text; textAlign = Paint.Align.CENTER }
         private val badge = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val note = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 13f * sp; typeface = face(false); color = pal.sub; textAlign = Paint.Align.CENTER }
         private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+
+        // v75q: plate styles. The grid draws its own glass cards: [cardBox] behind the tiles (paged: behind the pages), [cardBox2] behind the
+        // available tiles of the editor. [head] = the big Wi-Fi / mobile data tiles above the card (paged mode only).
+        private val cardBox = GlassBox(pal, d, 28f)
+        private val cardBox2 = GlassBox(pal, d, 28f)
+        private val cardR = RectF()
+        private val head = ArrayList<Cell>()
+        private val headRects = ArrayList<RectF>()
+        private var headH = 0f
+        private var gridEnd = 0f
+        private var divY = 0f
+        private var card2Top = 0f
+        private var card2Bottom = 0f
+        private var padX = 0f
+        private var padY = 0f
 
         private var cells = ArrayList<Cell>()
         private var vis = ArrayList<Cell>()
@@ -1306,7 +1401,7 @@ object ThunderSkin {
         private var lastY = 0f
         private var hitP = -1
         private var hitTray = -1
-        private var hitKind = 0 // 1 tile, 2 remove badge, 3 handle, 4 tray tile, 5 reset
+        private var hitKind = 0 // 1 tile, 2 remove badge, 3 handle, 4 tray tile, 5 reset, 6 big tile (head), 7 chevron of a big tile
         private var sel: Cell? = null
         private var dragCell: Cell? = null
         private var dragX = 0f
@@ -1325,6 +1420,14 @@ object ThunderSkin {
                     mode = 0; pressed = null
                     Src.longClick(context, p.cell.spec, this)
                     invalidate()
+                } else if (hitKind == 6 || hitKind == 7) {
+                    val hc = head.getOrNull(hitP)
+                    if (hc != null) {
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        mode = 0; pressed = null
+                        Src.longClick(context, hc.spec, this)
+                        invalidate()
+                    }
                 }
             } else if (p != null && hitKind == 1) {
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -1345,6 +1448,7 @@ object ThunderSkin {
             if (active == on) return
             active = on
             if (on) {
+                QsCfg.read(context)
                 if (!editing) cells = Layout.load(context)
                 rebuild()
                 Src.listen(context, cells.map { it.spec } + tray, true)
@@ -1358,6 +1462,7 @@ object ThunderSkin {
         /** Once a second while shown: tiles that appeared / went away, and a redraw (states come from the live tile objects). */
         fun tick() {
             if (!active) return
+            QsCfg.read(context)
             if (!editing) {
                 cells = Layout.load(context)
                 Src.listen(context, cells.map { it.spec }, true)
@@ -1401,12 +1506,24 @@ object ThunderSkin {
 
         private fun relayout(w: Int) {
             if (w <= 0) return
-            cellS = (w - 3 * gap) / 4f
+            padX = if (styled) 14f * d else 0f
+            padY = if (styled) 14f * d else 0f
+            cellS = (w - 2f * padX - 3 * gap) / 4f
+            head.clear(); headRects.clear(); headH = 0f
             if (plated) {
                 plateS = cellS * 0.74f
-                rowH = plateS + 34f * d
+                rowH = plateS + (if (QsCfg.titles) 34f else 14f) * d
                 val vg = 2f * d
-                placed = place(vis, pageRows)
+                val body = ArrayList(vis)
+                // the big Wi-Fi / mobile data tiles (2x1 at the front of the list) sit above the card, like the vivo control centre
+                if (QsCfg.bigTop) while (head.size < 2 && body.isNotEmpty() && body[0].w == 2 && body[0].h == 1) head.add(body.removeAt(0))
+                if (head.isNotEmpty()) {
+                    val th = 62f * d
+                    val tw = (w - gap) / 2f
+                    for (i in head.indices) { val l = i * (tw + gap); headRects.add(RectF(l, 0f, l + tw, th)) }
+                    headH = th + 10f * d
+                }
+                placed = place(body, pageRows)
                 rects.clear()
                 var maxRow = 0
                 var maxPage = 0
@@ -1414,8 +1531,8 @@ object ThunderSkin {
                     val pg = p.row / pageRows
                     val rr = p.row % pageRows
                     val hh = minOf(p.cell.h, pageRows)
-                    val l = pg * w + p.col * (cellS + gap)
-                    val t = rr * (rowH + vg)
+                    val l = pg * w + padX + p.col * (cellS + gap)
+                    val t = headH + padY + rr * (rowH + vg)
                     rects.add(RectF(l, t, l + p.cell.w * cellS + (p.cell.w - 1) * gap, t + hh * rowH + (hh - 1) * vg))
                     maxRow = maxOf(maxRow, rr + hh); maxPage = maxOf(maxPage, pg)
                 }
@@ -1423,9 +1540,11 @@ object ThunderSkin {
                 pageNo = pageNo.coerceIn(0, pages - 1)
                 gridH = if (maxRow == 0) 0f else maxRow * rowH + (maxRow - 1) * vg
                 trayRects.clear()
-                val hp = gridH + (if (pages > 1) 22f * d else 0f)
                 val oldp = contentH
+                val hp = if (maxRow == 0) maxOf(0f, headH - 10f * d) else headH + padY + gridH + (if (pages > 1) 28f * d else 12f * d)
                 contentH = hp
+                cardR.set(0f, headH, w.toFloat(), hp)
+                cardBox.layout(cardR.left, cardR.top, cardR.right, cardR.bottom)
                 if (kotlin.math.abs(oldp - hp) > 1f) requestLayout()
                 pageX = pageX.coerceIn(0f, (pages - 1) * w.toFloat())
                 scroll = 0f
@@ -1434,26 +1553,45 @@ object ThunderSkin {
             pages = 1; pageX = 0f; pageNo = 0
             placed = place(vis)
             rects.clear()
+            // plate style editor: a line of help text above the first card
+            val topOff = if (styled) 30f * d else 0f
             var rows = 0
             for (p in placed) {
-                val l = p.col * (cellS + gap)
-                val t = p.row * (cellS + gap)
+                val l = padX + p.col * (cellS + gap)
+                val t = topOff + padY + p.row * (cellS + gap)
                 rects.add(RectF(l, t, l + p.cell.w * cellS + (p.cell.w - 1) * gap, t + p.cell.h * cellS + (p.cell.h - 1) * gap))
                 rows = maxOf(rows, p.row + p.cell.h)
             }
             gridH = if (rows == 0) 0f else rows * cellS + (rows - 1) * gap
-            var h = gridH
+            gridEnd = topOff + padY + gridH
+            var h = gridEnd
             trayRects.clear()
+            resetRect.setEmpty()
             if (editing) {
-                trayTop = gridH + 18f * d + 26f * d
+                val trayTop0: Float
+                if (styled) {
+                    cardR.set(0f, topOff, w.toFloat(), gridEnd + padY)
+                    cardBox.layout(cardR.left, cardR.top, cardR.right, cardR.bottom)
+                    divY = cardR.bottom + 24f * d
+                    card2Top = divY + 14f * d
+                    trayTop0 = card2Top + padY
+                } else trayTop0 = gridEnd + 18f * d + 26f * d
+                trayTop = trayTop0
                 for (i in tray.indices) {
-                    val l = (i % 4) * (cellS + gap)
+                    val l = padX + (i % 4) * (cellS + gap)
                     val t = trayTop + (i / 4) * (cellS + gap)
                     trayRects.add(RectF(l, t, l + cellS, t + cellS))
                 }
                 val trayRows = (tray.size + 3) / 4
-                h = trayTop + (if (trayRows == 0) 0f else trayRows * cellS + (trayRows - 1) * gap) + 14f * d
-                resetRect.set(w - 72f * d, gridH + 18f * d - 2f * d, w.toFloat(), gridH + 18f * d + 26f * d)
+                val trayEnd = trayTop + (if (trayRows == 0) 0f else trayRows * cellS + (trayRows - 1) * gap)
+                if (styled) {
+                    card2Bottom = maxOf(trayEnd + padY, card2Top + 56f * d)
+                    cardBox2.layout(0f, card2Top, w.toFloat(), card2Bottom)
+                    h = card2Bottom + 14f * d
+                } else {
+                    h = trayEnd + 14f * d
+                    resetRect.set(w - 72f * d, gridEnd + 18f * d - 2f * d, w.toFloat(), gridEnd + 18f * d + 26f * d)
+                }
             }
             val old = contentH
             contentH = h
@@ -1486,6 +1624,12 @@ object ThunderSkin {
             c.save()
             c.clipRect(0f, 0f, width.toFloat(), height.toFloat())
             c.translate(0f, -scroll)
+            if (editing && styled) {
+                // vivo "Customise" look: help line, a glass card with the tiles, a divider, a second card with the tiles that can be added
+                c.drawText("Hold and drag to rearrange tiles", width / 2f, 19f * d, note)
+                cardBox.draw(c)
+                cardBox2.draw(c)
+            }
             for (i in placed.indices) {
                 val p = placed[i]
                 if (p.cell === dragCell) { drawTile(c, rects[i], p.cell.w, p.cell.h, null, false, true); continue }
@@ -1494,12 +1638,22 @@ object ThunderSkin {
                 if (!editing && p.cell === pressed) { fill.color = 0x22FFFFFF; c.drawRoundRect(rects[i], 22f * d, 22f * d, fill) }
             }
             if (editing) {
-                title.color = pal.sub
-                c.drawText("Available tiles", 2f * d, gridH + 18f * d + 17f * d, title)
-                fill.color = pal.glass
-                c.drawRoundRect(resetRect, 14f * d, 14f * d, fill)
-                c.drawText("Reset", (resetRect.left + resetRect.right) / 2f, resetRect.centerY() + 4f * d, chip)
-                if (tray.isEmpty()) { title.color = pal.sub; c.drawText("Every tile is already on the panel", 2f * d, trayTop + 18f * d, title) }
+                if (styled) {
+                    val msg = "Hold and drag to add tiles"
+                    val half = note.measureText(msg) / 2f + 12f * d
+                    stroke.color = 0x40FFFFFF; stroke.strokeWidth = d
+                    c.drawLine(padX + 8f * d, divY - 4f * d, width / 2f - half, divY - 4f * d, stroke)
+                    c.drawLine(width / 2f + half, divY - 4f * d, width - padX - 8f * d, divY - 4f * d, stroke)
+                    c.drawText(msg, width / 2f, divY, note)
+                    if (tray.isEmpty()) c.drawText("Every tile is already on the panel", width / 2f, card2Top + 32f * d, note)
+                } else {
+                    title.color = pal.sub
+                    c.drawText("Available tiles", 2f * d, gridEnd + 18f * d + 17f * d, title)
+                    fill.color = pal.glass
+                    c.drawRoundRect(resetRect, 14f * d, 14f * d, fill)
+                    c.drawText("Reset", (resetRect.left + resetRect.right) / 2f, resetRect.centerY() + 4f * d, chip)
+                    if (tray.isEmpty()) { title.color = pal.sub; c.drawText("Every tile is already on the panel", 2f * d, trayTop + 18f * d, title) }
+                }
                 for (i in tray.indices) {
                     val st = Src.state(context, tray[i])
                     drawTile(c, trayRects[i], 1, 1, st, false, false)
@@ -1534,18 +1688,23 @@ object ThunderSkin {
         }
 
         private fun drawPaged(c: Canvas) {
+            for (i in head.indices) drawTile(c, headRects[i], 2, 1, Src.state(context, head[i].spec), false, false, head[i] === pressed)
+            if (placed.isEmpty()) return
+            cardBox.draw(c)
             c.save()
-            c.clipRect(0f, 0f, width.toFloat(), height.toFloat())
+            c.clipRect(cardR)
             c.translate(-pageX, 0f)
             for (i in placed.indices) {
-                val r = rects[i]
-                if (r.right < pageX || r.left > pageX + width) continue
+                val r0 = rects[i]
+                if (r0.right < pageX || r0.left > pageX + width) continue
                 val p = placed[i]
-                drawPlate(c, r, p.cell.w, p.cell.h, Src.state(context, p.cell.spec), p.cell === pressed)
+                // a wide one-row tile is as tall as a plate, not as the whole row (plate + name)
+                val r = if (p.cell.h == 1 && p.cell.w > 1) RectF(r0.left, r0.top, r0.right, r0.top + plateS) else r0
+                drawTile(c, r, p.cell.w, p.cell.h, Src.state(context, p.cell.spec), false, false, p.cell === pressed)
             }
             c.restore()
             if (pages > 1) {
-                val cy = height - 8f * d
+                val cy = cardR.bottom - 14f * d
                 val total = (pages - 1) * 14f * d
                 val x0 = width / 2f - total / 2f
                 val pos = pageX / maxOf(1, width)
@@ -1555,31 +1714,6 @@ object ThunderSkin {
                     c.drawCircle(x0 + i * 14f * d, cy, (3f + 1.2f * f) * d, badge)
                 }
             }
-        }
-
-        private fun drawPlate(c: Canvas, r: RectF, w: Int, h: Int, ts: TS?, isPressed: Boolean) {
-            if (ts == null) return
-            if (w > 1 || h > 1) {
-                if (h == 1) {
-                    val cy = r.centerY()
-                    drawTile(c, RectF(r.left, cy - plateS / 2f, r.right, cy + plateS / 2f), w, h, ts, false, false)
-                } else drawTile(c, r, w, h, ts, false, false)
-                return
-            }
-            val on = ts.state == 2
-            val dim = if (ts.state == 0) 0x80 else 0xFF
-            val pr = RectF(r.centerX() - plateS / 2f, r.top, r.centerX() + plateS / 2f, r.top + plateS)
-            fill.style = Paint.Style.FILL
-            fill.color = if (on) 0xFFFFFFFF.toInt() else 0x30FFFFFF
-            val rad = plateS * 0.32f
-            c.drawRoundRect(pr, rad, rad, fill)
-            if (isPressed) { fill.color = if (on) 0x33000000 else 0x22FFFFFF; c.drawRoundRect(pr, rad, rad, fill) }
-            val ic = ((if (on) 0xFF2F6BFF.toInt() else 0xFFFFFFFF.toInt()) and 0x00FFFFFF) or (dim shl 24)
-            drawIcon(c, ts, pr.centerX(), pr.centerY(), plateS * 0.46f, ic)
-            small.color = (pal.text and 0x00FFFFFF) or (dim shl 24)
-            val lines = wrap(ts.label, small, r.width() + gap - 2f * d, 2)
-            var y = pr.bottom + 14f * d
-            for (l in lines) { c.drawText(l, r.centerX(), y, small); y += 12f * d }
         }
 
         private fun snap(target: Int) {
@@ -1618,6 +1752,12 @@ object ThunderSkin {
         }
 
         private fun drawIcon(c: Canvas, ts: TS, cx: Float, cy: Float, size: Float, color: Int) {
+            // v75q: our own icon first (Wi-Fi, mobile data, the built-in tiles), then the stock drawable
+            if (ts.glyph >= 0) {
+                ink.color = color
+                Glyph.draw(c, ts.glyph, cx, cy, size, ink)
+                return
+            }
             val src = ts.icon
             // the stock drawable is shared with the stock tile: tint / resize a private copy
             val dr = if (src == null) null else privateCopy(src)
@@ -1625,9 +1765,6 @@ object ThunderSkin {
                 dr.setBounds((cx - size / 2f).toInt(), (cy - size / 2f).toInt(), (cx + size / 2f).toInt(), (cy + size / 2f).toInt())
                 dr.setTint(color)
                 dr.draw(c)
-            } else if (ts.glyph >= 0) {
-                ink.color = color
-                Glyph.draw(c, ts.glyph, cx, cy, size, ink)
             } else {
                 // never an empty tile: a ring with the first letter
                 ink.color = color
@@ -1639,7 +1776,93 @@ object ThunderSkin {
             }
         }
 
-        private fun drawTile(c: Canvas, r: RectF, w: Int, h: Int, ts: TS?, selected: Boolean, ghost: Boolean) {
+        /**
+         * v75q: a tile in one of the plate styles ([QsStyles]). 1x1 = a plate (circle / rounded square / ...) with the name under it (name off
+         * with "Show tile titles" off); wider or taller = a glass tile with a round icon, the name, and for one row a chevron (tap = switch,
+         * chevron / long press = the details page).
+         */
+        private fun drawStyled(c: Canvas, r: RectF, w: Int, h: Int, ts: TS?, selected: Boolean, ghost: Boolean, isPressed: Boolean) {
+            val st = QsCfg.style
+            if (ghost || ts == null) {
+                if (ghost) {
+                    fill.style = Paint.Style.FILL; fill.color = 0x14FFFFFF
+                    val gr = minOf(26f * d, r.width() / 2f, r.height() / 2f)
+                    c.drawRoundRect(r, gr, gr, fill)
+                }
+                return
+            }
+            val on = ts.state == 2
+            val dim = if (ts.state == 0) 0x80 else 0xFF
+            val accent = QsStyles.accent(ts.spec)
+            if (w == 1 && h == 1) {
+                val titleOn = QsCfg.titles
+                val ps = minOf(r.width() * 0.74f, r.height() - (if (titleOn) 22f else 4f) * d)
+                val top = if (titleOn) r.top else r.top + (r.height() - ps) / 2f
+                val pr = RectF(r.centerX() - ps / 2f, top, r.centerX() + ps / 2f, top + ps)
+                QsStyles.drawPlate(c, pr, st, on, accent, d, fill)
+                val rad = minOf(QsStyles.radiusFrac(st) * ps, ps / 2f)
+                if (isPressed) { fill.style = Paint.Style.FILL; fill.color = if (on) 0x33000000 else 0x22FFFFFF; c.drawRoundRect(pr, rad, rad, fill) }
+                if (selected) { stroke.color = 0xFFFFFFFF.toInt(); stroke.strokeWidth = 2f * d; c.drawRoundRect(pr, rad, rad, stroke) }
+                val col = QsStyles.ink(st, on, accent)
+                val icol = (col and 0x00FFFFFF) or ((((col ushr 24) * dim) / 255) shl 24)
+                drawIcon(c, ts, pr.centerX(), pr.centerY(), ps * 0.46f, icol)
+                if (titleOn) {
+                    small.color = (pal.text and 0x00FFFFFF) or (dim shl 24)
+                    val lines = wrap(ts.label, small, r.width() + gap - 2f * d, 2)
+                    var y = pr.bottom + 14f * d
+                    for (l in lines) { c.drawText(l, r.centerX(), y, small); y += 12f * d }
+                }
+                return
+            }
+            // wide / large tile
+            val rad = if (h == 1) r.height() * (if (st == QsStyles.SQUARE) 0.16f else 0.5f) else (if (st == QsStyles.SQUARE) 8f else 26f) * d
+            fill.style = Paint.Style.FILL
+            fill.color = if (st == QsStyles.FLAT) 0x14FFFFFF else if (st == QsStyles.OUTLINE) 0x0DFFFFFF else pal.glass
+            c.drawRoundRect(r, rad, rad, fill)
+            stroke.color = if (selected) 0xFFFFFFFF.toInt() else if (editing) 0x66FFFFFF else if (st == QsStyles.OUTLINE) 0x73FFFFFF else 0x33FFFFFF
+            stroke.strokeWidth = if (selected) 2f * d else d
+            c.drawRoundRect(r, rad, rad, stroke)
+            if (isPressed) { fill.color = 0x22FFFFFF; c.drawRoundRect(r, rad, rad, fill) }
+            val main = (pal.text and 0x00FFFFFF) or (dim shl 24)
+            val soft = (pal.sub and 0x00FFFFFF) or (dim shl 24)
+            // the round icon plate: white (iOS: the tile colour) when on, glass when off
+            val circle = if (st == QsStyles.FLAT) 0 else if (on) (if (st == QsStyles.IOS) accent else 0xFFFFFFFF.toInt()) else 0x33FFFFFF
+            val iconCol = if (st == QsStyles.FLAT) (if (on) 0xFF5B93FF.toInt() else 0xCCFFFFFF.toInt()) else if (on && st != QsStyles.IOS) accent else 0xFFFFFFFF.toInt()
+            val icol = (iconCol and 0x00FFFFFF) or ((((iconCol ushr 24) * dim) / 255) shl 24)
+            if (h == 1) {
+                val cd = maxOf(r.height() - 18f * d, 28f * d)
+                val cx = r.left + (r.height() - cd) / 2f + cd / 2f
+                if ((circle ushr 24) != 0) { fill.color = circle; c.drawCircle(cx, r.centerY(), cd / 2f, fill) }
+                drawIcon(c, ts, cx, r.centerY(), cd * 0.52f, icol)
+                val tx = cx + cd / 2f + 10f * d
+                val chev = !editing
+                val room = r.right - tx - (if (chev) 34f else 12f) * d
+                name.color = main; sub.color = soft
+                if (ts.sub.isEmpty()) c.drawText(ellipsize(ts.label, name, room), tx, r.centerY() + 5f * d, name)
+                else {
+                    c.drawText(ellipsize(ts.label, name, room), tx, r.centerY() - 2f * d, name)
+                    c.drawText(ellipsize(ts.sub, sub, room), tx, r.centerY() + 15f * d, sub)
+                }
+                if (chev) { ink.color = soft; Glyph.draw(c, Glyph.CHEVRON, r.right - 20f * d, r.centerY(), 16f * d, ink) }
+            } else {
+                val big = w >= 3 || h >= 3
+                val pad = 12f * d
+                val cd = (if (big) 48f else 40f) * d
+                if ((circle ushr 24) != 0) { fill.color = circle; c.drawCircle(r.left + pad + cd / 2f, r.top + pad + cd / 2f, cd / 2f, fill) }
+                drawIcon(c, ts, r.left + pad + cd / 2f, r.top + pad + cd / 2f, cd * 0.52f, icol)
+                name.textSize = (if (big) 16f else 14f) * sp; sub.textSize = (if (big) 13f else 12f) * sp
+                name.color = main; sub.color = soft
+                val room = r.width() - 2f * pad
+                var y = r.bottom - pad
+                if (ts.sub.isNotEmpty()) { c.drawText(ellipsize(ts.sub, sub, room), r.left + pad, y, sub); y -= sub.textSize + 4f * d }
+                val lines = wrap(ts.label, name, room, 2)
+                for (i in lines.indices.reversed()) { c.drawText(lines[i], r.left + pad, y, name); y -= name.textSize + 2f * d }
+                name.textSize = 13f * sp; sub.textSize = 11f * sp
+            }
+        }
+
+        private fun drawTile(c: Canvas, r: RectF, w: Int, h: Int, ts: TS?, selected: Boolean, ghost: Boolean, isPressed: Boolean = false) {
+            if (styled) { drawStyled(c, r, w, h, ts, selected, ghost, isPressed); return }
             val on = ts != null && ts.state == 2
             fill.style = Paint.Style.FILL
             fill.color = if (ghost) 0x14FFFFFF else if (on) pal.glassOn else pal.glass
@@ -1654,11 +1877,15 @@ object ThunderSkin {
             val soft = (if (on) 0xCCFFFFFF.toInt() else pal.sub).let { (it and 0x00FFFFFF) or (dim shl 24) }
             val pad = 12f * d
             if (w == 1 && h == 1) {
-                drawIcon(c, ts, r.centerX(), r.top + r.height() * 0.36f, 26f * d, main)
-                small.color = soft
-                val lines = wrap(ts.label, small, r.width() - 10f * d, 2)
-                var y = r.top + r.height() * 0.66f + 5f * d
-                for (l in lines) { c.drawText(l, r.centerX(), y, small); y += 12f * d }
+                if (!QsCfg.titles) {
+                    drawIcon(c, ts, r.centerX(), r.centerY(), 28f * d, main)
+                } else {
+                    drawIcon(c, ts, r.centerX(), r.top + r.height() * 0.36f, 26f * d, main)
+                    small.color = soft
+                    val lines = wrap(ts.label, small, r.width() - 10f * d, 2)
+                    var y = r.top + r.height() * 0.66f + 5f * d
+                    for (l in lines) { c.drawText(l, r.centerX(), y, small); y += 12f * d }
+                }
             } else if (h == 1) {
                 drawIcon(c, ts, r.left + 28f * d, r.centerY(), 26f * d, main)
                 val tx = r.left + 54f * d
@@ -1690,6 +1917,14 @@ object ThunderSkin {
             val x = if (plated) xIn + pageX else xIn
             val y = yIn + scroll
             hitP = -1; hitTray = -1; hitKind = 0
+            if (plated) {
+                // the big tiles above the card do not move with the pages; the right end of a big tile is its chevron (details)
+                for (i in headRects.indices) {
+                    val hr = headRects[i]
+                    if (hr.contains(xIn, yIn)) { hitP = i; hitKind = if (xIn > hr.right - 46f * d) 7 else 6; return }
+                }
+                if (!cardR.contains(xIn, yIn)) return
+            }
             if (editing) {
                 if (resetRect.contains(x, y)) { hitKind = 5; return }
                 // the resize handle and the red button of a tile come before the tile itself
@@ -1716,6 +1951,7 @@ object ThunderSkin {
                     if (hitKind == 3) { mode = 4; sel = placed[hitP].cell; invalidate(); return true }
                     mode = 1
                     if (!editing && hitKind == 1) { pressed = placed[hitP].cell; invalidate() }
+                    else if (!editing && (hitKind == 6 || hitKind == 7)) { pressed = head.getOrNull(hitP); invalidate() }
                     postDelayed(longPress, (if (editing) 230L else ViewConfiguration.getLongPressTimeout().toLong()))
                     return true
                 }
@@ -1774,6 +2010,19 @@ object ThunderSkin {
                     Src.click(context, p.cell.spec, this)
                     // the tile answers a moment later: redraw a few times
                     for (t in longArrayOf(150, 400, 800, 1500)) postDelayed({ invalidate() }, t)
+                } else if (hitKind == 6) {
+                    val hc = head.getOrNull(hitP)
+                    if (hc != null) {
+                        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        Src.click(context, hc.spec, this)
+                        for (t in longArrayOf(150, 400, 800, 1500)) postDelayed({ invalidate() }, t)
+                    }
+                } else if (hitKind == 7) {
+                    val hc = head.getOrNull(hitP)
+                    if (hc != null) {
+                        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        Src.longClick(context, hc.spec, this)
+                    }
                 }
                 return
             }
@@ -1794,16 +2043,21 @@ object ThunderSkin {
                     cells.add(cell); sel = cell
                     save(); rebuild()
                 }
-                5 -> {
-                    Layout.reset(context)
-                    cells = Layout.load(context)
-                    sel = null
-                    tray = computeTray()
-                    Src.listen(context, cells.map { it.spec } + tray, true)
-                    rebuild()
-                }
+                5 -> resetLayout()
                 else -> sel = null
             }
+        }
+
+        /** Back to the stock list (the reset chip, or the round reset button of the plate style editor). */
+        fun resetLayout() {
+            if (!editing) return
+            Layout.reset(context)
+            cells = Layout.load(context)
+            sel = null
+            tray = computeTray()
+            Src.listen(context, cells.map { it.spec } + tray, true)
+            rebuild()
+            invalidate()
         }
 
         /** The dragged tile moves to the place of the tile under the finger. */
@@ -1817,7 +2071,7 @@ object ThunderSkin {
             if (target != null) {
                 val to = cells.indexOf(target)
                 if (from >= 0 && to >= 0 && from != to) { cells.add(to, cells.removeAt(from)); changed = true; rebuild() }
-            } else if (py > gridH && py < gridH + 18f * d && from >= 0 && from != cells.size - 1) {
+            } else if (py > gridEnd && py < gridEnd + padY + 18f * d && from >= 0 && from != cells.size - 1) {
                 cells.add(cells.removeAt(from)); changed = true; rebuild()
             }
         }
@@ -2055,7 +2309,13 @@ object ThunderSkin {
         private val notif = NotifCard(ctx, pal)
         private var curSide = 0
         private var editing = false
-        private val liveRedraw = Runnable { statusRow.invalidate(); header.invalidate(); grid.tick() }
+        private var seenCfg = -1
+        private val liveRedraw = Runnable {
+            // v75q: a changed tile style / titles / big tiles switch is applied within a second, no restart
+            QsCfg.read(context)
+            if (seenCfg != QsCfg.stamp) { seenCfg = QsCfg.stamp; applyLayout(); requestLayout() }
+            statusRow.invalidate(); header.invalidate(); grid.tick()
+        }
 
         init {
             tag = "thunder_skin"
@@ -2079,6 +2339,7 @@ object ThunderSkin {
             }
             // the stock status bar height: the status row takes exactly that, so the clock sits where the stock one does
             add(statusRow, maxOf(sb, (24 * d).toInt()), 0f)
+            header.onReset = { grid.resetLayout() }
             add(header, (56 * d).toInt(), 6f)
             qs.orientation = LinearLayout.VERTICAL
             gridCard.addView(grid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -2100,6 +2361,8 @@ object ThunderSkin {
          */
         fun setSide(side: Int) {
             curSide = side
+            QsCfg.read(context)
+            seenCfg = QsCfg.stamp
             applyLayout()
             slider.reload(); volume.reload()
             Live.refresh()
@@ -2114,20 +2377,24 @@ object ThunderSkin {
             val qsOnly = !single && curSide == 1
             val notifOnly = !single && curSide == 0
             val big = qsOnly || editing
-            val styled = qsOnly && !editing // v75p: the vivo style quick settings page
+            // v75q: every plate style (Vivo, Round, iOS ...) gives the vivo control centre layout: big clock header, glass cards, brightness +
+            // volume card. It is for the single shade, the quick settings side of the split shade and the editor ("Customise"). Thunder = the old box look.
+            val styled = QsCfg.plate() && !notifOnly
             qs.visibility = if (notifOnly) View.GONE else View.VISIBLE
             notif.visibility = if (big) View.GONE else View.VISIBLE
             sliderCard.visibility = if (editing) View.GONE else View.VISIBLE
-            volume.visibility = if (styled) View.VISIBLE else View.GONE
+            volume.visibility = if (styled && !editing) View.VISIBLE else View.GONE
             slider.flat = styled; volume.flat = styled
-            gridCard.styled = styled; sliderCard.styled = styled
+            gridCard.styled = false // the plate grid draws its own cards (the big tiles sit above the first one)
+            sliderCard.styled = styled && !editing
             grid.styled = styled
             statusRow.showClock = !styled
             header.big = styled
             val hlp = header.layoutParams
             val hh = ((if (styled) 84 else 56) * d).toInt()
             if (hlp.height != hh) { hlp.height = hh; header.layoutParams = hlp }
-            val fillH = big && !styled
+            // the editor (any style) and the Thunder box grid of the split side fill the screen; the plate grid outside the editor wraps its content
+            val fillH = big && !(styled && !editing)
             val wantH = if (fillH) 0 else ViewGroup.LayoutParams.WRAP_CONTENT
             val wantW = if (fillH) 1f else 0f
             for (v in listOf<View>(qs, gridCard, grid)) {
