@@ -2429,8 +2429,8 @@ object ThunderSkin {
                 val half = r.width() * 0.19f
                 val pad = r.width() * 0.09f
                 // top: one wide Wi-Fi plate with its icon and name
-                conn.getOrNull(0)?.let { sp ->
-                    val t = st(sp) ?: return@let
+                conn.getOrNull(0)?.let { wifiSpec ->
+                    val t = st(wifiSpec) ?: return@let
                     val cy = r.top + r.height() * 0.28f
                     val b = RectF(r.left + pad, cy - half, r.right - pad, cy + half)
                     val lit = t.state == 2
@@ -2448,8 +2448,8 @@ object ThunderSkin {
                 }
                 // bottom: mobile data and airplane, a hairline between them
                 for (i in 1..2) {
-                    val sp = conn.getOrNull(i) ?: continue
-                    val t = st(sp) ?: continue
+                    val spec = conn.getOrNull(i) ?: continue
+                    val t = st(spec) ?: continue
                     val cx = r.left + r.width() * (if (i == 1) 0.28f else 0.72f)
                     val cy = r.top + r.height() * 0.72f
                     key(t, RectF(cx - half, cy - half, cx + half, cy + half))
