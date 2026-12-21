@@ -60,7 +60,9 @@ object IconMotion {
             "bt" -> c.scale(kotlin.math.cos(2 * PI * out(t)).toFloat(), 1f, 12f, 12f)
             "location" -> c.translate(0f, -7f * (1f - back(t)))
             "home" -> { val k = 0.55f + 0.45f * back(t); c.scale(k, k, 12f, 21f) }
-            "wifi", "data", "cast", "nfc", "saver", "hotspot", "record", "torch" -> Unit
+            "wifi", "data", "cast", "nfc", "saver", "hotspot", "record", "torch", "dac", "blur", "qr", "dim" -> Unit
+            "sim" -> c.scale(kotlin.math.cos(2 * PI * out(t)).toFloat(), 1f, 12f, 12f)
+            "invert" -> c.rotate(360f * back(t), 12f, 12f)
             else -> c.scale(pop, pop, 12f, 12f)
         }
     }
@@ -69,6 +71,14 @@ object IconMotion {
     fun part(c: Canvas, name: String, i: Int, on: Boolean, t: Float): Float {
         if (t >= 1f) return 1f
         when (name) {
+            // equaliser bars bounce one after another
+            "dac" -> c.scale(1f, 1f + 0.7f * sin(PI * 3 * stage(t, i * 0.08f, 0.65f)).toFloat(), 12f, 12f)
+            // dots and QR blocks ripple in
+            "blur", "qr", "dim" -> if (on) {
+                val k = stage(t, (i % 6) * 0.08f, 0.55f)
+                val z = 1f + 0.45f * wave(k)
+                if (name == "qr") c.scale(z, z, if (i % 2 == 0 && i < 3) 7f else 17f, if (i < 2) 7f else 17f) else c.translate(0f, -1.8f * wave(k))
+            }
             "wifi", "cast", "nfc" -> {
                 // the signal travels: from the source outward when on, back inward when off
                 val order = when (name) { "wifi" -> 2 - i; "cast" -> if (i == 0) 0 else 4 - i; else -> i }

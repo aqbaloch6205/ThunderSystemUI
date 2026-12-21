@@ -264,3 +264,7 @@ Tile styles: kept iOS, Vivo, Circle, Squircle (shown first in that order). Thund
 ## v91: live tile icons
 
 On / off motion for quick tile icons (`hook/IconMotion.kt`). Restart SystemUI after installing.
+
+## v92
+
+Fixed Candy / Gem plate shine depending on the previous draw. Icons for Night light, Inversion, Data Saver, QR, Work, One-handed, Extra dim, Quad DAC, Switch data card, Blur.

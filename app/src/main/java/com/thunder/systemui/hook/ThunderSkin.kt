@@ -2224,7 +2224,7 @@ object ThunderSkin {
             // v87: Thunder icons for the common tiles, then the older line glyphs, then the stock drawable
             // v91: live on / off motion
             val on = ts.state == 2
-            val name = ThunderGlyphs.nameFor(ts.spec)
+            val name = ThunderGlyphs.nameFor(ts.spec, ts.label)
             val t = IconMotion.progress(ts.spec, on)
             if (t < 1f) {
                 val u = size / 24f

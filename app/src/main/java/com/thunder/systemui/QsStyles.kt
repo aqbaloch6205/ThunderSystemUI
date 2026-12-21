@@ -171,6 +171,7 @@ object QsStyles {
         shape(style, r, scratch)
         val tone = if (on && onColor != 0) onColor else accent
         p.shader = null; p.maskFilter = null
+        p.color = -1 // v92: a shader takes the paint's alpha; never inherit it from the last thing drawn
         p.pathEffect = if (style == GEM) CornerPathEffect(3f * d) else null
         when (style) {
             NEON -> {
@@ -189,6 +190,7 @@ object QsStyles {
                 p.shader = if (on) LinearGradient(0f, r.top, 0f, r.bottom, lighten(tone or (0xFF shl 24), 0.28f), tone or (0xFF shl 24), Shader.TileMode.CLAMP)
                 else LinearGradient(0f, r.top, 0f, r.bottom, 0x48FFFFFF, 0x24FFFFFF, Shader.TileMode.CLAMP)
                 c.drawPath(scratch, p)
+                p.color = -1
                 // the gloss: a soft white cap on the top half
                 val gl = RectF(r.left + r.width() * 0.16f, r.top + r.height() * 0.07f, r.right - r.width() * 0.16f, r.top + r.height() * 0.48f)
                 p.shader = LinearGradient(0f, gl.top, 0f, gl.bottom, if (on) 0x80FFFFFF.toInt() else 0x40FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
