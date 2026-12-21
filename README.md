@@ -268,3 +268,7 @@ On / off motion for quick tile icons (`hook/IconMotion.kt`). Restart SystemUI af
 ## v92
 
 Fixed Candy / Gem plate shine depending on the previous draw. Icons for Night light, Inversion, Data Saver, QR, Work, One-handed, Extra dim, Quad DAC, Switch data card, Blur.
+
+## v93
+
+Candy / Gem / Leaf plates on the icons of wide and big tiles (single shade header included).

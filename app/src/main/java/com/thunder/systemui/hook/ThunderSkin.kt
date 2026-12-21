@@ -2662,7 +2662,7 @@ object ThunderSkin {
             if (h == 1) {
                 val cd = maxOf(r.height() - 18f * d, 28f * d)
                 val cx = r.left + (r.height() - cd) / 2f + cd / 2f
-                if ((circle ushr 24) != 0) { fill.color = circle; c.drawCircle(cx, r.centerY(), cd / 2f, fill) }
+                if ((circle ushr 24) != 0) roundPlate(c, cx, r.centerY(), cd, st, on, accent, circle)
                 drawIcon(c, ts, cx, r.centerY(), cd * 0.52f, icol)
                 val tx = cx + cd / 2f + 10f * d
                 val chev = !editing
@@ -2678,7 +2678,7 @@ object ThunderSkin {
                 val big = w >= 3 || h >= 3
                 val pad = 12f * d
                 val cd = (if (big) 48f else 40f) * d
-                if ((circle ushr 24) != 0) { fill.color = circle; c.drawCircle(r.left + pad + cd / 2f, r.top + pad + cd / 2f, cd / 2f, fill) }
+                if ((circle ushr 24) != 0) roundPlate(c, r.left + pad + cd / 2f, r.top + pad + cd / 2f, cd, st, on, accent, circle)
                 drawIcon(c, ts, r.left + pad + cd / 2f, r.top + pad + cd / 2f, cd * 0.52f, icol)
                 name.textSize = (if (big) 16f else 14f) * sp; sub.textSize = (if (big) 13f else 12f) * sp
                 name.color = main; sub.color = soft
@@ -2689,6 +2689,13 @@ object ThunderSkin {
                 for (i in lines.indices.reversed()) { c.drawText(lines[i], r.left + pad, y, name); y -= name.textSize + 2f * d }
                 name.textSize = 13f * sp; sub.textSize = 11f * sp
             }
+        }
+
+        /** v93: the icon plate of a wide / big tile. Candy, Gem and Leaf keep their own look there too. */
+        private fun roundPlate(c: Canvas, cx: Float, cy: Float, size: Float, st: Int, on: Boolean, accent: Int, flatColor: Int) {
+            if (st == QsStyles.CANDY || st == QsStyles.GEM || st == QsStyles.LEAF) {
+                QsStyles.drawPlate(c, RectF(cx - size / 2f, cy - size / 2f, cx + size / 2f, cy + size / 2f), st, on, accent, d, fill)
+            } else { fill.color = flatColor; c.drawCircle(cx, cy, size / 2f, fill) }
         }
 
         private class Spring {
