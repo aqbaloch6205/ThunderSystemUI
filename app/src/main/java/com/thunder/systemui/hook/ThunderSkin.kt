@@ -2454,9 +2454,10 @@ object ThunderSkin {
                     val cy = r.top + r.height() * 0.72f
                     key(t, RectF(cx - half, cy - half, cx + half, cy + half))
                 }
+                // horizontal hairline in the centre, between the Wi-Fi plate and the bottom row
                 pt.style = Paint.Style.FILL; pt.color = 0x47FFFFFF
-                val hy = r.top + r.height() * 0.72f
-                c.drawRoundRect(r.centerX() - 0.6f * d, hy - half * 0.62f, r.centerX() + 0.6f * d, hy + half * 0.62f, d, d, pt)
+                val hy = r.centerY()
+                c.drawRoundRect(r.left + pad * 1.4f, hy - 0.6f * d, r.right - pad * 1.4f, hy + 0.6f * d, d, d, pt)
                 return
             }
             if (isSlider(ts.spec)) {
