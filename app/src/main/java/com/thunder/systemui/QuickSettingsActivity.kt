@@ -1,5 +1,7 @@
 package com.thunder.systemui
 
+import com.thunder.systemui.hook.ThunderGlyphs
+
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Canvas
@@ -95,6 +97,8 @@ class QuickSettingsActivity : Activity() {
 
         curStyle = QsStyles.clamp(StatusKeys.int(contentResolver, StatusKeys.QS_STYLE, QsStyles.VIVO))
         col.addView(styleCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+
+        col.addView(iconCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
         col.addView(toggleCard(
             "Liquid glass",
@@ -257,6 +261,53 @@ class QuickSettingsActivity : Activity() {
             tp.color = pal.text
             c.drawText(QsStyles.NAMES[id], w / 2f, h - 11f * d, tp)
         }
+    }
+
+    /** The "Icon style" card: live previews drawn by the shade's own icon code. */
+    private fun iconCard(): LinearLayout {
+        val full = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = FrostDrawable(this@QuickSettingsActivity, pal.night, 28)
+            setPadding(dp(16), dp(16), dp(16), dp(12))
+        }
+        box.addView(TextView(this).apply {
+            text = "Icon style"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text)
+            setPadding(dp(4), 0, 0, dp(10))
+        })
+        var cur = StatusKeys.int(contentResolver, "thunder_qs_icon_style", ThunderGlyphs.SOLID)
+        val all = ArrayList<View>()
+        var row: LinearLayout? = null
+        for (i in ThunderGlyphs.STYLE_NAMES.indices) {
+            if (i % 3 == 0) {
+                row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                box.addView(row, LinearLayout.LayoutParams(full, wrap).apply { topMargin = if (i == 0) 0 else dp(8) })
+            }
+            val chip = object : View(this@QuickSettingsActivity) {
+                private val d = resources.displayMetrics.density
+                private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (76f * d).toInt())
+                override fun onDraw(c: Canvas) {
+                    p.color = if (cur == i) 0xFF3D4A75.toInt() else 0xFF2B303B.toInt()
+                    c.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 16f * d, 16f * d, p)
+                    for ((k, n) in arrayOf("wifi", "torch", "plane").withIndex())
+                        ThunderGlyphs.draw(c, n, true, width * (0.22f + 0.28f * k), 28f * d, 24f * d, -1, i)
+                    p.color = -1; p.textAlign = Paint.Align.CENTER; p.textSize = 12f * d
+                    c.drawText(ThunderGlyphs.STYLE_NAMES[i], width / 2f, height - 12f * d, p)
+                }
+            }
+            chip.setOnClickListener {
+                if (put("thunder_qs_icon_style", i)) { cur = i; for (v in all) v.invalidate() }
+            }
+            chip.pressScale()
+            all.add(chip)
+            row?.addView(chip, LinearLayout.LayoutParams(0, wrap, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
+        }
+        return box
     }
 
     /** Writes a Settings.System int; when that is not allowed, sends the person to the permission screen. */

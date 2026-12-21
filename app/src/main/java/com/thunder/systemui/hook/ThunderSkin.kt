@@ -639,6 +639,7 @@ object ThunderSkin {
         const val PLANE = 5; const val DND = 6; const val SAVER = 7
 
         var wifiOn = false; var wifiConnected = false; var wifiLevel = 0
+        var ssid = ""
         var mobileLevel = 0; var inService = true; var carrier = ""
         var btOn = false; var dnd = false; var plane = false; var saver = false
         var torch = false; var rotate = true; var data = false
@@ -779,6 +780,10 @@ object ThunderSkin {
                 val cm = c.getSystemService(ConnectivityManager::class.java)
                 val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
                 wifiConnected = wifiOn && caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                // network name of the joined Wi-Fi ("" = none). SystemUI may read it; quotes and the "unknown" placeholder are dropped.
+                @Suppress("DEPRECATION")
+                val raw = if (wifiOn) wm?.connectionInfo?.ssid.orEmpty() else ""
+                ssid = if (raw == "<unknown ssid>") "" else raw.removeSurrounding("\"")
                 if (wifiConnected && wm != null) {
                     wifiLevel = wm.calculateSignalLevel(wm.connectionInfo.rssi).coerceIn(0, 4)
                 }
@@ -1038,6 +1043,8 @@ object ThunderSkin {
             val gt = StatusKeys.int(cr, StatusKeys.QS_GLASS_TYPE, 0)
             if (pg != panelGlass || gt != glassType) { panelGlass = pg; glassType = gt; stamp++ }
             TileColors.read(cr)
+            val look = StatusKeys.int(cr, "thunder_qs_icon_style", ThunderGlyphs.SOLID).coerceIn(0, ThunderGlyphs.STYLE_NAMES.size - 1)
+            if (look != ThunderGlyphs.style) { ThunderGlyphs.style = look; stamp++ }
             if (s != style || t != titles || b != bigTop) { style = s; titles = t; bigTop = b; stamp++ }
         }
     }
@@ -1287,7 +1294,27 @@ object ThunderSkin {
         fun defaults(c: Context): List<String> = if (stock(c)) StockSrc.current(c).keys.toList() else Builtin.specs
         fun all(c: Context): List<String> = Media.widgets + (if (stock(c)) StockSrc.all(c) else Builtin.specs)
         fun has(c: Context, spec: String): Boolean = if (spec in Media.widgets) true else if (stock(c)) StockSrc.has(c, spec) else Builtin.specs.contains(spec)
-        fun state(c: Context, spec: String): TS? = if (spec in Media.widgets) TS("", "", 1, null, -1, spec) else if (stock(c)) StockSrc.read(c, spec) else Builtin.state(spec)
+        fun state(c: Context, spec: String): TS? = if (spec in Media.widgets) TS("", "", 1, null, -1, spec) else (if (stock(c)) StockSrc.read(c, spec) else Builtin.state(spec))?.let { withSub(it) }
+        /** v87: the second line of a big tile: the Wi-Fi name, else the ROM's own text, else On / Off. */
+        private fun withSub(t: TS): TS {
+            val key = t.spec.lowercase()
+            val sub = when {
+                key == "wifi" || key == "internet" -> when {
+                    !Live.wifiOn -> "Off"
+                    Live.ssid.isNotEmpty() -> Live.ssid
+                    Live.wifiConnected -> "Connected"
+                    else -> "Not connected"
+                }
+                t.sub.isNotEmpty() -> t.sub
+                key in ACTION_TILES -> ""
+                t.state == 2 -> "On"
+                t.state == 1 -> "Off"
+                else -> "Unavailable"
+            }
+            return TS(t.label, sub, t.state, t.icon, t.glyph, t.spec)
+        }
+        /** Tiles that only open something: no On / Off under them. */
+        private val ACTION_TILES = setOf("controls", "wallet", "alarm", "qr_code_scanner")
         fun click(c: Context, spec: String, v: View) { if (stock(c)) StockSrc.click(c, spec, v) else Builtin.click(spec) }
         fun longClick(c: Context, spec: String, v: View) { if (stock(c)) StockSrc.longClick(c, spec, v) else Builtin.longClick(spec) }
         fun listen(c: Context, specs: Collection<String>, on: Boolean) { if (stock(c)) StockSrc.listen(c, specs.filter { it !in Media.widgets } + (if (specs.contains(Media.CONN)) connSpecs(c) else emptyList()), on) }
@@ -2194,7 +2221,8 @@ object ThunderSkin {
         }
 
         fun drawIcon(c: Canvas, ts: TS, cx: Float, cy: Float, size: Float, color: Int) {
-            // v75q: our own icon first (Wi-Fi, mobile data, the built-in tiles), then the stock drawable
+            // v87: Thunder icons for the common tiles, then the older line glyphs, then the stock drawable
+            ThunderGlyphs.nameFor(ts.spec)?.let { ThunderGlyphs.draw(c, it, ts.state == 2, cx, cy, size, color); return }
             if (ts.glyph >= 0) {
                 ink.color = color
                 Glyph.draw(c, ts.glyph, cx, cy, size, ink)
@@ -2444,7 +2472,11 @@ object ThunderSkin {
                     drawIcon(c, t, b.left + b.height() * 0.5f, b.centerY(), b.height() * 0.44f, ic)
                     pt.style = Paint.Style.FILL; pt.textSize = 14f * sp; pt.typeface = face(true); pt.textAlign = Paint.Align.LEFT
                     pt.color = if (lit && st == QsStyles.VIVO && !QsStyles.light) 0xFF1C1F26.toInt() else if (lit) col else white
-                    c.drawText(ellipsize(t.label, pt, b.width() - b.height() - 8f * d), b.left + b.height() * 0.5f + b.height() * 0.22f + 10f * d, b.centerY() + 5f * d, pt)
+                    val tx = b.left + b.height() * 0.5f + b.height() * 0.22f + 10f * d
+                    val room = b.right - tx - 10f * d
+                    c.drawText(ellipsize(t.label, pt, room), tx, b.centerY() - 2f * d, pt)
+                    pt.color = (pt.color and 0x00FFFFFF) or (0xB3 shl 24); pt.textSize = 11.5f * sp; pt.typeface = face(false)
+                    c.drawText(ellipsize(t.sub, pt, room), tx, b.centerY() + 14f * d, pt)
                 }
                 // bottom: mobile data and airplane, a hairline between them
                 for (i in 1..2) {
@@ -2473,8 +2505,14 @@ object ThunderSkin {
                 pt.style = Paint.Style.FILL; pt.color = white; pt.textSize = (if (w == 1) 11f else 14f) * sp; pt.typeface = face(true)
                 pt.textAlign = if (w == 1) Paint.Align.CENTER else Paint.Align.LEFT
                 val lines = wrap(ts.label, pt, r.width() - 12f * d, 2)
-                var y = r.bottom - 12f * d - (lines.size - 1) * (pt.textSize + 2f * d)
-                for (l in lines) { c.drawText(l, if (w == 1) r.centerX() else r.left + 14f * d, y, pt); y += pt.textSize + 2f * d }
+                val tx = if (w == 1) r.centerX() else r.left + 14f * d
+                val subH = if (ts.sub.isEmpty()) 0f else 15f * d
+                var y = r.bottom - 12f * d - subH - (lines.size - 1) * (pt.textSize + 2f * d)
+                for (l in lines) { c.drawText(l, tx, y, pt); y += pt.textSize + 2f * d }
+                if (ts.sub.isNotEmpty()) {
+                    pt.color = pal.onSub; pt.textSize = (if (w == 1) 10f else 12f) * sp; pt.typeface = face(false)
+                    c.drawText(ellipsize(ts.sub, pt, r.width() - 12f * d), tx, r.bottom - 10f * d, pt)
+                }
                 return
             }
             if (w >= 2 && h == 1) {
@@ -2483,8 +2521,16 @@ object ThunderSkin {
                 val b = RectF(r.left + 12f * d, r.top + 12f * d, r.left + 12f * d + cd, r.top + 12f * d + cd)
                 key(ts, b)
                 pt.color = white; pt.textSize = 13f * sp; pt.typeface = face(true)
-                val lines = wrap(ts.label, pt, r.right - b.right - 20f * d, 2)
-                for ((i, l) in lines.withIndex()) c.drawText(l, b.right + 10f * d, r.centerY() + 5f * d + (i - (lines.size - 1) / 2f) * 16f * d, pt)
+                val room = r.right - b.right - 20f * d
+                val tx = b.right + 10f * d
+                val lines = wrap(ts.label, pt, room, if (ts.sub.isEmpty()) 2 else 1)
+                if (ts.sub.isEmpty()) {
+                    for ((i, l) in lines.withIndex()) c.drawText(l, tx, r.centerY() + 5f * d + (i - (lines.size - 1) / 2f) * 16f * d, pt)
+                } else {
+                    c.drawText(ellipsize(ts.label, pt, room), tx, r.centerY() - 2f * d, pt)
+                    pt.color = pal.onSub; pt.textSize = 11.5f * sp; pt.typeface = face(false)
+                    c.drawText(ellipsize(ts.sub, pt, room), tx, r.centerY() + 14f * d, pt)
+                }
                 return
             }
             val titles = QsCfg.titles && w == 1 && h == 1
@@ -3005,40 +3051,9 @@ object ThunderSkin {
             } catch (_: Throwable) { 0.5f }
             invalidate()
         }
-        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), ((if (flat) 50f else 56f) * d).toInt())
+        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), ((if (flat) 52f else 56f) * d).toInt())
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = box.layout(0f, 0f, w.toFloat(), h.toFloat())
         private fun trackR() = if (flat) width - height - 8f * d else width.toFloat()
-
-        private fun speaker(c: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
-            ink.color = color; ink.style = Paint.Style.FILL
-            val p = Path()
-            p.moveTo(cx - s * 0.45f, cy - s * 0.18f); p.lineTo(cx - s * 0.2f, cy - s * 0.18f); p.lineTo(cx + s * 0.05f, cy - s * 0.4f)
-            p.lineTo(cx + s * 0.05f, cy + s * 0.4f); p.lineTo(cx - s * 0.2f, cy + s * 0.18f); p.lineTo(cx - s * 0.45f, cy + s * 0.18f); p.close()
-            c.drawPath(p, ink)
-            ink.style = Paint.Style.STROKE; ink.strokeWidth = 1.8f * d; ink.strokeCap = Paint.Cap.ROUND
-            rect.set(cx - s * 0.12f, cy - s * 0.2f, cx + s * 0.32f, cy + s * 0.2f)
-            c.drawArc(rect, -50f, 100f, false, ink)
-            rect.set(cx - s * 0.12f, cy - s * 0.4f, cx + s * 0.5f, cy + s * 0.4f)
-            c.drawArc(rect, -50f, 100f, false, ink)
-            ink.style = Paint.Style.FILL
-        }
-
-        private fun bell(c: Canvas, cx: Float, cy: Float, s: Float, color: Int, muted: Boolean) {
-            ink.color = color; ink.style = Paint.Style.STROKE; ink.strokeWidth = 1.8f * d; ink.strokeCap = Paint.Cap.ROUND; ink.strokeJoin = Paint.Join.ROUND
-            val p = Path()
-            p.moveTo(cx - s * 0.32f, cy + s * 0.22f)
-            p.lineTo(cx + s * 0.32f, cy + s * 0.22f)
-            p.lineTo(cx + s * 0.22f, cy + s * 0.08f)
-            p.lineTo(cx + s * 0.22f, cy - s * 0.2f)
-            rect.set(cx - s * 0.22f, cy - s * 0.42f, cx + s * 0.22f, cy + s * 0.02f)
-            p.arcTo(rect, 0f, -180f)
-            p.lineTo(cx - s * 0.22f, cy + s * 0.08f)
-            p.close()
-            c.drawPath(p, ink)
-            c.drawLine(cx - s * 0.08f, cy + s * 0.34f, cx + s * 0.08f, cy + s * 0.34f, ink)
-            if (muted) c.drawLine(cx - s * 0.4f, cy - s * 0.4f, cx + s * 0.4f, cy + s * 0.4f, ink)
-            ink.style = Paint.Style.FILL
-        }
 
         private fun autoOn() = try { Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0) == 1 } catch (_: Throwable) { false }
         private fun ringerNormal() = try { (am?.ringerMode ?: 2) == 2 } catch (_: Throwable) { true }
@@ -3053,33 +3068,40 @@ object ThunderSkin {
             rect.set(0f, 0f, tr, h); val clip = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
             c.clipPath(clip)
             fill.color = if (pal.night) 0xFFEAF0FF.toInt() else 0xF2FFFFFF.toInt()
-            rect.set(0f, 0f, fw, h); c.drawRoundRect(rect, r, r, fill)
+            rect.set(0f, 0f, fw, h); c.drawRect(rect, fill) // flat level edge, the track clip rounds the ends
             c.restore()
-            val dark = 0xFF2A2F3A.toInt()
-            if (kind == 0) {
-                if (autoOn()) {
-                    val sx = 28f * d; val sy = h / 2f
-                    ink.color = dark; ink.style = Paint.Style.STROKE; ink.strokeWidth = 2f * d; ink.strokeCap = Paint.Cap.ROUND
-                    c.drawCircle(sx, sy, 8f * d, ink)
-                    for (i in 0 until 8) { val a = i * Math.PI / 4; val ax = Math.cos(a).toFloat(); val ay = Math.sin(a).toFloat()
-                        c.drawLine(sx + ax * 11.5f * d, sy + ay * 11.5f * d, sx + ax * 14f * d, sy + ay * 14f * d, ink) }
-                    ink.style = Paint.Style.FILL; ink.textAlign = Paint.Align.CENTER; ink.typeface = face(true); ink.textSize = 11f * d
-                    c.drawText("A", sx, sy + ink.textSize * 0.36f, ink)
-                    ink.textAlign = Paint.Align.LEFT
-                } else { ink.color = dark; Glyph.draw(c, Glyph.SUN, 28f * d, h / 2f, 22f * d, ink) }
-            }
-            else speaker(c, 28f * d, h / 2f, 22f * d, dark)
+            // v89: coloured filled icons (orange sun, blue speaker), readable on the white level and on the glass track
+            val blue = 0xFF2F7BFF.toInt()
+            val orange = 0xFFFFA32B.toInt()
+            if (kind == 0) sun(c, 28f * d, h / 2f, 24f * d, orange)
+            else OemIcons.draw(c, 0, 28f * d, h / 2f, 24f * d, blue, value)
             if (flat) {
-                val on = if (kind == 0) autoOn() else false
+                // side button: white while active (auto brightness / ringer on), glass otherwise
+                val on = if (kind == 0) autoOn() else ringerNormal()
                 fill.color = if (on) 0xFFFFFFFF.toInt() else 0x30FFFFFF
                 c.drawCircle(w - r, r, r, fill)
-                val fg = if (on) 0xFF2F6BFF.toInt() else 0xFFFFFFFF.toInt()
                 if (kind == 0) {
-                    ink.color = fg; ink.style = Paint.Style.FILL; ink.textAlign = Paint.Align.CENTER; ink.textSize = 17f * sp; ink.typeface = face(true)
-                    c.drawText("A", w - r, r + 6f * d, ink)
+                    ink.color = if (on) blue else 0xFFFFFFFF.toInt(); ink.style = Paint.Style.FILL; ink.textAlign = Paint.Align.CENTER; ink.textSize = 18f * d; ink.typeface = face(true)
+                    c.drawText("A", w - r, r + 6.5f * d, ink)
                     ink.textAlign = Paint.Align.LEFT
-                } else bell(c, w - r, r, 22f * d, fg, !ringerNormal())
+                } else {
+                    OemIcons.draw(c, 2, w - r, r, 23f * d, if (on) orange else 0xFFFFFFFF.toInt())
+                    if (!on) { ink.color = 0xFFFFFFFF.toInt(); ink.style = Paint.Style.STROKE; ink.strokeWidth = 2.2f * d; ink.strokeCap = Paint.Cap.ROUND; c.drawLine(w - r - 10f * d, r - 10f * d, w - r + 10f * d, r + 10f * d, ink) }
+                }
             }
+        }
+
+        private fun sun(c: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
+            val u = s / 24f
+            ink.color = color; ink.style = Paint.Style.FILL
+            c.drawCircle(cx, cy, 5.2f * u, ink)
+            ink.style = Paint.Style.STROKE; ink.strokeWidth = 2.4f * u; ink.strokeCap = Paint.Cap.ROUND
+            for (i in 0 until 8) {
+                val a = i * Math.PI / 4
+                val x = Math.cos(a).toFloat() * u; val y = Math.sin(a).toFloat() * u
+                c.drawLine(cx + x * 8f, cy + y * 8f, cx + x * 10.4f, cy + y * 10.4f, ink)
+            }
+            ink.style = Paint.Style.FILL
         }
 
         private fun apply(force: Boolean) {
@@ -3562,10 +3584,12 @@ object ThunderSkin {
             qs.visibility = if (notifOnly) View.GONE else View.VISIBLE
             notif.visibility = if (big) View.GONE else View.VISIBLE
             sliderCard.visibility = if (editing || qsOnly) View.GONE else View.VISIBLE
-            volume.visibility = if ((styled || qsOnly) && !editing) View.VISIBLE else View.GONE
-            slider.flat = styled; volume.flat = styled
+            volume.visibility = if (!notifOnly && !editing) View.VISIBLE else View.GONE
+            // v90: the single shade always has the same slider card (pills + A / bell buttons), whatever the tile style
+            val pills = !notifOnly && !qsOnly && !editing
+            slider.flat = pills; volume.flat = pills
             gridCard.styled = false // the plate grid draws its own cards (the big tiles sit above the first one)
-            sliderCard.styled = styled && !editing
+            sliderCard.styled = pills
             grid.split = qsOnly
             grid.styled = styled
             statusRow.showClock = !styled
