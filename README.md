@@ -252,3 +252,6 @@ Volume card: all four pills now the same width (the media pill had an extra inne
 
 ## v84 (app only, versionCode 110, based on v83)
 Slightly thinner slider pills. Tap on the sun of the brightness slider (card and shade) switches auto brightness on / off; a drag still moves the slider. Card tint is the media player glass tint instead of a dark slab. Not compiled locally.
+
+## v85 (app only, versionCode 111, based on v84)
+Tile styles: kept iOS, Vivo, Circle, Squircle (shown first in that order). Thunder, Square, Outline and Flat are gone; their saved ids now map to four new looks: Neon (glowing outline, id 1), Leaf (two big and two small corners, id 3), Gem (cut-corner octagon with a lit gradient, id 6), Candy (glossy bubble, id 7). Every style is now a plate with the name under it. Not compiled locally.

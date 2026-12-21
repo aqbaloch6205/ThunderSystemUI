@@ -84,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v84"
+    private const val BUILD = "v85"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -967,6 +967,13 @@ object ThunderSkin {
             }
             c.restore()
         }
+    }
+
+    /** The glass shine over a tile plate. Neon and Candy have their own light; Leaf and Gem are clipped to their outline. */
+    private fun plateGlass(c: Canvas, r: RectF, st: Int, rad: Float, d: Float) {
+        if (st == QsStyles.NEON || st == QsStyles.CANDY) return
+        if (st == QsStyles.LEAF || st == QsStyles.GEM) { c.save(); c.clipPath(QsStyles.pathOf(st, r)); GlassFx.draw(c, r, rad, d); c.restore() }
+        else GlassFx.draw(c, r, rad, d)
     }
 
     private fun face(medium: Boolean) = Typeface.create(if (medium) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
@@ -2239,7 +2246,7 @@ object ThunderSkin {
         private fun drawMedia(c: Canvas, r: RectF, w: Int, h: Int, selected: Boolean) {
             val pt = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             val white = pal.onGlass
-            val rad = if (QsCfg.style == QsStyles.SQUARE) 10f * d else minOf(QsStyles.radiusFrac(QsCfg.style) * minOf(r.width(), r.height()), 36f * d)
+            val rad = minOf(QsStyles.radiusFrac(QsCfg.style) * minOf(r.width(), r.height()), 36f * d)
             // a dark base keeps the white text readable on both themes
             pt.color = pal.glass
             c.drawRoundRect(r, rad, rad, pt)
@@ -2380,19 +2387,20 @@ object ThunderSkin {
             val st = QsCfg.style
             val on = ts.state == 2
             val accent = QsStyles.accent(ts.spec)
-            fun radFor(b: RectF) = if (st == QsStyles.SQUARE) 10f * d else minOf(QsStyles.radiusFrac(st) * minOf(b.width(), b.height()), 36f * d)
+            fun radFor(b: RectF) = minOf(QsStyles.radiusFrac(st) * minOf(b.width(), b.height()), 36f * d)
             pt.textAlign = Paint.Align.LEFT
             fun ring(b: RectF, rad: Float) {
                 if (!selected) return
                 pt.style = Paint.Style.STROKE; pt.strokeWidth = 2f * d; pt.color = white
-                c.drawRoundRect(b, rad, rad, pt); pt.style = Paint.Style.FILL
+                if (st == QsStyles.LEAF || st == QsStyles.GEM) c.drawPath(QsStyles.pathOf(st, b), pt) else c.drawRoundRect(b, rad, rad, pt)
+                pt.style = Paint.Style.FILL
             }
             fun box(b: RectF, rad: Float) {
                 pt.style = Paint.Style.FILL
-                pt.color = if (st == QsStyles.OUTLINE || st == QsStyles.FLAT) 0x14FFFFFF else pal.glass
+                pt.color = if (st == QsStyles.NEON) 0x14FFFFFF else pal.glass
                 c.drawRoundRect(b, rad, rad, pt)
-                if (st == QsStyles.OUTLINE) { pt.style = Paint.Style.STROKE; pt.strokeWidth = 1.4f * d; pt.color = 0x73FFFFFF; c.drawRoundRect(b, rad, rad, pt); pt.style = Paint.Style.FILL }
-                if (st != QsStyles.FLAT) GlassFx.draw(c, b, rad, d)
+                if (st == QsStyles.NEON) { pt.style = Paint.Style.STROKE; pt.strokeWidth = 1.4f * d; pt.color = 0x73FFFFFF; c.drawRoundRect(b, rad, rad, pt); pt.style = Paint.Style.FILL }
+                else GlassFx.draw(c, b, rad, d)
                 ring(b, rad)
             }
             /** A tile plate with its icon, exactly the style of the single page. */
@@ -2403,14 +2411,14 @@ object ThunderSkin {
                 QsStyles.drawPlate(c, b, st, lit, acc, d, pt)
                 pt.style = Paint.Style.FILL
                 val rad = minOf(QsStyles.radiusFrac(st) * b.width(), b.width() / 2f)
-                if (st != QsStyles.FLAT) GlassFx.draw(c, b, rad, d)
+                plateGlass(c, b, st, rad, d)
                 val col = QsStyles.ink(st, lit, acc)
                 drawIcon(c, t, b.centerX(), b.centerY(), b.width() * 0.44f, if (t.state == 0) (col and 0x00FFFFFF) or (0x80 shl 24) else col)
             }
 
             /** Bold styles colour a lit big tile as a whole. */
             fun tint(rad: Float) {
-                if (!on || !(st == QsStyles.ROUND || st == QsStyles.IOS || st == QsStyles.SQUIRCLE || st == QsStyles.THUNDER)) return
+                if (!on || st == QsStyles.VIVO) return
                 pt.style = Paint.Style.FILL; pt.color = ((if (QsStyles.onColor != 0) QsStyles.onColor else accent) and 0x00FFFFFF) or (0x59 shl 24)
                 c.drawRoundRect(r, rad, rad, pt)
             }
@@ -2475,7 +2483,7 @@ object ThunderSkin {
             val ix = if (vertical) r.width() * inset else 0f
             val iy = if (!vertical && !iconOnly) r.height() * 0.09f else 0f
             val b = RectF(r.left + ix, r.top + iy, r.right - ix, r.bottom - iy)
-            val rad = if (QsCfg.style == QsStyles.SQUARE) 12f * d else minOf(b.width(), b.height()) / 2f
+            val rad = minOf(b.width(), b.height()) / 2f
             pt.color = if (pal.night) 0x3DFFFFFF else 0x80343D52.toInt()   // frosted glass track, not black
             c.drawRoundRect(b, rad, rad, pt)
             c.save()
@@ -2530,9 +2538,10 @@ object ThunderSkin {
                 val pr = RectF(r.centerX() - ps / 2f, top, r.centerX() + ps / 2f, top + ps)
                 QsStyles.drawPlate(c, pr, st, on, accent, d, fill)
                 val rad = minOf(QsStyles.radiusFrac(st) * ps, ps / 2f)
-                if (st != QsStyles.FLAT) GlassFx.draw(c, pr, rad, d)
-                if (isPressed) { fill.style = Paint.Style.FILL; fill.color = if (on) 0x33000000 else 0x22FFFFFF; c.drawRoundRect(pr, rad, rad, fill) }
-                if (selected) { stroke.color = 0xFFFFFFFF.toInt(); stroke.strokeWidth = 2f * d; c.drawRoundRect(pr, rad, rad, stroke) }
+                plateGlass(c, pr, st, rad, d)
+                val shaped = st == QsStyles.LEAF || st == QsStyles.GEM
+                if (isPressed) { fill.style = Paint.Style.FILL; fill.color = if (on) 0x33000000 else 0x22FFFFFF; if (shaped) c.drawPath(QsStyles.pathOf(st, pr), fill) else c.drawRoundRect(pr, rad, rad, fill) }
+                if (selected) { stroke.color = 0xFFFFFFFF.toInt(); stroke.strokeWidth = 2f * d; if (shaped) c.drawPath(QsStyles.pathOf(st, pr), stroke) else c.drawRoundRect(pr, rad, rad, stroke) }
                 val col = QsStyles.ink(st, on, accent)
                 val icol = (col and 0x00FFFFFF) or ((((col ushr 24) * dim) / 255) shl 24)
                 drawIcon(c, ts, pr.centerX(), pr.centerY(), ps * 0.46f, icol)
@@ -2545,20 +2554,21 @@ object ThunderSkin {
                 return
             }
             // wide / large tile
-            val rad = if (h == 1) r.height() * (if (st == QsStyles.SQUARE) 0.16f else 0.5f) else (if (st == QsStyles.SQUARE) 8f else 26f) * d
+            val rad = if (h == 1) r.height() * 0.5f else 26f * d
             fill.style = Paint.Style.FILL
-            fill.color = if (st == QsStyles.FLAT) 0x14FFFFFF else if (st == QsStyles.OUTLINE) 0x0DFFFFFF else pal.glass
+            fill.color = if (st == QsStyles.NEON) 0x0DFFFFFF else pal.glass
             c.drawRoundRect(r, rad, rad, fill)
-            stroke.color = if (selected) 0xFFFFFFFF.toInt() else if (editing) 0x66FFFFFF else if (st == QsStyles.OUTLINE) 0x73FFFFFF else 0x33FFFFFF
+            stroke.color = if (selected) 0xFFFFFFFF.toInt() else if (editing) 0x66FFFFFF else if (st == QsStyles.NEON) (if (on) (accent or (0xFF shl 24)) else 0x73FFFFFF) else 0x33FFFFFF
             stroke.strokeWidth = if (selected) 2f * d else d
             c.drawRoundRect(r, rad, rad, stroke)
-            if (st != QsStyles.FLAT) GlassFx.draw(c, r, rad, d)
+            if (st != QsStyles.NEON) GlassFx.draw(c, r, rad, d)
             if (isPressed) { fill.color = 0x22FFFFFF; c.drawRoundRect(r, rad, rad, fill) }
             val main = (pal.onGlass and 0x00FFFFFF) or (dim shl 24)
             val soft = (pal.onSub and 0x00FFFFFF) or (dim shl 24)
             // the round icon plate: white (iOS: the tile colour) when on, glass when off
-            val circle = if (st == QsStyles.FLAT) 0 else if (on && QsStyles.onColor != 0) QsStyles.onColor else if (on) (if (st == QsStyles.IOS || !pal.night) accent else 0xFFFFFFFF.toInt()) else 0x33FFFFFF
-            val iconCol = if (st == QsStyles.FLAT) (if (on) 0xFF5B93FF.toInt() else 0xCCFFFFFF.toInt()) else if (on && st != QsStyles.IOS && pal.night) accent else 0xFFFFFFFF.toInt()
+            val bold = st == QsStyles.IOS || st == QsStyles.LEAF || st == QsStyles.GEM || st == QsStyles.CANDY
+            val circle = if (on && QsStyles.onColor != 0) QsStyles.onColor else if (on) (if (bold || !pal.night) accent else if (st == QsStyles.NEON) (accent and 0x00FFFFFF) or (0x3A shl 24) else 0xFFFFFFFF.toInt()) else 0x33FFFFFF
+            val iconCol = if (on && !bold && pal.night) accent else 0xFFFFFFFF.toInt()
             val pick = if (on && (QsStyles.onIcon != 0 || QsStyles.onColor != 0)) QsStyles.ink(st, true, accent) else iconCol
             val icol = (pick and 0x00FFFFFF) or ((((pick ushr 24) * dim) / 255) shl 24)
             if (h == 1) {
@@ -3297,9 +3307,9 @@ object ThunderSkin {
                 pt.style = Paint.Style.FILL
                 QsStyles.onColor = 0
                 pt.color = if (on) pal.glassOn else 0x33FFFFFF
-                val kr = if (QsCfg.style == QsStyles.SQUARE) 10f * d else QsStyles.radiusFrac(QsCfg.style) * r.width()
-                c.drawRoundRect(r, kr, kr, pt)
-                GlassFx.draw(c, r, kr, d)
+                val kr = QsStyles.radiusFrac(QsCfg.style) * r.width()
+                if (QsCfg.style == QsStyles.LEAF || QsCfg.style == QsStyles.GEM) c.drawPath(QsStyles.pathOf(QsCfg.style, r), pt) else c.drawRoundRect(r, kr, kr, pt)
+                plateGlass(c, r, QsCfg.style, kr, d)
                 val col = 0xFFFFFFFF.toInt()
                 if (s == "auto") sunAuto(c, r.centerX(), r.centerY(), col, on)
                 else if (s == "ringer") bell(c, r.centerX(), r.centerY(), col, ringer)

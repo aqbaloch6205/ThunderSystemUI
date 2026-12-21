@@ -197,10 +197,10 @@ class QuickSettingsActivity : Activity() {
             setPadding(dp(4), dp(2), 0, dp(10))
         })
         var row: LinearLayout? = null
-        for (i in 0 until QsStyles.COUNT) {
-            if (i % 4 == 0) {
+        for ((k, i) in QsStyles.ORDER.withIndex()) {
+            if (k % 4 == 0) {
                 row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                box.addView(row, LinearLayout.LayoutParams(full, wrap).apply { topMargin = if (i == 0) 0 else dp(8) })
+                box.addView(row, LinearLayout.LayoutParams(full, wrap).apply { topMargin = if (k == 0) 0 else dp(8) })
             }
             val chip = StyleChip(i)
             chip.setOnClickListener {
@@ -249,18 +249,10 @@ class QuickSettingsActivity : Activity() {
                 val on = i == 1
                 val acc = QsStyles.accent(if (on) "cell" else "wifi")
                 val pr = RectF(x0 + i * (ps + gap), panel.centerY() - ps / 2f, x0 + i * (ps + gap) + ps, panel.centerY() + ps / 2f)
-                if (id == QsStyles.THUNDER) {
-                    // the old glass box: icon and a name bar inside
-                    p.style = Paint.Style.FILL; p.color = QsStyles.fill(id, on, acc)
-                    c.drawRoundRect(pr, 8f * d, 8f * d, p)
-                    p.color = QsStyles.ink(id, on, acc)
-                    c.drawCircle(pr.centerX(), pr.centerY() - 3f * d, 3f * d, p)
-                    c.drawRoundRect(RectF(pr.centerX() - 6f * d, pr.bottom - 8f * d, pr.centerX() + 6f * d, pr.bottom - 6f * d), d, d, p)
-                } else {
-                    QsStyles.drawPlate(c, pr, id, on, acc, d, p)
-                    p.style = Paint.Style.FILL; p.color = QsStyles.ink(id, on, acc)
-                    c.drawCircle(pr.centerX(), pr.centerY(), 3.4f * d, p)
-                }
+                QsStyles.onColor = 0
+                QsStyles.drawPlate(c, pr, id, on, acc, d, p)
+                p.style = Paint.Style.FILL; p.color = QsStyles.ink(id, on, acc)
+                c.drawCircle(pr.centerX(), pr.centerY(), 3.4f * d, p)
             }
             tp.color = pal.text
             c.drawText(QsStyles.NAMES[id], w / 2f, h - 11f * d, tp)
