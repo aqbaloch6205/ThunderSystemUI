@@ -97,6 +97,13 @@ class QuickSettingsActivity : Activity() {
         col.addView(styleCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
         col.addView(toggleCard(
+            "Liquid glass",
+            "On: tiles, cards and sliders get the AGSL glass shine. Off: plain frosted.",
+            StatusKeys.int(contentResolver, StatusKeys.QS_GLASS, 1) != 0,
+            StatusKeys.QS_GLASS
+        ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+
+        col.addView(toggleCard(
             "Show tile titles",
             "On: the name sits under every small tile. Off: icons only (big tiles always show their name).",
             StatusKeys.int(contentResolver, StatusKeys.QS_TITLES, 1) != 0,
