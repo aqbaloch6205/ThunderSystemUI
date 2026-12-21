@@ -402,7 +402,7 @@ object ThunderSkin {
 
     /** Frosted dark glass in every theme (never a white sheet): a light tint over the stock window blur. */
     private class Pal(val night: Boolean = true, brightBehind: Boolean = false) {
-        val sheet = if (!night) 0xB8DDE2EC.toInt() else if (brightBehind) 0xE010121A.toInt() else 0x7312161F     // tint, the stock blur shows through
+        val sheet = if (!night) 0xB8DDE2EC.toInt() else if (brightBehind) 0x00000000 else 0x7312161F     // no tint on a light theme, the stock blur shows through
         val glass = if (night) 0x2EFFFFFF else 0x80343D52.toInt()
         /** Text and icons inside a glass plate: light on both themes. */
         val onGlass = 0xFFF4F6FA.toInt()
@@ -3107,8 +3107,7 @@ object ThunderSkin {
 
     private class SkinView(ctx: Context, private val single: Boolean) : FrameLayout(ctx) {
         private val d = ctx.resources.displayMetrics.density
-        // v75z: the shade is always the night look. On a light system theme only the sheet tint gets stronger,
-        // because the stock scrim behind it is bright there.
+        // The shade is always the night look. On a light system theme the sheet itself has no tint.
         private val pal = Pal(true, (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES)
             .also { QsStyles.light = false }
         private val sheet = object : FrameLayout(ctx) {
