@@ -133,6 +133,15 @@ The old `thunder_shade_block` is not read any more (smali helpers are pass-throu
 - Look: frosted dark glass in every theme (a smoky tint over the stock window blur, never a white sheet).
 - Any failure (bridge missing, exception) = skin off = stock look. Logs: `adb logcat -s ThunderSkin` (`skin added to ... single=..`, `skin on=true/false`).
 
+### v75o (app + 3 smali files, versionCode 89)
+- **Stock tiles, our view.** The skin no longer has fixed tiles: it reads the ROM's own `QSTile` objects (`CurrentTilesInteractorImpl`, captured by the smali into `shade.ThunderSkin.sTiles`) by reflection: label, secondary label, icon drawable, state, click, long click. The default panel is the stock list, every tile 1x1.
+- **Edit mode** (pencil in the header, "Done" to leave): every platform tile of the stock factory (`QSFactoryImpl.mTileMap`) is offered under "Available tiles"; tap = add, red button = remove, long press + drag = move, the round handle at the corner of the selected tile = resize in cells, 1x1 .. 4x4 on a 4 column grid (first fit, like the OEM control centres). "Reset" = back to the stock list. Layout is saved in `Settings.System thunder_qs_layout` ("spec|w|h;..." / "" = default / "none").
+- Tile looks by size: 1x1 icon + name, Nx1 icon + name + state, bigger = large icon, name and state at the bottom.
+- **Status row**: split around the camera cutout (clock + carrier left, icons right, overflow left of the cutout, never over the clock). Right to left: battery, Wi-Fi, signal, then the stock status bar icons (alarm, VPN, hotspot, location, ringer ...) read from the stock icon list (`StatusBarIconControllerImpl`, smali `sIcons`).
+- Without the smali the skin falls back to the 8 built-in tiles / own marks (v75n behaviour).
+- **Smali (3 files):** `shade/ThunderSkin` (two static fields), `qs/pipeline/domain/interactor/CurrentTilesInteractorImpl` and `statusbar/phone/ui/StatusBarIconControllerImpl` (one `sput-object p0` right after `Object.<init>`).
+- Not compiled here (no Android SDK in the sandbox): the Kotlin parses, CI does the real build. Log tag `ThunderSkin`, build tag `v75o`.
+
 ### v75n (app only, smali unchanged, versionCode 88)
 - **Split shade: quick settings fill the whole screen.** A pull from the right half (or an open by command to quick settings) now gives a full height sheet: 2 columns x 4 rows of big tiles (icon, name, On / Off) that share every pixel between the header and the brightness pill (`TilesView.setFull`, row height 56..150 dp).
 - **Real tiles** (`ThunderSkin.Live`): Wi-Fi, Bluetooth, Mobile data, Torch, Auto-rotate, Airplane, Do not disturb, Battery saver. Tap = switch, long press = the matching Settings page (and the shade closes). States follow the system live (receivers + observers while the skin is attached, plus a 1 s refresh while it is shown). Hidden / system calls (`setWifiEnabled`, `setDataEnabled`, `setPowerSaveModeEnabled`, `setAirplaneMode`, `collapsePanels`) go through reflection: a missing method is a no-op, never a crash.

@@ -25,6 +25,7 @@ import com.thunder.systemui.SignalArt
 import com.thunder.systemui.StatusKeys
 import android.database.ContentObserver
 import android.graphics.Canvas
+import android.graphics.drawable.Drawable
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
@@ -73,7 +74,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v75n"
+    private const val BUILD = "v75o"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -759,48 +760,319 @@ object ThunderSkin {
 
     // ---- the four sections ----
 
-    private class HeaderView(ctx: Context, private val pal: Pal) : View(ctx) {
+    // ------------------------------------------------------------------------------------------------------------------------------
+    // v75o: tiles from the STOCK tile list, our own view
+    // ------------------------------------------------------------------------------------------------------------------------------
+
+    /** One tile of the Thunder layout: a stock tile spec ("internet", "bt", "flashlight", "custom(...)" ...) and its size in grid cells (1x1 .. 4x4). */
+    private class Cell(val spec: String, var w: Int = 1, var h: Int = 1)
+
+    /** What a tile shows right now. state: 0 unavailable, 1 off, 2 on (the stock Tile.STATE_*). Either [icon] (stock drawable) or [glyph] (our own line icon, built-in tiles). */
+    private class TS(val label: String, val sub: String, val state: Int, val icon: Drawable?, val glyph: Int)
+
+    private fun fld(o: Any?, name: String): Any? = if (o == null) null else try { o.javaClass.getField(name).get(o) } catch (_: Throwable) { null }
+
+    private fun rcall(o: Any?, name: String, vararg a: Any?): Any? {
+        if (o == null) return null
+        return try {
+            val m = o.javaClass.methods.firstOrNull { it.name == name && it.parameterTypes.size == a.size } ?: return null
+            m.isAccessible = true
+            m.invoke(o, *a)
+        } catch (t: Throwable) { Log.w(TAG, "$name failed: ${t.cause ?: t}"); null }
+    }
+
+    private fun staticField(ctx: Context, cls: String, name: String): Any? = try {
+        Class.forName(cls, true, ctx.classLoader).getField(name).get(null)
+    } catch (_: Throwable) { null }
+
+    /**
+     * The ROM's own quick settings tiles (QSTile objects of the stock `CurrentTilesInteractorImpl`, captured by the smali into
+     * `shade.ThunderSkin.sTiles`). Everything goes through reflection: state, icon, click, long click, and creating the tiles the user has not
+     * added to the stock panel (the factory's tile map lists every platform tile). Null / missing = [Src] falls back to the built-in tiles.
+     */
+    private object StockSrc {
+        private val token = Any()
+        private var inter: Any? = null
+        private val owned = HashMap<String, Any>()
+        private val listening = java.util.IdentityHashMap<Any, Boolean>()
+        private val iconCache = java.util.IdentityHashMap<Any, Pair<Any?, Drawable?>>()
+
+        fun interactor(c: Context): Any? {
+            if (inter == null) inter = staticField(c, "com.android.systemui.shade.ThunderSkin", "sTiles")
+            return inter
+        }
+
+        fun ok(c: Context): Boolean = interactor(c) != null
+
+        /** The stock panel's tiles, spec -> QSTile, in stock order. */
+        fun current(c: Context): LinkedHashMap<String, Any> {
+            val out = LinkedHashMap<String, Any>()
+            try {
+                val i = interactor(c) ?: return out
+                val flow = fld(i, "currentTiles") ?: return out
+                val list = rcall(flow, "getValue") as? List<*> ?: return out
+                for (m in list) {
+                    if (m == null) continue
+                    val specObj = fld(m, "spec") ?: continue
+                    val spec = rcall(specObj, "getSpec") as? String ?: continue
+                    val tile = fld(m, "tile") ?: continue
+                    out[spec] = tile
+                }
+            } catch (t: Throwable) { Log.w(TAG, "stock tiles failed", t) }
+            return out
+        }
+
+        /** Every spec a tile can be made from: the stock list plus the factory's platform tiles. */
+        fun all(c: Context): List<String> {
+            val out = LinkedHashSet<String>()
+            out.addAll(current(c).keys)
+            try {
+                val i = interactor(c)
+                val factory = fld(i, "tileFactory")
+                (fld(factory, "mTileMap") as? Map<*, *>)?.keys?.forEach { (it as? String)?.let { s -> out.add(s) } }
+            } catch (_: Throwable) {}
+            return out.toList()
+        }
+
+        /** The tile object of a spec: the stock one, else one we create (and destroy again in [release]). */
+        fun tileFor(c: Context, spec: String): Any? {
+            val cur = current(c)[spec]
+            if (cur != null) return cur
+            val own = owned[spec]
+            if (own != null) return own
+            return try {
+                val factory = fld(interactor(c), "tileFactory") ?: return null
+                val t = rcall(factory, "createTile", spec) ?: return null
+                rcall(t, "setTileSpec", spec)
+                owned[spec] = t
+                t
+            } catch (th: Throwable) { Log.w(TAG, "create tile $spec failed", th); null }
+        }
+
+        fun has(c: Context, spec: String): Boolean {
+            val t = tileFor(c, spec) ?: return false
+            return (rcall(t, "isAvailable") as? Boolean) != false
+        }
+
+        fun read(c: Context, spec: String): TS? {
+            val tile = tileFor(c, spec) ?: return null
+            if ((rcall(tile, "isAvailable") as? Boolean) == false) return null
+            val st = rcall(tile, "getState") ?: return null
+            val label = (fld(st, "label") as? CharSequence)?.toString()
+                ?: (rcall(tile, "getTileLabel") as? CharSequence)?.toString() ?: spec
+            val sub = (fld(st, "secondaryLabel") as? CharSequence)?.toString() ?: ""
+            val state = fld(st, "state") as? Int ?: 1
+            var ic = fld(st, "icon")
+            if (ic == null) ic = rcall(fld(st, "iconSupplier"), "get")
+            val cached = iconCache[tile]
+            val dr: Drawable? = if (cached != null && (cached.first === ic || (ic != null && ic == cached.first))) cached.second else {
+                val d = try { (rcall(ic, "getDrawable", c) as? Drawable)?.mutate() } catch (_: Throwable) { null }
+                iconCache[tile] = Pair(ic, d)
+                d
+            }
+            return TS(label, sub, state, dr, -1)
+        }
+
+        private fun expandable(c: Context, v: View): Any? = try {
+            Class.forName("com.android.systemui.animation.Expandable", true, c.classLoader).getMethod("fromView", View::class.java).invoke(null, v)
+        } catch (_: Throwable) {
+            try {
+                val cls = Class.forName("com.android.systemui.animation.Expandable", true, c.classLoader)
+                val comp = cls.getField("Companion").get(null)
+                comp.javaClass.getMethod("fromView", View::class.java).invoke(comp, v)
+            } catch (_: Throwable) { null }
+        }
+
+        fun click(c: Context, spec: String, v: View) { rcall(tileFor(c, spec), "click", expandable(c, v)) }
+        fun longClick(c: Context, spec: String, v: View) { rcall(tileFor(c, spec), "longClick", expandable(c, v)) }
+
+        /** Our listening token on the tiles shown, so their state stays live while the skin is on. */
+        fun listen(c: Context, specs: Collection<String>, on: Boolean) {
+            if (!on) {
+                for (t in ArrayList(listening.keys)) rcall(t, "setListening", token, false)
+                listening.clear()
+                return
+            }
+            for (s in specs) {
+                val t = tileFor(c, s) ?: continue
+                if (listening.containsKey(t)) continue
+                listening[t] = true
+                rcall(t, "setListening", token, true)
+                rcall(t, "refreshState")
+            }
+        }
+
+        /** Destroys the tiles we created that are not wanted any more. */
+        fun release(keep: Set<String>) {
+            for (s in ArrayList(owned.keys)) {
+                if (s in keep) continue
+                val t = owned.remove(s) ?: continue
+                if (listening.remove(t) != null) rcall(t, "setListening", token, false)
+                iconCache.remove(t)
+                rcall(t, "destroy")
+            }
+        }
+    }
+
+    /** The built-in fallback when the smali hook is not installed: 8 tiles driven by [Live]. */
+    private object Builtin {
+        val specs = listOf("wifi", "bt", "data", "torch", "rotate", "plane", "dnd", "saver")
+        private val names = arrayOf("Wi-Fi", "Bluetooth", "Mobile data", "Torch", "Auto-rotate", "Airplane", "Do not disturb", "Battery saver")
+        private val glyphs = intArrayOf(Glyph.WIFI, Glyph.BT, Glyph.DATA, Glyph.TORCH, Glyph.ROTATE, Glyph.PLANE, Glyph.MOON, Glyph.SAVER)
+        fun state(spec: String): TS? {
+            val i = specs.indexOf(spec)
+            if (i < 0) return null
+            val on = Live.isOn(i)
+            return TS(names[i], if (on) "On" else "Off", if (on) 2 else 1, null, glyphs[i])
+        }
+        fun click(spec: String) { val i = specs.indexOf(spec); if (i >= 0) Live.toggle(i) }
+        fun longClick(spec: String) { val i = specs.indexOf(spec); if (i >= 0) Live.open(i) }
+    }
+
+    /** One front for both sources. */
+    private object Src {
+        fun stock(c: Context) = StockSrc.ok(c)
+        fun defaults(c: Context): List<String> = if (stock(c)) StockSrc.current(c).keys.toList() else Builtin.specs
+        fun all(c: Context): List<String> = if (stock(c)) StockSrc.all(c) else Builtin.specs
+        fun has(c: Context, spec: String): Boolean = if (stock(c)) StockSrc.has(c, spec) else Builtin.specs.contains(spec)
+        fun state(c: Context, spec: String): TS? = if (stock(c)) StockSrc.read(c, spec) else Builtin.state(spec)
+        fun click(c: Context, spec: String, v: View) { if (stock(c)) StockSrc.click(c, spec, v) else Builtin.click(spec) }
+        fun longClick(c: Context, spec: String, v: View) { if (stock(c)) StockSrc.longClick(c, spec, v) else Builtin.longClick(spec) }
+        fun listen(c: Context, specs: Collection<String>, on: Boolean) { if (stock(c)) StockSrc.listen(c, specs, on) }
+        fun release(c: Context, keep: Set<String>) { if (stock(c)) StockSrc.release(keep) }
+    }
+
+    /** `thunder_qs_layout` = "spec|w|h;spec|w|h;..." (order = order on screen), "" = default (the stock list, all 1x1), "none" = nothing. */
+    private object Layout {
+        const val KEY = "thunder_qs_layout"
+        fun load(c: Context): ArrayList<Cell> {
+            val out = ArrayList<Cell>()
+            val raw = try { Settings.System.getString(c.contentResolver, KEY) } catch (_: Throwable) { null }
+            if (raw.isNullOrEmpty()) { for (s in Src.defaults(c)) out.add(Cell(s, 1, 1)); return out }
+            if (raw == "none") return out
+            for (part in raw.split(';')) {
+                val f = part.split('|')
+                if (f.size < 3 || f[0].isEmpty()) continue
+                out.add(Cell(f[0], (f[1].toIntOrNull() ?: 1).coerceIn(1, 4), (f[2].toIntOrNull() ?: 1).coerceIn(1, 4)))
+            }
+            return out
+        }
+        fun save(c: Context, cells: List<Cell>) {
+            val s = if (cells.isEmpty()) "none" else cells.joinToString(";") { "${it.spec}|${it.w}|${it.h}" }
+            try { Settings.System.putString(c.contentResolver, KEY, s) } catch (t: Throwable) { Log.w(TAG, "layout save failed", t) }
+        }
+        fun reset(c: Context) { try { Settings.System.putString(c.contentResolver, KEY, "") } catch (_: Throwable) {} }
+    }
+
+    /** The system icons of the stock status bar (alarm, VPN, hotspot, location, ringer, ...), read from the stock icon list (smali: `sIcons`). */
+    private object StockIcons {
+        private val cache = HashMap<String, Drawable>()
+        // drawn by us from live state, or not a plain icon
+        private val skip = setOf("wifi", "mobile", "battery", "airplane", "ethernet", "call_strength", "ims", "no_calling", "carrier_network_change",
+            "satellite", "clock", "volte", "vowifi", "vonr", "wifi_calling", "connected_display")
+
+        /** Null = the hook is not installed (the row then draws its own marks). */
+        fun visible(c: Context): List<Drawable>? {
+            val ctrl = staticField(c, "com.android.systemui.shade.ThunderSkin", "sIcons") ?: return null
+            val out = ArrayList<Drawable>()
+            try {
+                val list = fld(ctrl, "mStatusBarIconList") ?: return null
+                val slots = fld(list, "mSlots") as? List<*> ?: return null
+                val hide = fld(ctrl, "mIconHideList") as? Collection<*>
+                for (slot in slots) {
+                    if (slot == null) continue
+                    val name = fld(slot, "mName") as? String ?: continue
+                    if (name in skip || hide?.contains(name) == true) continue
+                    val holders = ArrayList<Any?>()
+                    holders.add(fld(slot, "mHolder"))
+                    (fld(slot, "mSubSlots") as? List<*>)?.let { holders.addAll(it) }
+                    for (h in holders) {
+                        if (h == null) continue
+                        if ((rcall(h, "isVisible") as? Boolean) == false) continue
+                        val sbi = rcall(h, "getIcon") ?: continue
+                        if ((fld(sbi, "visible") as? Boolean) == false) continue
+                        val icon = fld(sbi, "icon") as? android.graphics.drawable.Icon ?: continue
+                        val key = name + "|" + icon.toString()
+                        var d = cache[key]
+                        if (d == null) {
+                            d = try { icon.loadDrawable(c)?.mutate() } catch (_: Throwable) { null }
+                            if (d != null) cache[key] = d
+                        }
+                        if (d != null) out.add(d)
+                    }
+                }
+            } catch (t: Throwable) { Log.w(TAG, "stock icons failed", t) }
+            return out
+        }
+    }
+
+    private class HeaderView(ctx: Context, private val pal: Pal, private val onEdit: () -> Unit) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
         private val sp = ctx.resources.displayMetrics.scaledDensity
         private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.text; textSize = 22f * sp; typeface = face(true) }
         private val sub = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.sub; textSize = 13f * sp; typeface = face(false) }
         private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.text }
+        private val pill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.text; textSize = 14f * sp; typeface = face(true); textAlign = Paint.Align.CENTER }
         private val a = GlassBox(pal, d, 20f)
         private val b = GlassBox(pal, d, 20f)
         private val day = SimpleDateFormat("EEEE", Locale.getDefault())
         private val date = SimpleDateFormat("d MMMM", Locale.getDefault())
-        private var gearDown = false
-        override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-            val s = 40f * d
-            val t = (h - s) / 2f
-            b.layout(w - s, t, w.toFloat(), t + s)
-            a.layout(w - 2 * s - 10f * d, t, w - s - 10f * d, t + s)
+        private var downOn = 0 // 1 = edit button, 2 = gear
+        /** The tile edit button is only there when the quick settings are on screen. */
+        var canEdit = true
+            set(v) { field = v; invalidate() }
+        var editing = false
+            set(v) { field = v; invalidate() }
+        private val s get() = 40f * d
+        private fun editW() = if (editing) 76f * d else s
+        private fun layoutBoxes() {
+            val t = (height - s) / 2f
+            b.layout(width - s, t, width.toFloat(), t + s)
+            val ew = editW()
+            a.layout(width - s - 10f * d - ew, t, width - s - 10f * d, t + s)
         }
         override fun onDraw(c: Canvas) {
             val now = Date()
             c.drawText(day.format(now), 0f, height / 2f - 1f * d, text)
             c.drawText(date.format(now), 0f, height / 2f + 17f * d, sub)
-            a.draw(c); b.draw(c)
-            val s = 40f * d
-            Glyph.draw(c, Glyph.PENCIL, width - s - 10f * d - s / 2f, height / 2f, 20f * d, ink)
+            layoutBoxes()
+            b.draw(c)
             Glyph.draw(c, Glyph.GEAR, width - s / 2f, height / 2f, 21f * d, ink)
-        }
-        /** The gear opens Settings (it is the only live button here, the pencil stays a look). */
-        override fun onTouchEvent(e: MotionEvent): Boolean {
-            val s = 40f * d
-            val inGear = e.x >= width - s - 6f * d && e.y >= (height - s) / 2f - 6f * d && e.y <= (height + s) / 2f + 6f * d
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { gearDown = inGear; return inGear }
-                MotionEvent.ACTION_UP -> if (gearDown && inGear) { performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); Live.openAction(Settings.ACTION_SETTINGS) }
+            if (canEdit) {
+                a.color = if (editing) pal.glassOn else pal.glass
+                a.draw(c)
+                if (editing) c.drawText("Done", width - s - 10f * d - editW() / 2f, height / 2f + 5f * d, pill)
+                else Glyph.draw(c, Glyph.PENCIL, width - s - 10f * d - s / 2f, height / 2f, 20f * d, ink)
             }
-            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) gearDown = false
-            return gearDown
+        }
+        private fun hitEdit(x: Float, y: Float): Boolean {
+            val l = width - s - 10f * d - editW()
+            return canEdit && x >= l - 6f * d && x <= width - s - 10f * d + 4f * d && y >= (height - s) / 2f - 6f * d && y <= (height + s) / 2f + 6f * d
+        }
+        private fun hitGear(x: Float, y: Float) = x >= width - s - 4f * d && y >= (height - s) / 2f - 6f * d && y <= (height + s) / 2f + 6f * d
+        /** The pencil / Done button switches the tile edit mode, the gear opens Settings. */
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downOn = if (hitGear(e.x, e.y)) 2 else if (hitEdit(e.x, e.y)) 1 else 0; return downOn != 0 }
+                MotionEvent.ACTION_UP -> {
+                    val on = downOn
+                    downOn = 0
+                    if (on == 2 && hitGear(e.x, e.y)) { performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); Live.openAction(Settings.ACTION_SETTINGS) }
+                    if (on == 1 && hitEdit(e.x, e.y)) { performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); onEdit() }
+                    return on != 0
+                }
+                MotionEvent.ACTION_CANCEL -> downOn = 0
+            }
+            return downOn != 0
         }
     }
 
     /**
-     * v75n: the status bar items the stock shade header used to show (hidden with the stock content): clock + carrier on the left, on the right
-     * airplane / DND / Bluetooth / torch marks, mobile signal, Wi-Fi and battery, drawn with the signal / Wi-Fi / battery styles picked on the Thunder page.
+     * The status bar items the stock shade header used to show (it is hidden with the stock content). It never overlaps: with a camera cutout the
+     * row is split around it (clock + carrier left, icons right, what does not fit on the right continues left of the cutout); icons that still
+     * do not fit are dropped, never drawn over the clock. Right to left: battery, Wi-Fi, mobile signal, then the stock status bar icons (alarm,
+     * VPN, hotspot, location, ringer ...) read from the stock icon list; without the smali hook, own marks (airplane, DND, Bluetooth, torch).
+     * Signal / Wi-Fi / battery use the styles picked on the Thunder page.
      */
     private class StatusRow(ctx: Context, private val pal: Pal) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
@@ -812,12 +1084,25 @@ object ThunderSkin {
         private val bat = Paint(Paint.ANTI_ALIAS_FLAG)
         private fun int(k: String, def: Int) = try { Settings.System.getInt(context.contentResolver, k, def) } catch (_: Throwable) { def }
 
+        /** x range (view coordinates) of the camera cutout at the top, null = none. */
+        private fun cutout(): Pair<Float, Float>? {
+            return try {
+                val dc = rootWindowInsets?.displayCutout ?: return null
+                val loc = IntArray(2)
+                getLocationInWindow(loc)
+                var best: Pair<Float, Float>? = null
+                for (r in dc.boundingRectTop) if (r.width() > 0 && r.height() > 0) best = Pair((r.left - loc[0]).toFloat(), (r.right - loc[0]).toFloat())
+                best
+            } catch (_: Throwable) { null }
+        }
+
+        private class It(val w: Float, val draw: (Canvas, Float, Float) -> Unit)
+
         override fun onDraw(c: Canvas) {
             val cy = height / 2f
             val white = pal.text
-            // ---- right side, drawn from the edge inwards ----
-            var x = width.toFloat()
             val gap = 7f * d
+            val items = ArrayList<It>()
             // battery
             val bStyle = int(StatusKeys.BATTERY_STYLE, BatteryArt.THUNDER).coerceIn(0, BatteryArt.count - 1)
             val percent = int(StatusKeys.BATTERY_PERCENT, 1) != 0
@@ -825,47 +1110,63 @@ object ThunderSkin {
             try { BatteryArt.custom = BatteryCustom.load(context.contentResolver) } catch (_: Throwable) {}
             val bw = BatteryArt.width(bStyle, Live.charging, percent, pin, Live.fast) * d
             val bh = BatteryArt.height * d
-            c.save()
-            c.translate(x - bw, cy - bh / 2f)
-            BatteryArt.draw(c, bStyle, Live.battery, Live.charging, Live.saver, percent, d, white, bat, pin, Live.fast)
-            c.restore()
-            x -= bw + gap
+            items.add(It(bw) { cv, x, y ->
+                cv.save(); cv.translate(x, y - bh / 2f)
+                BatteryArt.draw(cv, bStyle, Live.battery, Live.charging, Live.saver, percent, d, white, bat, pin, Live.fast)
+                cv.restore()
+            })
             val dim = int(StatusKeys.DIM_EMPTY, 1) != 0
             val iw = SignalArt.BOX_W * d * 1.1f
             val ih = SignalArt.BOX_H * d * 1.1f
-            // Wi-Fi (only while connected, like stock)
             if (Live.wifiConnected && !Live.plane) {
                 val st = int(StatusKeys.WIFI_STYLE, SignalArt.THUNDER_WIFI).let { if (it in 0 until SignalArt.count(false)) it else 0 }
-                c.save(); c.translate(x - iw, cy - ih / 2f)
-                SignalArt.draw(c, st, false, Live.wifiLevel, iw, ih, white, dim, icon)
-                c.restore()
-                x -= iw + gap
+                items.add(It(iw) { cv, x, y -> cv.save(); cv.translate(x, y - ih / 2f); SignalArt.draw(cv, st, false, Live.wifiLevel, iw, ih, white, dim, icon); cv.restore() })
             }
-            // mobile signal
             if (!Live.plane) {
                 val st = int(StatusKeys.SIGNAL_STYLE, SignalArt.THUNDER_SIGNAL).let { if (it in 0 until SignalArt.count(true)) it else 0 }
-                c.save(); c.translate(x - iw, cy - ih / 2f)
-                SignalArt.draw(c, st, true, Live.mobileLevel, iw, ih, white, dim, icon)
-                c.restore()
-                x -= iw + gap
+                items.add(It(iw) { cv, x, y -> cv.save(); cv.translate(x, y - ih / 2f); SignalArt.draw(cv, st, true, Live.mobileLevel, iw, ih, white, dim, icon); cv.restore() })
             }
-            // small marks
             val g = 15f * d
-            fun mark(id: Int) { Glyph.draw(c, id, x - g / 2f, cy, g, ink); x -= g + gap }
-            if (Live.plane) mark(Glyph.PLANE)
-            if (Live.dnd) mark(Glyph.MOON)
-            if (Live.btOn) mark(Glyph.BT)
-            if (Live.torch) mark(Glyph.TORCH)
-            // ---- left side: clock + carrier ----
+            fun glyph(id: Int) = items.add(It(g) { cv, x, y -> Glyph.draw(cv, id, x + g / 2f, y, g, ink) })
+            if (Live.plane) glyph(Glyph.PLANE)
+            val stock = StockIcons.visible(context)
+            if (stock != null) {
+                for (dr in stock) items.add(It(g) { cv, x, y ->
+                    dr.setBounds(x.toInt(), (y - g / 2f).toInt(), (x + g).toInt(), (y + g / 2f).toInt())
+                    dr.setTint(white); dr.draw(cv)
+                })
+            } else {
+                if (Live.dnd) glyph(Glyph.MOON)
+                if (Live.btOn) glyph(Glyph.BT)
+                if (Live.torch) glyph(Glyph.TORCH)
+            }
+            // ---- clock + zones ----
             val fmt = SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm", Locale.getDefault())
             val t = fmt.format(Date())
+            val clockW = time.measureText(t)
+            val cut = cutout()
+            val pad = 8f * d
+            val rightEnd = width.toFloat()
+            val rightStart = if (cut != null) cut.second + pad else clockW + 14f * d
+            var x = rightEnd
+            val overflow = ArrayList<It>()
+            for (it in items) {
+                if (x - it.w >= rightStart) { it.draw(c, x - it.w, cy); x -= it.w + gap } else overflow.add(it)
+            }
+            // what did not fit on the right goes to the left of the cutout, never over the clock
+            var leftEdge = if (cut != null) cut.first - pad else x - gap
+            if (cut != null) {
+                for (it in overflow) {
+                    if (leftEdge - it.w >= clockW + 14f * d) { it.draw(c, leftEdge - it.w, cy); leftEdge -= it.w + gap }
+                }
+            }
             c.drawText(t, 0f, cy + time.textSize * 0.35f, time)
-            val cx = time.measureText(t) + 10f * d
-            val room = x - cx - 4f * d
+            val cx = clockW + 10f * d
+            val room = leftEdge - cx - 4f * d
             val name = Live.carrier
             if (name.isNotEmpty() && room > 30f * d) {
+                var n = name.length
                 val shown = if (carrier.measureText(name) <= room) name else {
-                    var n = name.length
                     while (n > 1 && carrier.measureText(name, 0, n) + carrier.measureText("…") > room) n--
                     if (n <= 1) "" else name.substring(0, n) + "…"
                 }
@@ -874,114 +1175,504 @@ object ThunderSkin {
         }
     }
 
+    /** Which cells fit where: first fit, row by row, on a 4 column grid (like the OEM control centres). */
+    private class P(val cell: Cell, val col: Int, val row: Int)
+
+    private fun place(list: List<Cell>): ArrayList<P> {
+        val occ = ArrayList<BooleanArray>()
+        val out = ArrayList<P>()
+        for (cell in list) {
+            val w = cell.w.coerceIn(1, 4)
+            val h = cell.h.coerceIn(1, 4)
+            var r = 0
+            var done = false
+            while (!done) {
+                while (occ.size < r + h) occ.add(BooleanArray(4))
+                for (col in 0..(4 - w)) {
+                    var ok = true
+                    loop@ for (yy in r until r + h) for (xx in col until col + w) if (occ[yy][xx]) { ok = false; break@loop }
+                    if (ok) {
+                        for (yy in r until r + h) for (xx in col until col + w) occ[yy][xx] = true
+                        out.add(P(cell, col, r)); done = true
+                        break
+                    }
+                }
+                r++
+            }
+        }
+        return out
+    }
+
+    private fun ellipsize(s: String, p: Paint, maxW: Float): String {
+        if (p.measureText(s) <= maxW) return s
+        var n = s.length
+        while (n > 1 && p.measureText(s, 0, n) + p.measureText("…") > maxW) n--
+        return s.substring(0, n) + "…"
+    }
+
+    private fun wrap(t: String, p: Paint, maxW: Float, maxLines: Int): List<String> {
+        if (p.measureText(t) <= maxW) return listOf(t)
+        val lines = ArrayList<String>()
+        var cur = ""
+        for (w in t.split(' ')) {
+            val tryS = if (cur.isEmpty()) w else "$cur $w"
+            if (cur.isEmpty() || p.measureText(tryS) <= maxW) cur = tryS else { lines.add(cur); cur = w }
+        }
+        if (cur.isNotEmpty()) lines.add(cur)
+        return lines.take(maxLines).mapIndexed { i, s -> if (i == maxLines - 1 && lines.size > maxLines) ellipsize(s + "…", p, maxW) else ellipsize(s, p, maxW) }
+    }
+
     /**
-     * 8 quick tiles, live and tappable (tap = switch, long press = its Settings page).
-     * Normal: 4 columns of square tiles with the name below. [setFull] (the split shade's quick settings side): 2 columns, the rows share the
-     * height they are given, icon + name + On / Off in each tile.
+     * The quick settings grid: 4 columns, every tile 1x1 .. 4x4 cells (default 1x1), shown from the STOCK tiles ([Src]). Normal mode: tap = the stock
+     * click, long press = the stock long click (its Settings page). Edit mode (the pencil in the header): every stock tile that exists is offered,
+     * drag a tile to move it, the round handle at the corner resizes it (cell steps), the red button takes it out, tiles in "Available" are added with a tap.
+     * The layout is saved in `thunder_qs_layout` ([Layout]).
      */
-    private class TilesView(ctx: Context, private val pal: Pal) : View(ctx) {
+    private class QsGrid(ctx: Context, private val pal: Pal) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
         private val sp = ctx.resources.displayMetrics.scaledDensity
-        private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f * sp; typeface = face(false); textAlign = Paint.Align.CENTER }
-        private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 14f * sp; typeface = face(true); textAlign = Paint.Align.LEFT }
-        private val state = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f * sp; typeface = face(false); textAlign = Paint.Align.LEFT }
+        private val gap = 10f * d
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val names = arrayOf("Wi-Fi", "Bluetooth", "Mobile data", "Torch", "Auto-rotate", "Airplane", "Do not disturb", "Battery saver")
-        private val short = arrayOf("Wi-Fi", "Bluetooth", "Data", "Torch", "Rotate", "Airplane", "DND", "Saver")
-        private val icons = intArrayOf(Glyph.WIFI, Glyph.BT, Glyph.DATA, Glyph.TORCH, Glyph.ROTATE, Glyph.PLANE, Glyph.MOON, Glyph.SAVER)
-        private val boxes = Array(8) { GlassBox(pal, d, 22f) }
-        private var full = false
-        private val cols get() = if (full) 2 else 4
-        private val gap get() = (if (full) 10f else 12f) * d
-        private val labelH get() = if (full) 0f else 26f * d
-        private var tile = 0f
-        private var tileH = 0f
-        private var pressed = -1
-        private var down = -1
-        private var longFired = false
+        private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 10f * sp; typeface = face(false); textAlign = Paint.Align.CENTER }
+        private val name = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 13f * sp; typeface = face(true) }
+        private val sub = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f * sp; typeface = face(false) }
+        private val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 14f * sp; typeface = face(true); color = pal.sub }
+        private val chip = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f * sp; typeface = face(true); color = pal.text; textAlign = Paint.Align.CENTER }
+        private val badge = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+
+        private var cells = ArrayList<Cell>()
+        private var vis = ArrayList<Cell>()
+        private var placed = ArrayList<P>()
+        private val rects = ArrayList<RectF>()
+        private var tray = ArrayList<String>()
+        private val trayRects = ArrayList<RectF>()
+        private val resetRect = RectF()
+        private var cellS = 0f
+        private var gridH = 0f
+        private var trayTop = 0f
+        private var contentH = 0f
+        private var scroll = 0f
+        var editing = false
+            private set
+        private var active = false
+
+        // touch
+        private var mode = 0 // 0 idle, 1 pressing, 2 scrolling, 3 dragging, 4 resizing
         private var downX = 0f
         private var downY = 0f
-        private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+        private var lastY = 0f
+        private var hitP = -1
+        private var hitTray = -1
+        private var hitKind = 0 // 1 tile, 2 remove badge, 3 handle, 4 tray tile, 5 reset
+        private var sel: Cell? = null
+        private var dragCell: Cell? = null
+        private var dragX = 0f
+        private var dragY = 0f
+        private var offX = 0f
+        private var offY = 0f
+        private var changed = false
+        private var pressed: Cell? = null
+
         private val longPress = Runnable {
-            if (down >= 0) { longFired = true; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); Live.open(down); pressed = -1; invalidate() }
+            if (mode != 1) return@Runnable
+            val p = placed.getOrNull(hitP)
+            if (!editing) {
+                if (p != null && hitKind == 1) {
+                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    mode = 0; pressed = null
+                    Src.longClick(context, p.cell.spec, this)
+                    invalidate()
+                }
+            } else if (p != null && hitKind == 1) {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                mode = 3; dragCell = p.cell; sel = p.cell
+                offX = downX - rects[hitP].left; offY = downY + scroll - rects[hitP].top
+                dragX = downX; dragY = downY
+                parent?.requestDisallowInterceptTouchEvent(true)
+                invalidate()
+            }
         }
 
-        fun setFull(f: Boolean) {
-            if (full == f) return
-            full = f
-            requestLayout(); invalidate()
+        private fun cell(i: Int) = placed.getOrNull(i)
+
+        // ---- data ----
+
+        /** Called when the skin turns on / off: the tiles listen while it is shown. */
+        fun setActive(on: Boolean) {
+            if (active == on) return
+            active = on
+            if (on) {
+                if (!editing) cells = Layout.load(context)
+                rebuild()
+                Src.listen(context, cells.map { it.spec } + tray, true)
+            } else {
+                Src.listen(context, emptyList(), false)
+                if (!editing) Src.release(context, emptySet())
+            }
+            invalidate()
         }
+
+        /** Once a second while shown: tiles that appeared / went away, and a redraw (states come from the live tile objects). */
+        fun tick() {
+            if (!active) return
+            if (!editing) {
+                cells = Layout.load(context)
+                Src.listen(context, cells.map { it.spec }, true)
+            }
+            rebuild()
+            invalidate()
+        }
+
+        fun setEditing(on: Boolean) {
+            if (editing == on) return
+            if (on) {
+                cells = Layout.load(context)
+                editing = true
+                sel = null
+                tray = computeTray()
+                Src.listen(context, cells.map { it.spec } + tray, true)
+            } else {
+                editing = false
+                sel = null; dragCell = null
+                Layout.save(context, cells)
+                tray = ArrayList()
+                Src.release(context, cells.map { it.spec }.toSet())
+            }
+            scroll = 0f
+            rebuild()
+            requestLayout()
+            invalidate()
+        }
+
+        private fun computeTray(): ArrayList<String> {
+            val have = cells.map { it.spec }.toSet()
+            val out = ArrayList<String>()
+            for (s in Src.all(context)) if (s !in have && Src.has(context, s)) out.add(s)
+            return out
+        }
+
+        private fun rebuild() {
+            vis = ArrayList(cells.filter { Src.has(context, it.spec) })
+            relayout(width)
+        }
+
+        private fun relayout(w: Int) {
+            if (w <= 0) return
+            cellS = (w - 3 * gap) / 4f
+            placed = place(vis)
+            rects.clear()
+            var rows = 0
+            for (p in placed) {
+                val l = p.col * (cellS + gap)
+                val t = p.row * (cellS + gap)
+                rects.add(RectF(l, t, l + p.cell.w * cellS + (p.cell.w - 1) * gap, t + p.cell.h * cellS + (p.cell.h - 1) * gap))
+                rows = maxOf(rows, p.row + p.cell.h)
+            }
+            gridH = if (rows == 0) 0f else rows * cellS + (rows - 1) * gap
+            var h = gridH
+            trayRects.clear()
+            if (editing) {
+                trayTop = gridH + 18f * d + 26f * d
+                for (i in tray.indices) {
+                    val l = (i % 4) * (cellS + gap)
+                    val t = trayTop + (i / 4) * (cellS + gap)
+                    trayRects.add(RectF(l, t, l + cellS, t + cellS))
+                }
+                val trayRows = (tray.size + 3) / 4
+                h = trayTop + (if (trayRows == 0) 0f else trayRows * cellS + (trayRows - 1) * gap) + 14f * d
+                resetRect.set(w - 72f * d, gridH + 18f * d - 2f * d, w.toFloat(), gridH + 18f * d + 26f * d)
+            }
+            val old = contentH
+            contentH = h
+            if (kotlin.math.abs(old - h) > 1f) requestLayout()
+            clampScroll()
+        }
+
+        private fun clampScroll() { scroll = scroll.coerceIn(0f, maxOf(0f, contentH - height)) }
 
         override fun onMeasure(wSpec: Int, hSpec: Int) {
             val w = MeasureSpec.getSize(wSpec)
-            tile = (w - (cols - 1) * gap) / cols
-            val rows = 8 / cols
-            if (full) {
-                val avail = if (MeasureSpec.getMode(hSpec) == MeasureSpec.UNSPECIFIED) 4 * 80f * d else MeasureSpec.getSize(hSpec).toFloat()
-                tileH = ((avail - (rows - 1) * gap) / rows).coerceIn(56f * d, 150f * d)
-            } else tileH = tile
-            setMeasuredDimension(w, (rows * tileH + rows * labelH + (rows - 1) * gap).toInt())
+            relayout(w)
+            val cap = resources.displayMetrics.heightPixels * 0.5f
+            val want = minOf(contentH, cap).toInt()
+            val h = when (MeasureSpec.getMode(hSpec)) {
+                MeasureSpec.EXACTLY -> MeasureSpec.getSize(hSpec)
+                MeasureSpec.AT_MOST -> minOf(want, MeasureSpec.getSize(hSpec))
+                else -> want
+            }
+            setMeasuredDimension(w, h)
         }
-        private fun x(i: Int) = (i % cols) * (tile + gap)
-        private fun y(i: Int) = (i / cols) * (tileH + labelH + gap)
-        override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = relayout()
-        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) { relayout() }
-        private fun relayout() { for (i in 0 until 8) boxes[i].layout(x(i), y(i), x(i) + tile, y(i) + tileH) }
 
-        private fun hit(px: Float, py: Float): Int {
-            for (i in 0 until 8) if (px >= x(i) && px <= x(i) + tile && py >= y(i) && py <= y(i) + tileH + labelH) return i
-            return -1
-        }
+        override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { relayout(w) }
+
+        // ---- drawing ----
 
         override fun onDraw(c: Canvas) {
-            for (i in 0 until 8) {
-                val x = x(i); val y = y(i)
-                val on = Live.isOn(i)
-                boxes[i].color = if (on) pal.glassOn else if (i == pressed) 0x45FFFFFF else pal.glass
-                boxes[i].draw(c)
-                ink.color = if (on) 0xFFFFFFFF.toInt() else pal.text
-                if (full) {
-                    Glyph.draw(c, icons[i], x + 30f * d, y + tileH / 2f, 24f * d, ink)
-                    val tx = x + 56f * d
-                    val room = tile - 56f * d - 8f * d
-                    big.color = if (on) 0xFFFFFFFF.toInt() else pal.text
-                    state.color = if (on) 0xCCFFFFFF.toInt() else pal.sub
-                    val nm = if (big.measureText(names[i]) <= room) names[i] else short[i]
-                    c.drawText(nm, tx, y + tileH / 2f - 2f * d, big)
-                    c.drawText(if (on) "On" else "Off", tx, y + tileH / 2f + 16f * d, state)
-                } else {
-                    label.color = if (on) pal.text else pal.sub
-                    Glyph.draw(c, icons[i], x + tile / 2f, y + tile / 2f, tile * 0.42f, ink)
-                    c.drawText(names[i], x + tile / 2f, y + tile + 16f * d, label)
+            c.save()
+            c.clipRect(0f, 0f, width.toFloat(), height.toFloat())
+            c.translate(0f, -scroll)
+            for (i in placed.indices) {
+                val p = placed[i]
+                if (p.cell === dragCell) { drawTile(c, rects[i], p.cell.w, p.cell.h, null, false, true); continue }
+                drawTile(c, rects[i], p.cell.w, p.cell.h, Src.state(context, p.cell.spec), p.cell === sel && editing, false)
+                if (editing) drawBadges(c, rects[i], p.cell === sel)
+                if (!editing && p.cell === pressed) { fill.color = 0x22FFFFFF; c.drawRoundRect(rects[i], 22f * d, 22f * d, fill) }
+            }
+            if (editing) {
+                title.color = pal.sub
+                c.drawText("Available tiles", 2f * d, gridH + 18f * d + 17f * d, title)
+                fill.color = pal.glass
+                c.drawRoundRect(resetRect, 14f * d, 14f * d, fill)
+                c.drawText("Reset", (resetRect.left + resetRect.right) / 2f, resetRect.centerY() + 4f * d, chip)
+                if (tray.isEmpty()) { title.color = pal.sub; c.drawText("Every tile is already on the panel", 2f * d, trayTop + 18f * d, title) }
+                for (i in tray.indices) {
+                    val st = Src.state(context, tray[i])
+                    drawTile(c, trayRects[i], 1, 1, st, false, false)
+                    // a small plus
+                    badge.color = 0xFF2F6BFF.toInt()
+                    val r = trayRects[i]
+                    c.drawCircle(r.left + 12f * d, r.top + 12f * d, 8f * d, badge)
+                    ink.color = 0xFFFFFFFF.toInt(); ink.style = Paint.Style.STROKE; ink.strokeWidth = 1.6f * d
+                    c.drawLine(r.left + 8.5f * d, r.top + 12f * d, r.left + 15.5f * d, r.top + 12f * d, ink)
+                    c.drawLine(r.left + 12f * d, r.top + 8.5f * d, r.left + 12f * d, r.top + 15.5f * d, ink)
                 }
             }
+            val dc = dragCell
+            if (dc != null && mode == 3) {
+                val w = dc.w * cellS + (dc.w - 1) * gap
+                val h = dc.h * cellS + (dc.h - 1) * gap
+                val r = RectF(dragX - offX, dragY + scroll - offY, dragX - offX + w, dragY + scroll - offY + h)
+                c.saveLayerAlpha(r.left - 8f * d, r.top - 8f * d, r.right + 8f * d, r.bottom + 8f * d, 230)
+                drawTile(c, r, dc.w, dc.h, Src.state(context, dc.spec), true, false)
+                c.restore()
+            }
+            if (mode == 4) {
+                val sc = sel
+                val i = placed.indexOfFirst { it.cell === sc }
+                if (sc != null && i >= 0) {
+                    ink.style = Paint.Style.FILL; ink.color = 0xCCFFFFFF.toInt(); ink.textSize = 22f * sp; ink.textAlign = Paint.Align.CENTER; ink.typeface = face(true)
+                    c.drawText("${sc.w}×${sc.h}", rects[i].centerX(), rects[i].centerY() + 8f * d, ink)
+                    ink.textAlign = Paint.Align.LEFT
+                }
+            }
+            c.restore()
+        }
+
+        private fun drawBadges(c: Canvas, r: RectF, selected: Boolean) {
+            badge.color = 0xFFE5484D.toInt()
+            c.drawCircle(r.left + 12f * d, r.top + 12f * d, 9f * d, badge)
+            ink.color = 0xFFFFFFFF.toInt(); ink.style = Paint.Style.STROKE; ink.strokeWidth = 1.8f * d; ink.strokeCap = Paint.Cap.ROUND
+            c.drawLine(r.left + 8f * d, r.top + 12f * d, r.left + 16f * d, r.top + 12f * d, ink)
+            if (selected) {
+                badge.color = 0xFFFFFFFF.toInt()
+                c.drawCircle(r.right - 10f * d, r.bottom - 10f * d, 8f * d, badge)
+                ink.color = 0xFF2F6BFF.toInt()
+                c.drawLine(r.right - 13f * d, r.bottom - 7f * d, r.right - 7f * d, r.bottom - 13f * d, ink)
+            }
+        }
+
+        private fun drawIcon(c: Canvas, ts: TS, cx: Float, cy: Float, size: Float, color: Int) {
+            val dr = ts.icon
+            if (dr != null) {
+                dr.setBounds((cx - size / 2f).toInt(), (cy - size / 2f).toInt(), (cx + size / 2f).toInt(), (cy + size / 2f).toInt())
+                dr.setTint(color)
+                dr.draw(c)
+            } else if (ts.glyph >= 0) {
+                ink.color = color
+                Glyph.draw(c, ts.glyph, cx, cy, size, ink)
+            }
+        }
+
+        private fun drawTile(c: Canvas, r: RectF, w: Int, h: Int, ts: TS?, selected: Boolean, ghost: Boolean) {
+            val on = ts != null && ts.state == 2
+            fill.style = Paint.Style.FILL
+            fill.color = if (ghost) 0x14FFFFFF else if (on) pal.glassOn else pal.glass
+            val rad = minOf((if (w >= 2 || h >= 2) 26f else 22f) * d, r.height() / 2f, r.width() / 2f)
+            c.drawRoundRect(r, rad, rad, fill)
+            stroke.color = if (selected) 0xFFFFFFFF.toInt() else if (editing) 0x66FFFFFF else 0x33FFFFFF
+            stroke.strokeWidth = if (selected) 2f * d else d
+            c.drawRoundRect(r, rad, rad, stroke)
+            if (ghost || ts == null) return
+            val dim = if (ts.state == 0) 0x80 else 0xFF
+            val main = (if (on) 0xFFFFFFFF.toInt() else pal.text).let { (it and 0x00FFFFFF) or (dim shl 24) }
+            val soft = (if (on) 0xCCFFFFFF.toInt() else pal.sub).let { (it and 0x00FFFFFF) or (dim shl 24) }
+            val pad = 12f * d
+            if (w == 1 && h == 1) {
+                drawIcon(c, ts, r.centerX(), r.top + r.height() * 0.36f, 26f * d, main)
+                small.color = soft
+                val lines = wrap(ts.label, small, r.width() - 10f * d, 2)
+                var y = r.top + r.height() * 0.66f + 5f * d
+                for (l in lines) { c.drawText(l, r.centerX(), y, small); y += 12f * d }
+            } else if (h == 1) {
+                drawIcon(c, ts, r.left + 28f * d, r.centerY(), 26f * d, main)
+                val tx = r.left + 54f * d
+                val room = r.right - tx - 12f * d
+                name.color = main; sub.color = soft
+                if (ts.sub.isEmpty()) c.drawText(ellipsize(ts.label, name, room), tx, r.centerY() + 5f * d, name)
+                else {
+                    c.drawText(ellipsize(ts.label, name, room), tx, r.centerY() - 2f * d, name)
+                    c.drawText(ellipsize(ts.sub, sub, room), tx, r.centerY() + 15f * d, sub)
+                }
+            } else {
+                val big = w >= 3 || h >= 3
+                val isz = (if (big) 38f else 30f) * d
+                drawIcon(c, ts, r.left + pad + isz / 2f, r.top + pad + isz / 2f, isz, main)
+                name.textSize = (if (big) 16f else 14f) * sp; sub.textSize = (if (big) 13f else 12f) * sp
+                name.color = main; sub.color = soft
+                val room = r.width() - 2f * pad
+                var y = r.bottom - pad
+                if (ts.sub.isNotEmpty()) { c.drawText(ellipsize(ts.sub, sub, room), r.left + pad, y, sub); y -= sub.textSize + 4f * d }
+                val lines = wrap(ts.label, name, room, 2)
+                for (i in lines.indices.reversed()) { c.drawText(lines[i], r.left + pad, y, name); y -= name.textSize + 2f * d }
+                name.textSize = 13f * sp; sub.textSize = 11f * sp
+            }
+        }
+
+        // ---- touch ----
+
+        private fun hit(x: Float, yIn: Float) {
+            val y = yIn + scroll
+            hitP = -1; hitTray = -1; hitKind = 0
+            if (editing) {
+                if (resetRect.contains(x, y)) { hitKind = 5; return }
+                // the resize handle and the red button of a tile come before the tile itself
+                for (i in placed.indices.reversed()) {
+                    val r = rects[i]
+                    if (placed[i].cell === sel && Math.hypot((x - (r.right - 10f * d)).toDouble(), (y - (r.bottom - 10f * d)).toDouble()) < 22f * d) { hitP = i; hitKind = 3; return }
+                    if (Math.hypot((x - (r.left + 12f * d)).toDouble(), (y - (r.top + 12f * d)).toDouble()) < 18f * d) { hitP = i; hitKind = 2; return }
+                }
+                for (i in trayRects.indices) if (trayRects[i].contains(x, y)) { hitTray = i; hitKind = 4; return }
+            }
+            for (i in placed.indices) if (rects[i].contains(x, y)) { hitP = i; hitKind = 1; return }
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    down = hit(e.x, e.y); longFired = false; downX = e.x; downY = e.y
-                    if (down < 0) return false
-                    pressed = down; invalidate()
-                    postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+                    downX = e.x; downY = e.y; lastY = e.y; changed = false
+                    hit(e.x, e.y)
+                    val scrollable = contentH > height + 1f
+                    if (editing || scrollable) parent?.requestDisallowInterceptTouchEvent(true)
+                    if (hitKind == 0) { if (!scrollable && !editing) return false; mode = 1; return true }
+                    if (hitKind == 3) { mode = 4; sel = placed[hitP].cell; invalidate(); return true }
+                    mode = 1
+                    if (!editing && hitKind == 1) { pressed = placed[hitP].cell; invalidate() }
+                    postDelayed(longPress, (if (editing) 230L else ViewConfiguration.getLongPressTimeout().toLong()))
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (down >= 0 && (Math.abs(e.x - downX) > slop || Math.abs(e.y - downY) > slop)) {
-                        removeCallbacks(longPress); down = -1; pressed = -1; invalidate()
+                    val dy = e.y - lastY
+                    lastY = e.y
+                    when (mode) {
+                        1 -> if (Math.abs(e.x - downX) > slop || Math.abs(e.y - downY) > slop) {
+                            removeCallbacks(longPress); pressed = null
+                            if (contentH > height + 1f || editing) { mode = 2; parent?.requestDisallowInterceptTouchEvent(true) } else mode = 0
+                            invalidate()
+                        }
+                        2 -> { scroll -= dy; clampScroll(); invalidate() }
+                        3 -> { dragX = e.x; dragY = e.y; reorder(); edgeScroll(); invalidate() }
+                        4 -> { resize(e.x, e.y); invalidate() }
                     }
+                    return true
                 }
                 MotionEvent.ACTION_UP -> {
                     removeCallbacks(longPress)
-                    if (down >= 0 && !longFired) {
-                        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                        Live.toggle(down)
-                    }
-                    down = -1; pressed = -1; invalidate()
+                    val m = mode
+                    mode = 0
+                    if (m == 1) tap()
+                    if (m == 3 || m == 4) { if (changed) save() }
+                    dragCell = null; pressed = null
+                    invalidate()
+                    return true
                 }
-                MotionEvent.ACTION_CANCEL -> { removeCallbacks(longPress); down = -1; pressed = -1; invalidate() }
+                MotionEvent.ACTION_CANCEL -> {
+                    removeCallbacks(longPress)
+                    if ((mode == 3 || mode == 4) && changed) save()
+                    mode = 0; dragCell = null; pressed = null
+                    invalidate()
+                    return true
+                }
             }
-            return down >= 0 || e.actionMasked == MotionEvent.ACTION_UP
+            return true
+        }
+
+        private fun save() { Layout.save(context, cells); changed = false }
+
+        private fun tap() {
+            if (!editing) {
+                val p = placed.getOrNull(hitP)
+                if (hitKind == 1 && p != null) {
+                    performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    Src.click(context, p.cell.spec, this)
+                    // the tile answers a moment later: redraw a few times
+                    for (t in longArrayOf(150, 400, 800, 1500)) postDelayed({ invalidate() }, t)
+                }
+                return
+            }
+            when (hitKind) {
+                1 -> { sel = placed[hitP].cell }
+                2 -> {
+                    val cell = placed[hitP].cell
+                    cells.remove(cell)
+                    if (sel === cell) sel = null
+                    tray.add(0, cell.spec)
+                    Src.listen(context, listOf(cell.spec), true)
+                    save(); rebuild()
+                }
+                4 -> {
+                    val spec = tray[hitTray]
+                    tray.removeAt(hitTray)
+                    val cell = Cell(spec, 1, 1)
+                    cells.add(cell); sel = cell
+                    save(); rebuild()
+                }
+                5 -> {
+                    Layout.reset(context)
+                    cells = Layout.load(context)
+                    sel = null
+                    tray = computeTray()
+                    Src.listen(context, cells.map { it.spec } + tray, true)
+                    rebuild()
+                }
+                else -> sel = null
+            }
+        }
+
+        /** The dragged tile moves to the place of the tile under the finger. */
+        private fun reorder() {
+            val dc = dragCell ?: return
+            val px = dragX
+            val py = dragY + scroll
+            var target: Cell? = null
+            for (i in placed.indices) if (placed[i].cell !== dc && rects[i].contains(px, py)) { target = placed[i].cell; break }
+            val from = cells.indexOf(dc)
+            if (target != null) {
+                val to = cells.indexOf(target)
+                if (from >= 0 && to >= 0 && from != to) { cells.add(to, cells.removeAt(from)); changed = true; rebuild() }
+            } else if (py > gridH && py < gridH + 18f * d && from >= 0 && from != cells.size - 1) {
+                cells.add(cells.removeAt(from)); changed = true; rebuild()
+            }
+        }
+
+        private fun edgeScroll() {
+            val step = 7f * d
+            if (dragY < 44f * d) { scroll -= step; clampScroll() }
+            else if (dragY > height - 44f * d) { scroll += step; clampScroll() }
+        }
+
+        /** The handle sets the size in whole cells, 1x1 .. 4x4. */
+        private fun resize(x: Float, yIn: Float) {
+            val sc = sel ?: return
+            val i = placed.indexOfFirst { it.cell === sc }
+            if (i < 0) return
+            val r = rects[i]
+            val y = yIn + scroll
+            val w = Math.round((x - r.left + gap) / (cellS + gap)).coerceIn(1, 4)
+            val h = Math.round((y - r.top + gap) / (cellS + gap)).coerceIn(1, 4)
+            if (w != sc.w || h != sc.h) { sc.w = w; sc.h = h; changed = true; rebuild() }
         }
     }
 
@@ -1088,11 +1779,14 @@ object ThunderSkin {
         private val content = LinearLayout(ctx)
         private val parts = ArrayList<View>()
         private val qs = LinearLayout(ctx)
-        private val tiles = TilesView(ctx, pal)
+        private val grid = QsGrid(ctx, pal)
         private val slider = SliderView(ctx, pal)
         private val statusRow = StatusRow(ctx, pal)
+        private val header = HeaderView(ctx, pal) { toggleEdit() }
         private val notif = NotifCard(ctx, pal)
-        private val liveRedraw = Runnable { statusRow.invalidate(); tiles.invalidate() }
+        private var curSide = 0
+        private var editing = false
+        private val liveRedraw = Runnable { statusRow.invalidate(); grid.tick() }
 
         init {
             tag = "thunder_skin"
@@ -1116,9 +1810,9 @@ object ThunderSkin {
             }
             // the stock status bar height: the status row takes exactly that, so the clock sits where the stock one does
             add(statusRow, maxOf(sb, (24 * d).toInt()), 0f)
-            add(HeaderView(ctx, pal), (56 * d).toInt(), 6f)
+            add(header, (56 * d).toInt(), 6f)
             qs.orientation = LinearLayout.VERTICAL
-            qs.addView(tiles, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            qs.addView(grid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             qs.addView(slider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
             parts.add(qs)
             content.addView(qs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
@@ -1132,20 +1826,38 @@ object ThunderSkin {
          * Split shade: side 0 = notifications only (the sheet fills the screen), side 1 = quick settings only (the sheet is only as tall as the tiles).
          */
         fun setSide(side: Int) {
-            val qsOnly = !single && side == 1
-            val notifOnly = !single && side == 0
-            qs.visibility = if (notifOnly) View.GONE else View.VISIBLE
-            notif.visibility = if (qsOnly) View.GONE else View.VISIBLE
-            // v75n: the quick settings side of the split shade fills the whole screen: the tiles take every pixel the header and the slider leave
-            tiles.setFull(qsOnly)
-            val qlp = qs.layoutParams as LinearLayout.LayoutParams
-            val tlp = tiles.layoutParams as LinearLayout.LayoutParams
-            val wantH = if (qsOnly) 0 else ViewGroup.LayoutParams.WRAP_CONTENT
-            val wantW = if (qsOnly) 1f else 0f
-            if (qlp.height != wantH || qlp.weight != wantW) { qlp.height = wantH; qlp.weight = wantW; qs.layoutParams = qlp }
-            if (tlp.height != wantH || tlp.weight != wantW) { tlp.height = wantH; tlp.weight = wantW; tiles.layoutParams = tlp }
+            curSide = side
+            applyLayout()
             slider.reload()
             Live.refresh()
+            requestLayout()
+        }
+
+        /**
+         * What is on screen: single shade = quick settings + notifications; split = one of them. The quick settings side of the split shade (and the
+         * tile edit mode) fills the whole screen: the grid takes every pixel the status row, the header and the brightness pill leave.
+         */
+        private fun applyLayout() {
+            val qsOnly = !single && curSide == 1
+            val notifOnly = !single && curSide == 0
+            val big = qsOnly || editing
+            qs.visibility = if (notifOnly) View.GONE else View.VISIBLE
+            notif.visibility = if (big) View.GONE else View.VISIBLE
+            slider.visibility = if (editing) View.GONE else View.VISIBLE
+            val qlp = qs.layoutParams as LinearLayout.LayoutParams
+            val glp = grid.layoutParams as LinearLayout.LayoutParams
+            val wantH = if (big) 0 else ViewGroup.LayoutParams.WRAP_CONTENT
+            val wantW = if (big) 1f else 0f
+            if (qlp.height != wantH || qlp.weight != wantW) { qlp.height = wantH; qlp.weight = wantW; qs.layoutParams = qlp }
+            if (glp.height != wantH || glp.weight != wantW) { glp.height = wantH; glp.weight = wantW; grid.layoutParams = glp }
+            header.canEdit = !notifOnly
+            header.editing = editing
+        }
+
+        private fun toggleEdit() {
+            editing = !editing
+            grid.setEditing(editing)
+            applyLayout()
             requestLayout()
         }
 
@@ -1153,17 +1865,25 @@ object ThunderSkin {
             super.onAttachedToWindow()
             Live.add(context, liveRedraw)
             Live.setShown(visibility == View.VISIBLE)
+            grid.setActive(visibility == View.VISIBLE)
         }
 
         override fun onDetachedFromWindow() {
             Live.setShown(false)
+            try { if (editing) { editing = false; grid.setEditing(false) }; grid.setActive(false) } catch (_: Throwable) {}
             Live.remove(liveRedraw)
             super.onDetachedFromWindow()
         }
 
         override fun onVisibilityChanged(changedView: View, visibility: Int) {
             super.onVisibilityChanged(changedView, visibility)
-            if (changedView === this) Live.setShown(visibility == View.VISIBLE)
+            if (changedView !== this) return
+            try {
+                val on = visibility == View.VISIBLE
+                Live.setShown(on)
+                grid.setActive(on)
+                if (!on && editing) { editing = false; grid.setEditing(false); applyLayout() }
+            } catch (_: Throwable) {}
         }
 
         override fun onConfigurationChanged(newConfig: Configuration?) {
