@@ -84,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v81"
+    private const val BUILD = "v82"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -653,7 +653,34 @@ object ThunderSkin {
         private var lastBright = 0L
 
         private val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) { refresh(); fire() }
+            override fun onReceive(c: Context, i: Intent) {
+                val a = i.action ?: ""
+                if (a == "android.media.VOLUME_CHANGED_ACTION" || a == "android.media.STREAM_MUTE_CHANGED_ACTION" ||
+                    a == AudioManager.RINGER_MODE_CHANGED_ACTION || a == "android.media.INTERNAL_RINGER_MODE_CHANGED_ACTION") { fireLevels(); return }
+                refresh(); fire()
+            }
+        }
+        // volume and brightness: sliders follow the hardware buttons / auto brightness at once
+        private val levelListeners = ArrayList<Runnable>()
+        private val levelObserver = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) { fireLevels() }
+        }
+        fun addLevel(r: Runnable) { if (!levelListeners.contains(r)) levelListeners.add(r) }
+        fun removeLevel(r: Runnable) { levelListeners.remove(r) }
+        private fun fireLevels() { for (r in ArrayList(levelListeners)) r.run() }
+
+        fun autoBright(c: Context): Boolean = try { Settings.System.getInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0) == 1 } catch (_: Throwable) { false }
+
+        /** Auto brightness on / off. Tries the normal write, then the per user write (some ROMs refuse the first), and redraws every slider. */
+        fun setAuto(c: Context, on: Boolean) {
+            val v = if (on) 1 else 0
+            try { Settings.System.putInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, v) } catch (t: Throwable) { Log.w(TAG, "auto brightness write failed", t) }
+            if (autoBright(c) != on) try {
+                val m = Settings.System::class.java.getMethod("putIntForUser", android.content.ContentResolver::class.java, String::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                m.invoke(null, c.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, v, -2)
+            } catch (t: Throwable) { Log.w(TAG, "auto brightness per-user write failed: ${t.cause ?: t}") }
+            fireLevels()
+            handler.postDelayed({ fireLevels() }, 250)
         }
         private val observer = object : ContentObserver(handler) {
             override fun onChange(selfChange: Boolean) { refresh(); fire() }
@@ -688,7 +715,9 @@ object ThunderSkin {
                     "android.bluetooth.adapter.action.STATE_CHANGED", Intent.ACTION_AIRPLANE_MODE_CHANGED,
                     NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED, PowerManager.ACTION_POWER_SAVE_MODE_CHANGED,
                     Intent.ACTION_BATTERY_CHANGED, Intent.ACTION_TIME_TICK, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
-                    "android.intent.action.SIM_STATE_CHANGED", "android.intent.action.SERVICE_STATE"
+                    "android.intent.action.SIM_STATE_CHANGED", "android.intent.action.SERVICE_STATE",
+                    "android.media.VOLUME_CHANGED_ACTION", "android.media.STREAM_MUTE_CHANGED_ACTION",
+                    AudioManager.RINGER_MODE_CHANGED_ACTION, "android.media.INTERNAL_RINGER_MODE_CHANGED_ACTION"
                 )) f.addAction(a)
                 app.registerReceiver(receiver, f, Context.RECEIVER_NOT_EXPORTED)
             } catch (t: Throwable) { Log.w(TAG, "live receiver failed", t) }
@@ -697,6 +726,8 @@ object ThunderSkin {
                 cr.registerContentObserver(Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION), false, observer)
                 cr.registerContentObserver(Settings.Global.getUriFor("mobile_data"), true, observer)
                 cr.registerContentObserver(Settings.Global.getUriFor(Settings.Global.AIRPLANE_MODE_ON), false, observer)
+                for (k in arrayOf(Settings.System.SCREEN_BRIGHTNESS, Settings.System.SCREEN_BRIGHTNESS_MODE, "screen_brightness_float"))
+                    cr.registerContentObserver(Settings.System.getUriFor(k), false, levelObserver)
             } catch (t: Throwable) { Log.w(TAG, "live observer failed", t) }
             try {
                 val cam = app.getSystemService(CameraManager::class.java)
@@ -718,6 +749,7 @@ object ThunderSkin {
             val app = ctx ?: return
             try { app.unregisterReceiver(receiver) } catch (_: Throwable) {}
             try { app.contentResolver.unregisterContentObserver(observer) } catch (_: Throwable) {}
+            try { app.contentResolver.unregisterContentObserver(levelObserver) } catch (_: Throwable) {}
             try { app.getSystemService(CameraManager::class.java).unregisterTorchCallback(torchCb) } catch (_: Throwable) {}
         }
 
@@ -886,6 +918,54 @@ object ThunderSkin {
                 if (m != null) { m.invoke(dm, 0, lin); return }
             } catch (t: Throwable) { Log.w(TAG, "display brightness failed: ${t.cause ?: t}") }
             try { Settings.System.putInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS, Math.round(lin * 255f).coerceIn(1, 255)) } catch (_: Throwable) {}
+        }
+    }
+
+    /** Filled, rounded icons for the volume pills (Material-style shapes, drawn in a 24 unit box). kind: 0 speaker, 1 call, 2 bell, 3 alarm. */
+    private object OemIcons {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val path = Path()
+        fun draw(c: Canvas, kind: Int, cx: Float, cy: Float, size: Float, color: Int, level: Float = 1f) {
+            val u = size / 24f
+            c.save(); c.translate(cx - 12f * u, cy - 12f * u); c.scale(u, u)
+            p.color = color; p.style = Paint.Style.FILL; p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
+            path.reset()
+            when (kind) {
+                0 -> {
+                    path.moveTo(3f, 9f); path.lineTo(7f, 9f); path.lineTo(12f, 4.5f); path.lineTo(12f, 19.5f); path.lineTo(7f, 15f); path.lineTo(3f, 15f); path.close()
+                    c.drawPath(path, p)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = 2.1f
+                    if (level <= 0.001f) { c.drawLine(15.5f, 9.5f, 21f, 14.5f, p); c.drawLine(21f, 9.5f, 15.5f, 14.5f, p) }
+                    else {
+                        c.drawArc(RectF(8f, 8f, 18f, 16f), -50f, 100f, false, p)
+                        if (level >= 0.5f) c.drawArc(RectF(5f, 4.5f, 21f, 19.5f), -50f, 100f, false, p)
+                    }
+                }
+                1 -> {
+                    path.moveTo(6.62f, 10.79f); path.cubicTo(8.06f, 13.62f, 10.38f, 15.93f, 13.21f, 17.38f); path.lineTo(15.41f, 15.18f)
+                    path.cubicTo(15.68f, 14.91f, 16.08f, 14.82f, 16.43f, 14.94f); path.cubicTo(17.55f, 15.31f, 18.76f, 15.51f, 20f, 15.51f)
+                    path.cubicTo(20.55f, 15.51f, 21f, 15.96f, 21f, 16.51f); path.lineTo(21f, 20f); path.cubicTo(21f, 20.55f, 20.55f, 21f, 20f, 21f)
+                    path.cubicTo(10.61f, 21f, 3f, 13.39f, 3f, 4f); path.cubicTo(3f, 3.45f, 3.45f, 3f, 4f, 3f); path.lineTo(7.5f, 3f)
+                    path.cubicTo(8.05f, 3f, 8.5f, 3.45f, 8.5f, 4f); path.cubicTo(8.5f, 5.25f, 8.7f, 6.45f, 9.07f, 7.57f)
+                    path.cubicTo(9.18f, 7.92f, 9.1f, 8.31f, 8.82f, 8.59f); path.lineTo(6.62f, 10.79f); path.close()
+                    c.drawPath(path, p)
+                }
+                2 -> {
+                    path.moveTo(12f, 22f); path.cubicTo(13.1f, 22f, 14f, 21.1f, 14f, 20f); path.lineTo(10f, 20f); path.cubicTo(10f, 21.1f, 10.9f, 22f, 12f, 22f); path.close()
+                    path.moveTo(18f, 16f); path.lineTo(18f, 11f); path.cubicTo(18f, 7.93f, 16.36f, 5.36f, 13.5f, 4.68f); path.lineTo(13.5f, 4f)
+                    path.cubicTo(13.5f, 3.17f, 12.83f, 2.5f, 12f, 2.5f); path.cubicTo(11.17f, 2.5f, 10.5f, 3.17f, 10.5f, 4f); path.lineTo(10.5f, 4.68f)
+                    path.cubicTo(7.63f, 5.36f, 6f, 7.92f, 6f, 11f); path.lineTo(6f, 16f); path.lineTo(4f, 18f); path.lineTo(4f, 19f)
+                    path.lineTo(20f, 19f); path.lineTo(20f, 18f); path.close()
+                    c.drawPath(path, p)
+                }
+                else -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = 2.3f
+                    c.drawCircle(12f, 13.2f, 7.4f, p)
+                    c.drawLine(12f, 9.2f, 12f, 13.4f, p); c.drawLine(12f, 13.4f, 15f, 15.2f, p)
+                    c.drawLine(3.4f, 6f, 6.6f, 3f, p); c.drawLine(20.6f, 6f, 17.4f, 3f, p)
+                }
+            }
+            c.restore()
         }
     }
 
@@ -2243,6 +2323,9 @@ object ThunderSkin {
         private val levels = HashMap<String, Float>()
         private val levelAt = HashMap<String, Long>()
 
+        /** Volume button / auto brightness changed: read the sliders again now. */
+        fun levelsChanged() { levelAt.clear(); invalidate() }
+
         private fun isSlider(spec: String) = spec == Media.BRIGHT || spec == Media.VOLUME
         private val audio get() = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
@@ -2383,7 +2466,7 @@ object ThunderSkin {
             }
         }
 
-        private fun autoBright() = try { Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0) == 1 } catch (_: Throwable) { false }
+        private fun autoBright() = Live.autoBright(context)
 
         /** A tall capsule slider: glass track, white fill, orange sun / blue speaker that move with the level. */
         fun drawTall(c: Canvas, r: RectF, spec: String, selected: Boolean, v: Float, vertical: Boolean, iconOnly: Boolean) {
@@ -2423,17 +2506,7 @@ object ThunderSkin {
                 for (i in 0 until 8) { c.drawLine(cx, cy - 9f * d, cx, cy - (10f + 2.5f * v) * d, pt); c.rotate(45f, cx, cy) }
                 c.restore()
             } else {
-                val x = cx - 3f * d
-                val path = ccPath.apply { reset() }
-                path.moveTo(x - 7f * d, cy - 4f * d); path.lineTo(x - 3f * d, cy - 4f * d); path.lineTo(x + 3f * d, cy - 9f * d)
-                path.lineTo(x + 3f * d, cy + 9f * d); path.lineTo(x - 3f * d, cy + 4f * d); path.lineTo(x - 7f * d, cy + 4f * d); path.close()
-                c.drawPath(path, pt)
-                pt.style = Paint.Style.STROKE
-                if (v <= 0.001f) { c.drawLine(x + 7f * d, cy - 4f * d, x + 13f * d, cy + 4f * d, pt); c.drawLine(x + 13f * d, cy - 4f * d, x + 7f * d, cy + 4f * d, pt) }
-                else for ((i, wave) in listOf(5f, 10f).withIndex()) {
-                    if (i == 1 && v < 0.5f) break
-                    c.drawArc(x + (3f - wave) * d, cy - wave * d, x + (3f + wave) * d, cy + wave * d, -45f, 90f, false, pt)
-                }
+                OemIcons.draw(c, 0, cx, cy, 26f * d, pt.color, v)
             }
         }
 
@@ -2875,8 +2948,10 @@ object ThunderSkin {
         var flat = false
             set(v) { field = v; requestLayout(); invalidate() }
         init { reload() }
+        var busy = false
         /** Reads the real value (brightness: a perceptual position, see [Live.brightness]; volume: the music stream). */
         fun reload() {
+            if (busy) return
             value = if (kind == 0) Live.brightness(context).coerceIn(lo, 1f) else try {
                 val mx = maxOf(1, am?.getStreamMaxVolume(3) ?: 15)
                 ((am?.getStreamVolume(3) ?: 0) / mx.toFloat()).coerceIn(0f, 1f)
@@ -2973,9 +3048,7 @@ object ThunderSkin {
             performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
             try {
                 if (kind == 0) {
-                    val cr = context.contentResolver
-                    val cur = Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, 0)
-                    Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, if (cur == 1) 0 else 1)
+                    Live.setAuto(context, !Live.autoBright(context))
                 } else am?.ringerMode = if (ringerNormal()) 1 else 2
             } catch (_: Throwable) {}
             invalidate()
@@ -2984,8 +3057,8 @@ object ThunderSkin {
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { parent?.requestDisallowInterceptTouchEvent(true); onTrail = flat && e.x > trackR() }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+                MotionEvent.ACTION_DOWN -> { busy = true; parent?.requestDisallowInterceptTouchEvent(true); onTrail = flat && e.x > trackR() }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { busy = false; parent?.requestDisallowInterceptTouchEvent(false) }
             }
             if (onTrail) {
                 if (e.actionMasked == MotionEvent.ACTION_UP) trailClick()
@@ -3101,7 +3174,11 @@ object ThunderSkin {
             val lo = streamMin(st); val hi = maxOf(lo + 1, am.getStreamMaxVolume(st))
             am.setStreamVolume(st, lo + Math.round(v * (hi - lo)), 0)
         }
-        private fun isAuto() = try { Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, 0) == 1 } catch (_: Throwable) { false }
+        private fun isAuto() = Live.autoBright(context)
+
+        private val levelCb = Runnable { read() }
+        override fun onAttachedToWindow() { super.onAttachedToWindow(); Live.addLevel(levelCb) }
+        override fun onDetachedFromWindow() { Live.removeLevel(levelCb); super.onDetachedFromWindow() }
 
         fun open() {
             Src.listen(context, specs.filter { !own(it) }, true)
@@ -3134,29 +3211,29 @@ object ThunderSkin {
         }
 
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-            val cw = minOf(w - 40f * d, if (bright) 280f * d else 336f * d)
+            val cw = minOf(w - 32f * d, if (bright) 320f * d else 344f * d)
             val labelH = if (bright) 0f else 26f * d
-            val extra = 196f * d + labelH
-            val sh = minOf(if (bright) 230f * d else 200f * d, h * 0.40f, h - extra - 32f * d).coerceAtLeast(96f * d)
+            val extra = 173f * d + labelH
+            val sh = minOf(if (bright) 190f * d else 170f * d, h * 0.34f, h - extra - 32f * d).coerceAtLeast(96f * d)
             val ch = sh + extra
             card.set((w - cw) / 2f, (h - ch) / 2f, (w + cw) / 2f, (h + ch) / 2f)
-            val top = card.top + 68f * d
+            val top = card.top + 62f * d
             cols.clear()
-            if (bright) slot.set(w / 2f - 70f * d, top, w / 2f + 70f * d, top + sh)
+            if (bright) slot.set(w / 2f - 76f * d, top, w / 2f + 76f * d, top + sh)
             else {
-                val colW = (cw - 24f * d) / streams.size
-                val pw = minOf(colW * 0.72f, 58f * d)
+                val colW = (cw - 28f * d) / streams.size
+                val pw = minOf(colW - 8f * d, 72f * d)
                 for (i in streams.indices) {
-                    val cx = card.left + 12f * d + (i + 0.5f) * colW
-                    if (i == 0) { slot.set(cx - pw / 2f, top, cx + pw / 2f, top + sh) } else cols.add(RectF(cx - pw / 2f, top, cx + pw / 2f, top + sh))
+                    val cx = card.left + 14f * d + (i + 0.5f) * colW
+                    if (i == 0) slot.set(cx - pw / 2f, top, cx + pw / 2f, top + sh) else cols.add(RectF(cx - pw / 2f, top, cx + pw / 2f, top + sh))
                 }
             }
             cols.add(0, slot)
-            val cell = minOf(92f * d, (cw - 24f * d) / maxOf(1, specs.size))
+            val cell = minOf(100f * d, (cw - 24f * d) / maxOf(1, specs.size))
             val left = w / 2f - cell * specs.size / 2f
             keys.clear()
-            val k = minOf(33f * d, cell / 2f - 6f * d)
-            for ((i, s) in specs.withIndex()) { val cx = left + (i + 0.5f) * cell; keys.add(s to RectF(cx - k, slot.bottom + labelH + 24f * d, cx + k, slot.bottom + labelH + 24f * d + 2f * k)) }
+            val k = minOf(28f * d, cell / 2f - 6f * d)
+            for ((i, s) in specs.withIndex()) { val cx = left + (i + 0.5f) * cell; keys.add(s to RectF(cx - k, slot.bottom + labelH + 18f * d, cx + k, slot.bottom + labelH + 18f * d + 2f * k)) }
         }
 
         private fun mix(out: RectF, a: RectF, b: RectF, f: Float) =
@@ -3223,7 +3300,7 @@ object ThunderSkin {
 
         private val shape = Path()
 
-        /** A small vertical glass pill (call / notification / alarm), drawn like the tall media slider. 1 = call, 2 = notification, 3 = alarm. */
+        /** A vertical glass pill (call / notification / alarm), drawn like the tall media slider. 1 = call, 2 = notification, 3 = alarm. */
         private fun mini(c: Canvas, r: RectF, v: Float, kind: Int) {
             val rad = r.width() / 2f
             pt.style = Paint.Style.FILL; pt.color = 0x3DFFFFFF
@@ -3235,28 +3312,8 @@ object ThunderSkin {
             c.drawRect(r.left, r.bottom - r.height() * v, r.right, r.bottom, pt)
             c.restore()
             GlassFx.draw(c, r, rad, d)
-            val cx = r.centerX(); val cy = r.bottom - 28f * d
-            val lifted = r.height() * v > 38f * d
-            pt.color = if (lifted) 0xFF2F6BFF.toInt() else 0xFF6EA8FF.toInt()
-            pt.style = Paint.Style.STROKE; pt.strokeWidth = 2f * d; pt.strokeCap = Paint.Cap.ROUND; pt.strokeJoin = Paint.Join.ROUND
-            when (kind) {
-                1 -> { // phone receiver
-                    shape.reset(); shape.addArc(RectF(cx - 8f * d, cy - 6f * d, cx + 8f * d, cy + 10f * d), 180f, 180f)
-                    c.drawPath(shape, pt)
-                    pt.strokeWidth = 4f * d
-                    c.drawLine(cx - 8f * d, cy + 2f * d, cx - 8f * d, cy + 5f * d, pt)
-                    c.drawLine(cx + 8f * d, cy + 2f * d, cx + 8f * d, cy + 5f * d, pt)
-                }
-                2 -> bell(c, cx, cy, pt.color, 2)
-                else -> { // alarm clock
-                    c.drawCircle(cx, cy + 1f * d, 7.5f * d, pt)
-                    c.drawLine(cx, cy + 1f * d, cx, cy - 3f * d, pt)
-                    c.drawLine(cx, cy + 1f * d, cx + 3f * d, cy + 3f * d, pt)
-                    c.drawLine(cx - 10f * d, cy - 6f * d, cx - 7f * d, cy - 9f * d, pt)
-                    c.drawLine(cx + 10f * d, cy - 6f * d, cx + 7f * d, cy - 9f * d, pt)
-                }
-            }
-            pt.style = Paint.Style.FILL
+            val lifted = r.height() * v > 40f * d
+            OemIcons.draw(c, kind, r.centerX(), r.bottom - 32f * d, 26f * d, if (lifted) 0xFF2F6BFF.toInt() else 0xFF6EA8FF.toInt())
         }
 
         /** Sun with an "A": auto brightness. */
@@ -3310,7 +3367,7 @@ object ThunderSkin {
                     else {
                         val key = keys.firstOrNull { it.second.contains(e.x, e.y) }?.first
                         try {
-                            if (key == "auto") Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, if (isAuto()) 0 else 1)
+                            if (key == "auto") Live.setAuto(context, !isAuto())
                             else if (key == "ringer") am.ringerMode = if (am.ringerMode == 2) 1 else 2
                             else if (key != null) Src.click(context, key, this)
                             else if (!card.contains(e.x, e.y)) close()
@@ -3490,9 +3547,12 @@ object ThunderSkin {
             requestLayout()
         }
 
+        private val levelRedraw = Runnable { grid.levelsChanged(); slider.reload(); volume.reload() }
+
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
             Live.add(context, liveRedraw)
+            Live.addLevel(levelRedraw)
             Live.setShown(visibility == View.VISIBLE)
             grid.setActive(visibility == View.VISIBLE)
         }
@@ -3500,6 +3560,7 @@ object ThunderSkin {
         override fun onDetachedFromWindow() {
             Live.setShown(false)
             try { if (editing) { editing = false; grid.setEditing(false) }; grid.setActive(false) } catch (_: Throwable) {}
+            Live.removeLevel(levelRedraw)
             Live.remove(liveRedraw)
             super.onDetachedFromWindow()
         }

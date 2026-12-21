@@ -243,3 +243,6 @@ Standard Thunder glass restored (default) with a "Curved glass" switch in Quick 
 
 ## v81 (app only, versionCode 107, based on v80)
 Volume card: 4 sliders (media, call, notification, alarm) and a much shorter card. Brightness card shorter too. Slider track is frosted glass, not black. Brightness sun shows an "A" when auto brightness is on (shade slider and tall slider). Not compiled locally.
+
+## v82 (app only, versionCode 108, based on v81)
+Volume / brightness cards: chunkier pills, wider and shorter cards, filled OEM-style icons (speaker, call, bell, alarm). Sliders follow the hardware volume buttons and brightness changes live (broadcast + content observers). Auto brightness toggle writes with a per-user fallback and every slider redraws at once; the sun shows an "A" in auto. Not compiled locally.
