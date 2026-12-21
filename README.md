@@ -240,3 +240,6 @@ Curved glass only, no light theme tint. Edit mode: gliding tiles, fling and rubb
 
 ## v80 (app only, versionCode 106, based on v79)
 Standard Thunder glass restored (default) with a "Curved glass" switch in Quick settings. Curved glass is now clean: the rainbow colour fringe on the corners is gone, white light only. Edit mode motion from v79 kept. Not compiled locally.
+
+## v81 (app only, versionCode 107, based on v80)
+Volume card: 4 sliders (media, call, notification, alarm) and a much shorter card. Brightness card shorter too. Slider track is frosted glass, not black. Brightness sun shows an "A" when auto brightness is on (shade slider and tall slider). Not compiled locally.
