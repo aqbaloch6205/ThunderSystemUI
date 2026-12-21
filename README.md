@@ -216,3 +216,6 @@ Split side = own OriginOS style control centre (`thunder_qs_layout_cc`): connect
 
 ## v75u
 Split control centre follows the tile style, new animated capsule sliders, `thunder_qs_glass` switch (AGSL glass light / plain frosted).
+
+## v75v
+Same tile size in edit mode, tall/big cards, resize up to 4 wide, horizontal sliders, frosted media, long press slider = jelly panel, fewer reads and allocations per frame.
