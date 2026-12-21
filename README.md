@@ -237,3 +237,6 @@ Glass type 1 is now curved lens glass (AGSL, single pass, flat centre exits earl
 
 ## v79 (app only, versionCode 105, based on v76)
 Curved glass only, no light theme tint. Edit mode: gliding tiles, fling and rubber band scroll, frame driven edge scroll, stable reorder and resize. Not compiled locally.
+
+## v80 (app only, versionCode 106, based on v79)
+Standard Thunder glass restored (default) with a "Curved glass" switch in Quick settings. Curved glass is now clean: the rainbow colour fringe on the corners is gone, white light only. Edit mode motion from v79 kept. Not compiled locally.

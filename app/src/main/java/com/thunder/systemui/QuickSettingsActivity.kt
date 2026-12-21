@@ -111,6 +111,13 @@ class QuickSettingsActivity : Activity() {
         ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
         col.addView(toggleCard(
+            "Curved glass",
+            "On: curved lens edge with a carved centre (clean white light). Off: standard Thunder glass. Needs Liquid glass on.",
+            StatusKeys.int(contentResolver, StatusKeys.QS_GLASS_TYPE, 0) == 1,
+            StatusKeys.QS_GLASS_TYPE
+        ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+
+        col.addView(toggleCard(
             "Show tile titles",
             "On: the name sits under every small tile. Off: icons only (big tiles always show their name).",
             StatusKeys.int(contentResolver, StatusKeys.QS_TITLES, 1) != 0,

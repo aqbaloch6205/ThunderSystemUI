@@ -84,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v79"
+    private const val BUILD = "v80"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -426,39 +426,46 @@ object ThunderSkin {
                 uniform float2 size;
                 uniform float radius;
                 uniform float dens;
+                uniform float kind;
                 half4 main(float2 p) {
                     float2 q = p - origin - size * 0.5;
                     float2 k = abs(q) - (size * 0.5 - radius);
                     float sd = length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - radius;
                     float cover = clamp(0.5 - sd, 0.0, 1.0);
-                    // curved lens: a rounded bevel around a carved (slightly concave) centre. One pass, no loops, no textures.
-                    if (cover <= 0.0) return half4(0.0);
-                    float px = max(-sd, 0.0) / dens;
-                    float bevel = min(18.0, min(size.x, size.y) * 0.28 / dens);
-                    float y = (p.y - origin.y) / size.y;
-                    float carve = 0.07 * smoothstep(0.45, 1.0, y);
-                    float carveDark = 0.10 * (1.0 - smoothstep(0.0, 0.6, y));
-                    if (px >= bevel) {
-                        return half4(half3(carve), carve + carveDark * (1.0 - carve)) * half(cover);
+                    if (kind > 0.5) {
+                        // curved lens (clean): a rounded bevel around a carved centre. White light only, no colour fringe.
+                        if (cover <= 0.0) return half4(0.0);
+                        float px = max(-sd, 0.0) / dens;
+                        float bevel = min(18.0, min(size.x, size.y) * 0.28 / dens);
+                        float y = (p.y - origin.y) / size.y;
+                        float carve = 0.07 * smoothstep(0.45, 1.0, y);
+                        float carveDark = 0.10 * (1.0 - smoothstep(0.0, 0.6, y));
+                        if (px >= bevel) {
+                            return half4(half3(carve), carve + carveDark * (1.0 - carve)) * half(cover);
+                        }
+                        float2 m = max(k, 0.0);
+                        float2 g = (m.x + m.y > 0.0) ? normalize(m) : (k.x > k.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
+                        float2 n = g * float2(q.x < 0.0 ? -1.0 : 1.0, q.y < 0.0 ? -1.0 : 1.0);
+                        float d1 = dot(n, float2(-0.55, -0.835));
+                        float top = max(d1, 0.0);
+                        float low = max(-d1, 0.0);
+                        float t = 1.0 - px / bevel;
+                        float bend = t * t * t;
+                        float rim = exp(-px / 0.9) * (0.20 + 0.55 * top * top + 0.30 * low * low);
+                        float wall = bend * (0.05 + 0.12 * low * low + 0.08 * top);
+                        float w = (px - bevel * 0.45) / (bevel * 0.22);
+                        float groove = exp(-w * w) * (0.06 + 0.12 * top);
+                        float lum = min(rim + wall + carve * (1.0 - t), 1.0);
+                        float alpha = lum + (groove + carveDark * (1.0 - t)) * (1.0 - lum);
+                        return half4(half3(lum), alpha) * half(cover);
                     }
-                    float2 m = max(k, 0.0);
-                    float2 g = (m.x + m.y > 0.0) ? normalize(m) : (k.x > k.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
-                    float2 n = g * float2(q.x < 0.0 ? -1.0 : 1.0, q.y < 0.0 ? -1.0 : 1.0);
-                    float d1 = dot(n, float2(-0.55, -0.835));
-                    float top = max(d1, 0.0);
-                    float low = max(-d1, 0.0);
-                    float t = 1.0 - px / bevel;
-                    float bend = t * t * t;
-                    float rim = exp(-px / 0.9) * (0.22 + 0.75 * top * top + 0.65 * low * low);
-                    float wall = bend * (0.07 + 0.30 * low * low + 0.10 * top);
-                    float w = (px - bevel * 0.45) / (bevel * 0.22);
-                    float groove = exp(-w * w) * (0.08 + 0.16 * top);
-                    float3 c3 = (float3(px) - float3(1.6, 2.7, 3.8)) / 1.1;
-                    float3 fringe = exp(-c3 * c3) * (0.06 + 0.34 * low * low + 0.10 * top);
-                    float3 rgb = min(float3(rim + wall + carve * (1.0 - t)) + fringe, float3(1.0));
-                    float light = max(rgb.r, max(rgb.g, rgb.b));
-                    float alpha = light + (groove + carveDark * (1.0 - t)) * (1.0 - light);
-                    return half4(half3(rgb), alpha) * half(cover);
+                    // standard Thunder glass: thin bright rim + soft top sheen
+                    float rim = exp(min(sd, 0.0) / (1.5 * dens));
+                    float light = abs(dot(normalize(q / size + 0.0001), float2(-0.6, -0.8)));
+                    float a = rim * (0.10 + 0.60 * light * light * light)
+                            + 0.10 * (1.0 - smoothstep(0.0, 0.55, (p.y - origin.y) / size.y));
+                    a *= cover;
+                    return half4(half3(a), a);
                 }
             """)
         }
@@ -470,6 +477,7 @@ object ThunderSkin {
                 shader.setFloatUniform("size", r.width(), r.height())
                 shader.setFloatUniform("radius", minOf(rad, r.width() / 2f, r.height() / 2f))
                 shader.setFloatUniform("dens", d)
+                shader.setFloatUniform("kind", QsCfg.glassType.toFloat())
                 paint.shader = shader
                 c.drawRoundRect(r, rad, rad, paint)
             } catch (t: Throwable) { Log.w(TAG, "glass failed", t) }
@@ -929,6 +937,7 @@ object ThunderSkin {
         var bigTop = true
         var glass = true
         var panelGlass = false
+        var glassType = 0
         var stamp = 0
         fun plate() = QsStyles.plate(style)
         fun read(c: Context) {
@@ -939,7 +948,8 @@ object ThunderSkin {
             val g = StatusKeys.int(cr, StatusKeys.QS_GLASS, 1) != 0
             if (g != glass) { glass = g; stamp++ }
             val pg = StatusKeys.int(cr, StatusKeys.QS_PANEL_GLASS, 0) != 0
-            if (pg != panelGlass) { panelGlass = pg; stamp++ }
+            val gt = StatusKeys.int(cr, StatusKeys.QS_GLASS_TYPE, 0)
+            if (pg != panelGlass || gt != glassType) { panelGlass = pg; glassType = gt; stamp++ }
             TileColors.read(cr)
             if (s != style || t != titles || b != bigTop) { style = s; titles = t; bigTop = b; stamp++ }
         }
