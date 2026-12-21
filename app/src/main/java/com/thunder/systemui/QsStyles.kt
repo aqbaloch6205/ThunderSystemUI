@@ -28,7 +28,7 @@ object QsStyles {
 
     val NAMES = arrayOf("Vivo", "Thunder", "Round", "Square", "iOS", "Squircle", "Outline", "Flat")
 
-    /** Set by the shade skin on a light system theme. */
+    /** Set by the shade skin while it shows the light look (a bright backdrop, v75z2: dynamic; before: a light system theme). */
     var light = false
 
     /** The user's colours for a tile that is on (0 = the style's own). */
@@ -78,7 +78,7 @@ object QsStyles {
     fun fill(style: Int, on: Boolean, accent: Int): Int = if (on && onColor != 0) {
         if (style == OUTLINE || style == FLAT) (onColor and 0x00FFFFFF) or (0x33 shl 24) else onColor
     } else if (light) {
-        if (style == OUTLINE || style == FLAT) (if (on) 0x332F6BFF else 0) else if (on) (if (style == IOS) accent else 0xFF2F6BFF.toInt()) else 0x80343D52.toInt()
+        if (style == OUTLINE || style == FLAT) (if (on) 0x332F6BFF else 0) else if (on) (if (style == IOS) accent else 0xFF2F6BFF.toInt()) else 0x99343D52.toInt()
     } else when (style) {
         VIVO -> if (on) 0xFFFFFFFF.toInt() else 0x30FFFFFF
         THUNDER -> if (on) 0xFF2F6BFF.toInt() else 0x2EFFFFFF

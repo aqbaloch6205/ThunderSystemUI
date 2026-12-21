@@ -96,6 +96,8 @@ class QuickSettingsActivity : Activity() {
         curStyle = QsStyles.clamp(StatusKeys.int(contentResolver, StatusKeys.QS_STYLE, QsStyles.VIVO))
         col.addView(styleCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
+        col.addView(adaptCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+
         col.addView(toggleCard(
             "Liquid glass",
             "On: tiles, cards and sliders get the AGSL glass shine. Off: plain frosted.",
@@ -210,6 +212,65 @@ class QuickSettingsActivity : Activity() {
             chips.add(chip)
             row?.addView(chip, LinearLayout.LayoutParams(0, wrap, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
         }
+        return box
+    }
+
+    /**
+     * v75z2 "Panel colours": Auto = the shade looks at what is behind it (wallpaper at home, the app when one is open) and takes the light look
+     * (dark text on a light sheet) on a bright background, the night look (white text) on a dark one. Night / Light keep one look.
+     * `thunder_qs_adapt`: 0 night, 1 auto (default), 2 light. Live, the shade reads it every time it opens.
+     */
+    private fun adaptCard(): LinearLayout {
+        val full = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = FrostDrawable(this@QuickSettingsActivity, pal.night, 28)
+            setPadding(dp(16), dp(16), dp(16), dp(14))
+        }
+        box.addView(TextView(this).apply {
+            text = "Panel colours"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text)
+            setPadding(dp(4), 0, 0, 0)
+        })
+        box.addView(TextView(this).apply {
+            text = "Auto: the panel looks at what is behind it (the wallpaper at home, the app when one is open) and switches to dark text on a light sheet over a bright background, so it stays readable. Night or Light keep one look."
+            textSize = 12f
+            setTextColor(pal.sub)
+            setPadding(dp(4), dp(2), 0, dp(10))
+        })
+        val names = arrayOf("Auto", "Night", "Light")
+        val ids = intArrayOf(1, 0, 2) // the saved value of each button
+        var cur = StatusKeys.int(contentResolver, StatusKeys.QS_ADAPT, 1).coerceIn(0, 2)
+        val views = ArrayList<TextView>()
+        fun paint() {
+            for ((i, tv) in views.withIndex()) {
+                val sel = ids[i] == cur
+                tv.setTextColor(if (sel) 0xFFFFFFFF.toInt() else pal.text)
+                tv.background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(if (sel) pal.accent else pal.chip)
+                }
+            }
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (i in names.indices) {
+            val tv = TextView(this).apply {
+                text = names[i]
+                textSize = 14f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(0, dp(12), 0, dp(12))
+                setOnClickListener { if (put(StatusKeys.QS_ADAPT, ids[i])) { cur = ids[i]; paint() } }
+            }
+            tv.pressScale()
+            views.add(tv)
+            row.addView(tv, LinearLayout.LayoutParams(0, wrap, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
+        }
+        paint()
+        box.addView(row, LinearLayout.LayoutParams(full, wrap))
         return box
     }
 

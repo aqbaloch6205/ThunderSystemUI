@@ -21,6 +21,7 @@ import android.view.HapticFeedbackConstants
 import android.view.ViewConfiguration
 import com.thunder.systemui.BatteryArt
 import com.thunder.systemui.BatteryCustom
+import com.thunder.systemui.Luma
 import com.thunder.systemui.QsStyles
 import com.thunder.systemui.SignalArt
 import com.thunder.systemui.StatusKeys
@@ -84,7 +85,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v75z"
+    private const val BUILD = "v75z2"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -400,19 +401,167 @@ object ThunderSkin {
     // look
     // ------------------------------------------------------------------------------------------------------------------------------
 
-    /** Frosted dark glass in every theme (never a white sheet): a light tint over the stock window blur. */
-    private class Pal(val night: Boolean = true, brightBehind: Boolean = false) {
-        val sheet = if (!night) 0xB8DDE2EC.toInt() else if (brightBehind) 0x00000000 else 0x7312161F     // no tint on a light theme, the stock blur shows through
-        val glass = if (night) 0x2EFFFFFF else 0x80343D52.toInt()
-        /** Text and icons inside a glass plate: light on both themes. */
+    /**
+     * The colours of the panel. v75z2: DYNAMIC. [night] = the night look (white text on frosted glass, for a dark backdrop); not night = the
+     * light look (dark text on a light frosted sheet, dark glass plates with white icons, for a bright backdrop). [set] switches, [ver] goes up so
+     * every view / glass box can tell it has to pick the new colours. Everything that is drawn ON a glass plate or card uses [onGlass] / [onSub]
+     * (white in both looks, the cards are dark glass in the light look); what sits directly on the sheet uses [text] / [sub].
+     * [sysLight] = the system theme is light: the night look then gets no tint (the stock blur shows through), as before.
+     */
+    private class Pal(private val sysLight: Boolean) {
+        var night = true
+            private set
+        var ver = 0
+            private set
+        var sheet = 0
+            private set
+        var glass = 0
+            private set
+        var strokeA = 0
+            private set
+        var strokeB = 0
+            private set
+        var text = 0
+            private set
+        var sub = 0
+            private set
+        var bar = 0
+            private set
+        /** Text and icons inside a glass plate: light in both looks. */
         val onGlass = 0xFFF4F6FA.toInt()
         val onSub = 0xCCF4F6FA.toInt()
         val glassOn = 0xFF2F6BFF.toInt()
-        val strokeA = if (night) 0x66FFFFFF else 0xCCFFFFFF.toInt()
-        val strokeB = if (night) 0x0DFFFFFF else 0x33FFFFFF
-        val text = if (night) 0xFFF4F6FA.toInt() else 0xFF171B24.toInt()
-        val sub = if (night) 0xB3F4F6FA.toInt() else 0xB3171B24.toInt()
-        val bar = if (night) 0x26FFFFFF else 0x1F000000
+        init { set(true) }
+        /**
+         * Switches the look. [luma] = the backdrop brightness (-1 unknown): on a light system theme the night sheet has no tint (the stock blur shows
+         * through), but a backdrop that is dark and not THAT dark (0.25 .. 0.40) gets up to 25 % smoke so the white text keeps its contrast.
+         * Returns true when something visible changed.
+         */
+        fun set(n: Boolean, luma: Float = -1f): Boolean {
+            val sh = if (!n) 0xB8DDE2EC.toInt()
+                else if (sysLight) ((((luma - 0.25f) / 0.15f).coerceIn(0f, 1f) * 0x40).toInt() shl 24) or 0x0012161F
+                else 0x7312161F
+            if (ver > 0 && n == night && sh == sheet) return false
+            night = n
+            sheet = sh
+            glass = if (n) 0x2EFFFFFF else 0x99343D52.toInt()
+            strokeA = if (n) 0x66FFFFFF else 0xCCFFFFFF.toInt()
+            strokeB = if (n) 0x0DFFFFFF else 0x33FFFFFF
+            text = if (n) 0xFFF4F6FA.toInt() else 0xFF171B24.toInt()
+            sub = if (n) 0xB3F4F6FA.toInt() else 0xB3171B24.toInt()
+            bar = if (n) 0x26FFFFFF else 0x1F000000
+            ver++
+            return true
+        }
+    }
+
+    /**
+     * v75z2: what is BEHIND the shade, 0 (black) .. 1 (white), measured when the shade opens, off the main thread.
+     *  - the launcher is on top (or the lock screen is pulled): the wallpaper (WallpaperColors, public API)
+     *  - an app is on top: a fresh snapshot of that task (hidden `IActivityTaskManager.takeTaskSnapshot`, then the cached `getTaskSnapshot`),
+     *    shrunk to a few pixels. SystemUI holds READ_FRAME_BUFFER. Reflection, every step in try / catch.
+     *  - anything fails: -1, the caller falls back to the system theme.
+     * The key `thunder_qs_adapt`: 0 = always the night look, 1 = auto (default), 2 = always the light look.
+     */
+    private object Backdrop {
+        private val main = Handler(Looper.getMainLooper())
+        private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "ThunderBackdrop").apply { isDaemon = true } }
+        private var running = false
+
+        fun mode(c: Context): Int = StatusKeys.int(c.contentResolver, StatusKeys.QS_ADAPT, 1).coerceIn(0, 2)
+
+        /** Reads in the background, then [done] runs on the main thread with the brightness (or -1 = unknown). One read at a time. */
+        fun measure(c: Context, locked: Boolean, done: (Float) -> Unit) {
+            if (running) return
+            running = true
+            val app = c.applicationContext ?: c
+            try {
+                worker.execute {
+                    val v = try { read(app, locked) } catch (t: Throwable) { Log.w(TAG, "backdrop failed", t); -1f }
+                    main.post { running = false; done(v) }
+                }
+            } catch (t: Throwable) { running = false; Log.w(TAG, "backdrop not started", t) }
+        }
+
+        private fun read(c: Context, locked: Boolean): Float {
+            if (locked) {
+                val l = wallpaper(c, android.app.WallpaperManager.FLAG_LOCK)
+                return if (l >= 0f) l else wallpaper(c, android.app.WallpaperManager.FLAG_SYSTEM)
+            }
+            var taskId = -1
+            var home = false
+            try {
+                val am = c.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                val t: Any = am.getRunningTasks(1)?.firstOrNull() ?: return -1f
+                // fields read by reflection: they sit in a hidden base class (TaskInfo) of the SDK stub
+                taskId = try { t.javaClass.getField("id").getInt(t) } catch (_: Throwable) { t.javaClass.getField("taskId").getInt(t) }
+                val pkg = (t.javaClass.getField("topActivity").get(t) as? android.content.ComponentName)?.packageName
+                home = pkg != null && pkg == homePackage(c)
+            } catch (t: Throwable) { Log.w(TAG, "backdrop: top task unknown", t); return -1f }
+            val l = if (home) wallpaper(c, android.app.WallpaperManager.FLAG_SYSTEM) else snapshot(taskId)
+            Log.d(TAG, "backdrop home=$home task=$taskId luma=$l")
+            return l
+        }
+
+        private fun homePackage(c: Context): String? = try {
+            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            c.packageManager.resolveActivity(i, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        } catch (_: Throwable) { null }
+
+        private fun lumaOf(argb: Int): Float =
+            (0.299f * ((argb shr 16) and 255) + 0.587f * ((argb shr 8) and 255) + 0.114f * (argb and 255)) / 255f
+
+        private fun wallpaper(c: Context, which: Int): Float = try {
+            val wc = android.app.WallpaperManager.getInstance(c).getWallpaperColors(which)
+            if (wc == null) -1f else {
+                var sum = lumaOf(wc.primaryColor.toArgb()) * 0.6f
+                var wsum = 0.6f
+                wc.secondaryColor?.let { sum += lumaOf(it.toArgb()) * 0.25f; wsum += 0.25f }
+                wc.tertiaryColor?.let { sum += lumaOf(it.toArgb()) * 0.15f; wsum += 0.15f }
+                var l = sum / wsum
+                // the system says "this wallpaper wants dark text" (HINT_SUPPORTS_DARK_TEXT = 1): it is bright. Reflection: the hint API is hidden in the stub.
+                val hints = try { wc.javaClass.getMethod("getColorHints").invoke(wc) as? Int ?: 0 } catch (_: Throwable) { 0 }
+                if ((hints and 1) != 0) l = maxOf(l, 0.7f)
+                l
+            }
+        } catch (t: Throwable) { Log.w(TAG, "wallpaper colours failed", t); -1f }
+
+        private fun snapshot(taskId: Int): Float {
+            if (taskId < 0) return -1f
+            return try {
+                val svc = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null) ?: return -1f
+                val iface = Class.forName("android.app.IActivityTaskManager")
+                var snap: Any? = null
+                // 1) a fresh one of the task as it is now (what Recents does), 2) the cached one
+                for (name in arrayOf("takeTaskSnapshot", "getTaskSnapshot")) {
+                    if (snap != null) break
+                    val m = iface.methods.firstOrNull { it.name == name } ?: continue
+                    val n = m.parameterTypes.size
+                    if (n < 2 || n > 3) continue
+                    val args = arrayOfNulls<Any>(n)
+                    args[0] = taskId
+                    args[1] = name == "getTaskSnapshot"       // takeTaskSnapshot: updateCache = false; getTaskSnapshot: low resolution
+                    if (n == 3) args[2] = name == "getTaskSnapshot"
+                    snap = try { m.invoke(svc, *args) } catch (t: Throwable) { Log.d(TAG, "backdrop $name failed: ${t.cause ?: t}"); null }
+                }
+                val s = snap ?: return -1f
+                val buf = s.javaClass.getMethod("getHardwareBuffer").invoke(s) as? android.hardware.HardwareBuffer ?: return -1f
+                try {
+                    val cs = try { s.javaClass.getMethod("getColorSpace").invoke(s) as? android.graphics.ColorSpace } catch (_: Throwable) { null }
+                    val hw = Bitmap.wrapHardwareBuffer(buf, cs) ?: return -1f
+                    val soft = hw.copy(Bitmap.Config.ARGB_8888, false)
+                    hw.recycle()
+                    if (soft == null) return -1f
+                    val small = Bitmap.createScaledBitmap(soft, 36, 72, true)
+                    val l = Luma.region(small, 0f, 0f, 1f, 1f)
+                    if (small !== soft) small.recycle()
+                    soft.recycle()
+                    l
+                } finally {
+                    try { buf.close() } catch (_: Throwable) {}
+                }
+            } catch (t: Throwable) { Log.d(TAG, "backdrop snapshot failed: ${t.cause ?: t}"); -1f }
+        }
     }
 
     /** A rounded glass surface: translucent fill + a 1 dp edge light that fades from the top left to the bottom right. */
@@ -505,13 +654,25 @@ object ThunderSkin {
         private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dens }
         private val rect = RectF()
         private val rad = radiusDp * dens
-        var color = pal.glass
+        /** 0 = the palette's glass colour (follows the look); a view can set its own (the blue of "Done"). */
+        var color = 0
+        private var gl = 0f
+        private var gt = 0f
+        private var gr = 0f
+        private var gb = 0f
+        private var seen = -1
         fun layout(l: Float, t: Float, r: Float, b: Float) {
             rect.set(l + dens / 2, t + dens / 2, r - dens / 2, b - dens / 2)
-            edge.shader = LinearGradient(l, t, r, b, pal.strokeA, pal.strokeB, Shader.TileMode.CLAMP)
+            gl = l; gt = t; gr = r; gb = b
+            seen = -1
         }
         fun draw(c: Canvas) {
-            fill.color = color
+            // the edge light is a gradient with the palette's colours: rebuilt when the look changed (v75z2)
+            if (seen != pal.ver && gr > gl && gb > gt) {
+                seen = pal.ver
+                edge.shader = LinearGradient(gl, gt, gr, gb, pal.strokeA, pal.strokeB, Shader.TileMode.CLAMP)
+            }
+            fill.color = if (color != 0) color else pal.glass
             val r = minOf(rad, rect.width() / 2f, rect.height() / 2f)
             c.drawRoundRect(rect, r, r, fill)
             c.drawRoundRect(rect, r, r, edge)
@@ -1320,6 +1481,9 @@ object ThunderSkin {
             a.layout(width - s - 10f * d - ew, t, width - s - 10f * d, t + s)
         }
         override fun onDraw(c: Canvas) {
+            // v75z2: the look can change while the shade is open (bright / dark backdrop)
+            titleP.color = pal.text; text.color = pal.text; sub.color = pal.sub; clockP.color = pal.text; midP.color = pal.text
+            ink.color = pal.onGlass; pill.color = pal.onGlass
             val now = Date()
             if (custom) {
                 c.drawText("Customise", 0f, height / 2f + titleP.textSize * 0.34f, titleP)
@@ -1413,6 +1577,7 @@ object ThunderSkin {
         private class It(val w: Float, val draw: (Canvas, Float, Float) -> Unit)
 
         override fun onDraw(c: Canvas) {
+            time.color = pal.text; carrier.color = pal.sub; ink.color = pal.text
             val cy = height / 2f
             val white = pal.text
             val gap = 7f * d
@@ -1864,6 +2029,8 @@ object ThunderSkin {
         // ---- drawing ----
 
         override fun onDraw(c: Canvas) {
+            // v75z2: the look can change while the shade is open. chip = "Reset" on a glass plate, note / title sit on the sheet.
+            title.color = pal.sub; note.color = pal.sub; chip.color = pal.onGlass
             if (plated) { drawPaged(c); return }
             c.save()
             val bleed = 12f * d
@@ -1887,7 +2054,7 @@ object ThunderSkin {
                 if (styled) {
                     val msg = "Hold and drag to add tiles"
                     val half = note.measureText(msg) / 2f + 12f * d
-                    stroke.color = 0x40FFFFFF; stroke.strokeWidth = d
+                    stroke.color = if (pal.night) 0x40FFFFFF else 0x40000000; stroke.strokeWidth = d
                     c.drawLine(padX + 8f * d, divY - 4f * d, width / 2f - half, divY - 4f * d, stroke)
                     c.drawLine(width / 2f + half, divY - 4f * d, width - padX - 8f * d, divY - 4f * d, stroke)
                     c.drawText(msg, width / 2f, divY, note)
@@ -2345,7 +2512,7 @@ object ThunderSkin {
                 val icol = (col and 0x00FFFFFF) or ((((col ushr 24) * dim) / 255) shl 24)
                 drawIcon(c, ts, pr.centerX(), pr.centerY(), ps * 0.46f, icol)
                 if (titleOn) {
-                    small.color = (pal.text and 0x00FFFFFF) or (dim shl 24)
+                    small.color = (pal.onGlass and 0x00FFFFFF) or (dim shl 24)
                     val lines = wrap(ts.label, small, r.width() + gap - 2f * d, 2)
                     var y = pr.bottom + 14f * d
                     for (l in lines) { c.drawText(l, r.centerX(), y, small); y += 12f * d }
@@ -2888,6 +3055,8 @@ object ThunderSkin {
             chipBox.layout(w - 96f * d, 14f * d, w - 16f * d, 14f * d + 28f * d)
         }
         override fun onDraw(c: Canvas) {
+            // the card is glass in both looks: white text and skeleton rows on it
+            title.color = pal.onGlass; chip.color = pal.onSub; bar.color = 0x26FFFFFF
             box.draw(c)
             c.drawText("Notifications", 20f * d, 33f * d, title)
             if (!narrow()) {
@@ -3107,9 +3276,10 @@ object ThunderSkin {
 
     private class SkinView(ctx: Context, private val single: Boolean) : FrameLayout(ctx) {
         private val d = ctx.resources.displayMetrics.density
-        // The shade is always the night look. On a light system theme the sheet itself has no tint.
-        private val pal = Pal(true, (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES)
-            .also { QsStyles.light = false }
+        // v75z2: dynamic look. Starts in the night look; every time the shade opens [adapt] measures what is behind it and [setLook] switches
+        // (night look = white text on frosted glass, light look = dark text on a light sheet). On a light system theme the night sheet has no tint.
+        private val sysLight = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES
+        private val pal = Pal(sysLight).also { QsStyles.light = false }
         private val sheet = object : FrameLayout(ctx) {
             private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
             private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
@@ -3201,6 +3371,7 @@ object ThunderSkin {
          */
         fun setSide(side: Int) {
             curSide = side
+            adapt()
             QsCfg.read(context)
             seenCfg = QsCfg.stamp
             applyLayout()
@@ -3244,6 +3415,37 @@ object ThunderSkin {
             }
             header.canEdit = !notifOnly
             header.editing = editing
+        }
+
+        /** Every view redraws with the palette it has now (the colours are read at draw time). */
+        private fun repaint(v: View) {
+            v.invalidate()
+            if (v is ViewGroup) for (i in 0 until v.childCount) repaint(v.getChildAt(i))
+        }
+
+        private fun setLook(light: Boolean, luma: Float = -1f) {
+            if (!pal.set(!light, luma)) return
+            QsStyles.light = light
+            Log.i(TAG, "look -> ${if (light) "light" else "night"}")
+            repaint(this)
+        }
+
+        /**
+         * v75z2 dynamic visibility, once per open: look at what is behind the shade and take the look that can be read on it.
+         * The decision has a dead band (bright from 52 %, back to night at 40 %, in between it keeps the current look) so a mid grey backdrop
+         * does not flip it. Unknown backdrop = the system theme. Setting `thunder_qs_adapt`: 0 night, 1 auto, 2 light.
+         */
+        private fun adapt() {
+            try {
+                when (Backdrop.mode(context)) {
+                    0 -> setLook(false)
+                    2 -> setLook(true)
+                    else -> Backdrop.measure(context, lastBar != 0) { l ->
+                        val v = if (l >= 0f) l else if (sysLight) 0.85f else 0.15f
+                        setLook(if (v >= 0.52f) true else if (v <= 0.40f) false else !pal.night, v)
+                    }
+                }
+            } catch (t: Throwable) { Log.w(TAG, "adapt failed", t) }
         }
 
         private var panel: Panel? = null
