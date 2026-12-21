@@ -104,6 +104,20 @@ class QuickSettingsActivity : Activity() {
         ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
         col.addView(toggleCard(
+            "Liquid glass panel",
+            "Glass light over the whole panel and a lighter tint behind it.",
+            StatusKeys.int(contentResolver, StatusKeys.QS_PANEL_GLASS, 0) != 0,
+            StatusKeys.QS_PANEL_GLASS
+        ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+
+        col.addView(colorCard("Enabled tile colour", StatusKeys.QS_ON_COLOR,
+            longArrayOf(0, 0xFF2F6BFF, 0xFF30B85A, 0xFF7C5CFF, 0xFFFF4F8B, 0xFFFF8A1F, 0xFF12B5C9, 0xFFFFFFFF)),
+            LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+        col.addView(colorCard("Enabled icon colour", StatusKeys.QS_ON_ICON,
+            longArrayOf(0, 0xFFFFFFFF, 0xFF14171F, 0xFF2F6BFF, 0xFF30B85A, 0xFFFF4F8B, 0xFFFF8A1F, 0xFFFFD60A)),
+            LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+
+        col.addView(toggleCard(
             "Show tile titles",
             "On: the name sits under every small tile. Off: icons only (big tiles always show their name).",
             StatusKeys.int(contentResolver, StatusKeys.QS_TITLES, 1) != 0,
@@ -127,6 +141,50 @@ class QuickSettingsActivity : Activity() {
 
         setContentView(root)
         barsFor(night)
+    }
+
+    /** A row of colour dots; the first one (with "A") = automatic. */
+    private fun colorCard(title: String, key: String, colors: LongArray): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = FrostDrawable(this@QuickSettingsActivity, pal.night, 28)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+        }
+        box.addView(TextView(this).apply {
+            text = title
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text)
+            setPadding(dp(4), 0, 0, dp(12))
+        })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val dots = ArrayList<TextView>()
+        fun paint() {
+            val cur = StatusKeys.int(contentResolver, key, 0)
+            for ((i, dot) in dots.withIndex()) {
+                val c = colors[i].toInt()
+                dot.background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(if (c == 0) 0x40808080 else c)
+                    setStroke(dp(if (c == cur) 3 else 1), if (c == cur) pal.accent else 0x66808080)
+                }
+            }
+        }
+        for (v in colors) {
+            val dot = TextView(this).apply {
+                gravity = Gravity.CENTER
+                text = if (v == 0L) "A" else ""
+                setTextColor(pal.text)
+                setOnClickListener { if (put(key, v.toInt())) paint() }
+            }
+            dots.add(dot)
+            val cell = FrameLayout(this)
+            cell.addView(dot, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER))
+            row.addView(cell, LinearLayout.LayoutParams(0, dp(36), 1f))
+        }
+        paint()
+        box.addView(row)
+        return box
     }
 
     private fun toggleCard(title: String, sub: String, checked: Boolean, key: String, after: ((Boolean) -> Unit)? = null): LinearLayout {

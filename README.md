@@ -222,3 +222,6 @@ Same tile size in edit mode, tall/big cards, resize up to 4 wide, horizontal sli
 
 ## v75w
 Light / dark follows the system theme; one card per slider growing out of it; tile press / pop / entrance motion; tile style on every size.
+
+## v75x
+Bigger slider cards with drawn icons, user colours for enabled tiles / icons, lighter light theme, `thunder_qs_panel_glass`.

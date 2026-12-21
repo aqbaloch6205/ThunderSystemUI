@@ -84,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v75w"
+    private const val BUILD = "v75x"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -402,9 +402,9 @@ object ThunderSkin {
 
     /** Frosted dark glass in every theme (never a white sheet): a light tint over the stock window blur. */
     private class Pal(val night: Boolean = true) {
-        val sheet = if (night) 0x7312161F else 0x99E9EDF5.toInt()     // tint, the stock blur shows through
-        val glass = if (night) 0x2EFFFFFF else 0x8CFFFFFF.toInt()
-        val glassOn = 0xFF2F6BFF.toInt()
+        val sheet = if (night) 0x7312161F else 0x59E9EDF5     // tint, the stock blur shows through
+        val glass = if (night) 0x2EFFFFFF else 0x4DFFFFFF
+        val glassOn get() = if (QsStyles.onColor != 0) QsStyles.onColor else 0xFF2F6BFF.toInt()
         val strokeA = if (night) 0x66FFFFFF else 0xCCFFFFFF.toInt()
         val strokeB = if (night) 0x0DFFFFFF else 0x33FFFFFF
         val text = if (night) 0xFFF4F6FA.toInt() else 0xFF171B24.toInt()
@@ -446,6 +446,41 @@ object ThunderSkin {
                 paint.shader = shader
                 c.drawRoundRect(r, rad, rad, paint)
             } catch (t: Throwable) { Log.w(TAG, "glass failed", t) }
+        }
+    }
+
+    /** v75x: liquid glass over the whole sheet: a wide lit edge and two soft light bands. Static, one quad. The blur behind is the system's. */
+    private object PanelGlass {
+        private val shader by lazy {
+            RuntimeShader("""
+                uniform float2 size;
+                uniform float radius;
+                uniform float dens;
+                half4 main(float2 p) {
+                    float2 half_ = size * 0.5;
+                    float2 q = p - float2(half_.x, half_.y - radius);
+                    float2 k = abs(q) - (half_ - radius);
+                    float sd = length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - radius;
+                    float edge = exp(min(sd, 0.0) / (14.0 * dens)) * 0.22 + exp(min(sd, 0.0) / (1.6 * dens)) * 0.45;
+                    float2 uv = p / size;
+                    float x = uv.x + uv.y * 0.55;
+                    float band = 0.07 * exp(-pow((x - 0.35) * 5.0, 2.0)) + 0.045 * exp(-pow((x - 1.05) * 7.0, 2.0));
+                    float a = (edge + band) * clamp(0.5 - sd, 0.0, 1.0);
+                    return half4(half3(a), a);
+                }
+            """)
+        }
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        fun draw(c: Canvas, r: RectF, rad: Float, d: Float) {
+            if (!c.isHardwareAccelerated) return
+            try {
+                // r starts at -rad (square top corners), so its height is the view height + rad
+                shader.setFloatUniform("size", r.width(), r.height())
+                shader.setFloatUniform("radius", rad)
+                shader.setFloatUniform("dens", d)
+                paint.shader = shader
+                c.drawRoundRect(r, rad, rad, paint)
+            } catch (t: Throwable) { Log.w(TAG, "panel glass failed", t) }
         }
     }
 
@@ -842,6 +877,7 @@ object ThunderSkin {
         var titles = true
         var bigTop = true
         var glass = true
+        var panelGlass = false
         var stamp = 0
         fun plate() = QsStyles.plate(style)
         fun read(c: Context) {
@@ -851,6 +887,10 @@ object ThunderSkin {
             val b = StatusKeys.int(cr, StatusKeys.QS_BIG_TOP, 1) != 0
             val g = StatusKeys.int(cr, StatusKeys.QS_GLASS, 1) != 0
             if (g != glass) { glass = g; stamp++ }
+            val pg = StatusKeys.int(cr, StatusKeys.QS_PANEL_GLASS, 0) != 0
+            val oc = StatusKeys.int(cr, StatusKeys.QS_ON_COLOR, 0)
+            val oi = StatusKeys.int(cr, StatusKeys.QS_ON_ICON, 0)
+            if (pg != panelGlass || oc != QsStyles.onColor || oi != QsStyles.onIcon) { panelGlass = pg; QsStyles.onColor = oc; QsStyles.onIcon = oi; stamp++ }
             if (s != style || t != titles || b != bigTop) { style = s; titles = t; bigTop = b; stamp++ }
         }
     }
@@ -2135,7 +2175,7 @@ object ThunderSkin {
             /** Bold styles colour a lit big tile as a whole. */
             fun tint(rad: Float) {
                 if (!on || !(st == QsStyles.ROUND || st == QsStyles.IOS || st == QsStyles.SQUIRCLE || st == QsStyles.THUNDER)) return
-                pt.style = Paint.Style.FILL; pt.color = (accent and 0x00FFFFFF) or (0x59 shl 24)
+                pt.style = Paint.Style.FILL; pt.color = ((if (QsStyles.onColor != 0) QsStyles.onColor else accent) and 0x00FFFFFF) or (0x59 shl 24)
                 c.drawRoundRect(r, rad, rad, pt)
             }
 
@@ -2203,7 +2243,7 @@ object ThunderSkin {
             c.save()
             ccPath.reset(); ccPath.addRoundRect(b, rad, rad, Path.Direction.CW)
             c.clipPath(ccPath)
-            pt.color = 0xF2FFFFFF.toInt()
+            pt.color = if (pal.night) 0xF2FFFFFF.toInt() else 0xB8FFFFFF.toInt()
             if (!iconOnly) { if (vertical) c.drawRect(b.left, b.bottom - b.height() * v, b.right, b.bottom, pt) else c.drawRect(b.left, b.top, b.left + b.width() * v, b.bottom, pt) }
             c.restore()
             GlassFx.draw(c, b, rad, d)
@@ -2280,9 +2320,10 @@ object ThunderSkin {
             val main = (pal.text and 0x00FFFFFF) or (dim shl 24)
             val soft = (pal.sub and 0x00FFFFFF) or (dim shl 24)
             // the round icon plate: white (iOS: the tile colour) when on, glass when off
-            val circle = if (st == QsStyles.FLAT) 0 else if (on) (if (st == QsStyles.IOS || !pal.night) accent else 0xFFFFFFFF.toInt()) else if (pal.night) 0x33FFFFFF else 0x14000000
+            val circle = if (st == QsStyles.FLAT) 0 else if (on && QsStyles.onColor != 0) QsStyles.onColor else if (on) (if (st == QsStyles.IOS || !pal.night) accent else 0xFFFFFFFF.toInt()) else if (pal.night) 0x33FFFFFF else 0x14000000
             val iconCol = if (st == QsStyles.FLAT) (if (on) 0xFF5B93FF.toInt() else 0xCCFFFFFF.toInt()) else if (on && st != QsStyles.IOS && pal.night) accent else if (on) 0xFFFFFFFF.toInt() else pal.text
-            val icol = (iconCol and 0x00FFFFFF) or ((((iconCol ushr 24) * dim) / 255) shl 24)
+            val pick = if (on && (QsStyles.onIcon != 0 || QsStyles.onColor != 0)) QsStyles.ink(st, true, accent) else iconCol
+            val icol = (pick and 0x00FFFFFF) or ((((pick ushr 24) * dim) / 255) shl 24)
             if (h == 1) {
                 val cd = maxOf(r.height() - 18f * d, 28f * d)
                 val cx = r.left + (r.height() - cd) / 2f + cd / 2f
@@ -2677,7 +2718,7 @@ object ThunderSkin {
             c.save()
             rect.set(0f, 0f, tr, h); val clip = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
             c.clipPath(clip)
-            fill.color = if (pal.night) 0xFFEAF0FF.toInt() else 0xFFFFFFFF.toInt()
+            fill.color = if (pal.night) 0xFFEAF0FF.toInt() else 0xB8FFFFFF.toInt()
             rect.set(0f, 0f, fw, h); c.drawRoundRect(rect, r, r, fill)
             c.restore()
             val dark = 0xFF2A2F3A.toInt()
@@ -2852,15 +2893,16 @@ object ThunderSkin {
         }
 
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-            val cw = minOf(w - 64f * d, 240f * d)
-            val sh = minOf(300f * d, h * 0.45f)
-            val ch = sh + 150f * d
+            val cw = minOf(w - 40f * d, 320f * d)
+            val sh = minOf(400f * d, h * 0.50f)
+            val ch = sh + 196f * d
             card.set((w - cw) / 2f, (h - ch) / 2f, (w + cw) / 2f, (h + ch) / 2f)
-            slot.set(w / 2f - 52f * d, card.top + 52f * d, w / 2f + 52f * d, card.top + 52f * d + sh)
-            val cell = minOf(64f * d, cw / maxOf(1, specs.size))
+            slot.set(w / 2f - 70f * d, card.top + 68f * d, w / 2f + 70f * d, card.top + 68f * d + sh)
+            val cell = minOf(92f * d, (cw - 24f * d) / maxOf(1, specs.size))
             val left = w / 2f - cell * specs.size / 2f
             keys.clear()
-            for ((i, s) in specs.withIndex()) keys.add(s to RectF(left + i * cell + 7f * d, slot.bottom + 20f * d, left + (i + 1) * cell - 7f * d, slot.bottom + 6f * d + cell))
+            val k = minOf(33f * d, cell / 2f - 6f * d)
+            for ((i, s) in specs.withIndex()) { val cx = left + (i + 0.5f) * cell; keys.add(s to RectF(cx - k, slot.bottom + 24f * d, cx + k, slot.bottom + 24f * d + 2f * k)) }
         }
 
         private fun mix(out: RectF, a: RectF, b: RectF, f: Float) =
@@ -2875,7 +2917,7 @@ object ThunderSkin {
             val rad = 36f * d
             pt.style = Paint.Style.FILL
             val base = if (pal.night) 0x2A303C else 0xFFFFFF
-            pt.color = base or (((if (pal.night) 0x99 else 0xA6) * f).toInt() shl 24)
+            pt.color = base or (((if (pal.night) 0x99 else 0x80) * f).toInt() shl 24)
             c.drawRoundRect(box, rad, rad, pt)
             if (f > 0.3f) GlassFx.draw(c, box, rad, d)
             grid.drawTall(c, cur, spec, false, value, cur.height() > cur.width(), false)
@@ -2883,8 +2925,8 @@ object ThunderSkin {
             if (a <= 0f) return
             val save = c.saveLayerAlpha(box.left, box.top, box.right, box.bottom, (255 * a).toInt())
             c.translate(0f, (1f - a) * 14f * d)
-            pt.color = pal.text; pt.textAlign = Paint.Align.CENTER; pt.typeface = face(true); pt.textSize = 15f * d
-            c.drawText((if (bright) "Brightness  " else "Volume  ") + Math.round(value * 100) + "%", card.centerX(), card.top + 32f * d, pt)
+            pt.color = pal.text; pt.textAlign = Paint.Align.CENTER; pt.typeface = face(true); pt.textSize = 19f * d
+            c.drawText((if (bright) "Brightness  " else "Volume  ") + Math.round(value * 100) + "%", card.centerX(), card.top + 42f * d, pt)
             for ((s, r) in keys) {
                 val ts = states[s]
                 val ringer = try { am.ringerMode } catch (_: Throwable) { 2 }
@@ -2894,14 +2936,43 @@ object ThunderSkin {
                 val kr = if (QsCfg.style == QsStyles.SQUARE) 10f * d else QsStyles.radiusFrac(QsCfg.style) * r.width()
                 c.drawRoundRect(r, kr, kr, pt)
                 GlassFx.draw(c, r, kr, d)
-                val col = if (on) 0xFFFFFFFF.toInt() else pal.text
-                if (ts != null) grid.drawIcon(c, ts, r.centerX(), r.centerY(), r.width() * 0.44f, col)
-                else {
-                    pt.color = col; pt.textSize = (if (s == "auto") 20f else 12f) * d
-                    c.drawText(if (s == "auto") "A" else if (ringer == 2) "Ring" else if (ringer == 1) "Vib" else "Mute", r.centerX(), r.centerY() + pt.textSize * 0.35f, pt)
-                }
+                val col = if (!on) pal.text else if (QsStyles.onIcon != 0) QsStyles.onIcon else QsStyles.contrast(pal.glassOn)
+                if (s == "auto") sunAuto(c, r.centerX(), r.centerY(), col, on)
+                else if (s == "ringer") bell(c, r.centerX(), r.centerY(), col, ringer)
+                else if (ts != null) grid.drawIcon(c, ts, r.centerX(), r.centerY(), r.width() * 0.44f, col)
+                pt.style = Paint.Style.FILL; pt.color = pal.text; pt.textSize = 12f * d; pt.typeface = face(false); pt.textAlign = Paint.Align.CENTER
+                val label = when (s) { "auto" -> "Auto"; "ringer" -> if (ringer == 2) "Ring" else if (ringer == 1) "Vibrate" else "Silent"; "dark" -> "Dark"; "night" -> "Night light"; else -> "DND" }
+                c.drawText(label, r.centerX(), r.bottom + 19f * d, pt)
             }
             c.restoreToCount(save)
+        }
+
+        private val shape = Path()
+
+        /** Sun with an "A": auto brightness. */
+        private fun sunAuto(c: Canvas, cx: Float, cy: Float, color: Int, on: Boolean) {
+            pt.color = color; pt.style = Paint.Style.STROKE; pt.strokeWidth = 2f * d; pt.strokeCap = Paint.Cap.ROUND
+            for (i in 0 until 8) {
+                val a = i * Math.PI / 4
+                val x = Math.cos(a).toFloat(); val y = Math.sin(a).toFloat()
+                c.drawLine(cx + x * 11f * d, cy + y * 11f * d, cx + x * 14f * d, cy + y * 14f * d, pt)
+            }
+            if (!on) c.drawCircle(cx, cy, 7.5f * d, pt)
+            pt.style = Paint.Style.FILL; pt.textAlign = Paint.Align.CENTER; pt.typeface = face(true); pt.textSize = (if (on) 14f else 10f) * d
+            c.drawText("A", cx, cy + pt.textSize * 0.36f, pt)
+        }
+
+        /** Ringer: 2 = bell, 1 = bell with shake lines, 0 = bell struck through. */
+        private fun bell(c: Canvas, cx: Float, cy: Float, color: Int, mode: Int) {
+            pt.color = color; pt.style = Paint.Style.STROKE; pt.strokeWidth = 2f * d; pt.strokeCap = Paint.Cap.ROUND; pt.strokeJoin = Paint.Join.ROUND
+            shape.reset()
+            shape.moveTo(cx - 9f * d, cy + 6f * d); shape.lineTo(cx - 7f * d, cy + 3f * d); shape.lineTo(cx - 7f * d, cy - 2f * d)
+            shape.cubicTo(cx - 7f * d, cy - 13f * d, cx + 7f * d, cy - 13f * d, cx + 7f * d, cy - 2f * d)
+            shape.lineTo(cx + 7f * d, cy + 3f * d); shape.lineTo(cx + 9f * d, cy + 6f * d); shape.close()
+            c.drawPath(shape, pt)
+            c.drawLine(cx - 2.5f * d, cy + 10f * d, cx + 2.5f * d, cy + 10f * d, pt)
+            if (mode == 1) for (side in intArrayOf(-1, 1)) c.drawLine(cx + side * 12f * d, cy - 6f * d, cx + side * 14f * d, cy + 1f * d, pt)
+            if (mode == 0) c.drawLine(cx - 11f * d, cy - 11f * d, cx + 11f * d, cy + 11f * d, pt)
         }
 
         private fun slide(y: Float, last: Boolean) {
@@ -2953,7 +3024,7 @@ object ThunderSkin {
             private val rect = RectF()
             override fun onDraw(c: Canvas) {
                 val r = 34f * d
-                bg.color = pal.sheet
+                bg.color = if (QsCfg.panelGlass) (pal.sheet and 0x00FFFFFF) or (((pal.sheet ushr 24) / 2) shl 24) else pal.sheet
                 path.reset(); rect.set(0f, -r, width.toFloat(), height.toFloat())
                 path.addRoundRect(rect, floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r), Path.Direction.CW)
                 c.drawPath(path, bg)
@@ -2962,6 +3033,7 @@ object ThunderSkin {
                 path.reset(); path.addRoundRect(rect, floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r), Path.Direction.CW)
                 c.drawPath(path, line)
                 handle.color = pal.sub
+                if (QsCfg.panelGlass) { rect.set(0f, -r, width.toFloat(), height.toFloat()); PanelGlass.draw(c, rect, r, d) }
                 rect.set(width / 2f - 18f * d, height - 14f * d, width / 2f + 18f * d, height - 10f * d)
                 c.drawRoundRect(rect, 2f * d, 2f * d, handle)
             }
@@ -2983,7 +3055,7 @@ object ThunderSkin {
         private val liveRedraw = Runnable {
             // v75q: a changed tile style / titles / big tiles switch is applied within a second, no restart
             QsCfg.read(context)
-            if (seenCfg != QsCfg.stamp) { seenCfg = QsCfg.stamp; applyLayout(); requestLayout() }
+            if (seenCfg != QsCfg.stamp) { seenCfg = QsCfg.stamp; applyLayout(); requestLayout(); sheet.invalidate() }
             statusRow.invalidate(); header.invalidate(); grid.tick()
         }
 
