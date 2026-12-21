@@ -84,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v82"
+    private const val BUILD = "v83"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -2469,10 +2469,10 @@ object ThunderSkin {
         private fun autoBright() = Live.autoBright(context)
 
         /** A tall capsule slider: glass track, white fill, orange sun / blue speaker that move with the level. */
-        fun drawTall(c: Canvas, r: RectF, spec: String, selected: Boolean, v: Float, vertical: Boolean, iconOnly: Boolean) {
+        fun drawTall(c: Canvas, r: RectF, spec: String, selected: Boolean, v: Float, vertical: Boolean, iconOnly: Boolean, inset: Float = 0.09f) {
             val pt = ccPaint.apply { reset(); isAntiAlias = true }
             val bright = spec == Media.BRIGHT
-            val ix = if (vertical) r.width() * 0.09f else 0f
+            val ix = if (vertical) r.width() * inset else 0f
             val iy = if (!vertical && !iconOnly) r.height() * 0.09f else 0f
             val b = RectF(r.left + ix, r.top + iy, r.right - ix, r.bottom - iy)
             val rad = if (QsCfg.style == QsStyles.SQUARE) 12f * d else minOf(b.width(), b.height()) / 2f
@@ -3211,7 +3211,7 @@ object ThunderSkin {
         }
 
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-            val cw = minOf(w - 32f * d, if (bright) 320f * d else 344f * d)
+            val cw = minOf(w - 24f * d, if (bright) 300f * d else 352f * d)
             val labelH = if (bright) 0f else 26f * d
             val extra = 173f * d + labelH
             val sh = minOf(if (bright) 190f * d else 170f * d, h * 0.34f, h - extra - 32f * d).coerceAtLeast(96f * d)
@@ -3219,12 +3219,12 @@ object ThunderSkin {
             card.set((w - cw) / 2f, (h - ch) / 2f, (w + cw) / 2f, (h + ch) / 2f)
             val top = card.top + 62f * d
             cols.clear()
-            if (bright) slot.set(w / 2f - 76f * d, top, w / 2f + 76f * d, top + sh)
+            if (bright) slot.set(w / 2f - 44f * d, top, w / 2f + 44f * d, top + sh)
             else {
-                val colW = (cw - 28f * d) / streams.size
-                val pw = minOf(colW - 8f * d, 72f * d)
+                val colW = (cw - 20f * d) / streams.size
+                val pw = minOf(colW - 4f * d, 84f * d)
                 for (i in streams.indices) {
-                    val cx = card.left + 14f * d + (i + 0.5f) * colW
+                    val cx = card.left + 10f * d + (i + 0.5f) * colW
                     if (i == 0) slot.set(cx - pw / 2f, top, cx + pw / 2f, top + sh) else cols.add(RectF(cx - pw / 2f, top, cx + pw / 2f, top + sh))
                 }
             }
@@ -3255,7 +3255,7 @@ object ThunderSkin {
             pt.color = base or (((if (pal.night) 0x99 else 0xC0) * f).toInt() shl 24)
             c.drawRoundRect(box, rad, rad, pt)
             if (f > 0.3f) GlassFx.draw(c, box, rad, d)
-            grid.drawTall(c, cur, spec, false, vals[0], cur.height() > cur.width(), false)
+            grid.drawTall(c, cur, spec, false, vals[0], cur.height() > cur.width(), false, 0.09f * (1f - f))
             val a = ((f - 0.55f) / 0.45f).coerceIn(0f, 1f)
             if (a <= 0f) return
             val save = c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * a).toInt())

@@ -246,3 +246,6 @@ Volume card: 4 sliders (media, call, notification, alarm) and a much shorter car
 
 ## v82 (app only, versionCode 108, based on v81)
 Volume / brightness cards: chunkier pills, wider and shorter cards, filled OEM-style icons (speaker, call, bell, alarm). Sliders follow the hardware volume buttons and brightness changes live (broadcast + content observers). Auto brightness toggle writes with a per-user fallback and every slider redraws at once; the sun shows an "A" in auto. Not compiled locally.
+
+## v83 (app only, versionCode 109, based on v82)
+Volume card: all four pills now the same width (the media pill had an extra inner margin) and a bit thicker. Brightness pill slimmer (same width as a volume pill), card narrower. Not compiled locally.
