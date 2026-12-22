@@ -84,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v103"
+    private const val BUILD = "v104"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -3784,9 +3784,6 @@ object ThunderSkin {
             val rad = 48f * d
             val base = Media.base
             val clear = base and 0x00FFFFFF
-            // the shade behind goes almost black
-            pt.style = Paint.Style.FILL; pt.color = (0xB0 * t).toInt().coerceIn(0, 255) shl 24
-            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), pt)
 
             c.save()
             clip.reset(); clip.addRoundRect(box, rad, rad, Path.Direction.CW); c.clipPath(clip)
