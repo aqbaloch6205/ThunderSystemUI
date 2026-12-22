@@ -84,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v99"
+    private const val BUILD = "v100"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -1010,6 +1010,11 @@ object ThunderSkin {
             }
             p.style = Paint.Style.FILL
         }
+    }
+
+    private fun plateUnder(c: Canvas, r: RectF, st: Int, rad: Float, d: Float) {
+        if (st == QsStyles.LEAF || st == QsStyles.GEM) { c.save(); c.clipPath(QsStyles.pathOf(st, r)); ShadeGlass.under(c, r, rad, d); c.restore() }
+        else ShadeGlass.under(c, r, rad, d)
     }
 
     /** The glass shine over a tile plate. Neon and Candy have their own light; Leaf and Gem are clipped to their outline. */
@@ -2537,6 +2542,7 @@ object ThunderSkin {
                 val lit = t.state == 2
                 val acc = QsStyles.accent(t.spec)
                 QsStyles.onColor = TileColors.of(t.spec)
+                plateUnder(c, b, st, minOf(QsStyles.radiusFrac(st) * b.height(), b.height() / 2f), d)
                 QsStyles.drawPlate(c, b, st, lit, acc, d, pt)
                 pt.style = Paint.Style.FILL
                 val rad = minOf(QsStyles.radiusFrac(st) * b.width(), b.width() / 2f)
@@ -2565,6 +2571,7 @@ object ThunderSkin {
                     val lit = t.state == 2
                     val acc = QsStyles.accent(t.spec)
                     QsStyles.onColor = TileColors.of(t.spec)
+                    plateUnder(c, b, st, minOf(QsStyles.radiusFrac(st) * b.height(), b.height() / 2f), d)
                     QsStyles.drawPlate(c, b, st, lit, acc, d, pt)
                     pt.style = Paint.Style.FILL
                     plateGlass(c, b, st, minOf(QsStyles.radiusFrac(st) * b.height(), b.height() / 2f), d)
@@ -2719,6 +2726,7 @@ object ThunderSkin {
                 val ps = minOf(r.width() * 0.74f, r.height() - (if (titleOn) 22f else 4f) * d)
                 val top = if (titleOn) r.top else r.top + (r.height() - ps) / 2f
                 val pr = RectF(r.centerX() - ps / 2f, top, r.centerX() + ps / 2f, top + ps)
+                plateUnder(c, pr, st, minOf(QsStyles.radiusFrac(st) * pr.height(), pr.height() / 2f), d)
                 QsStyles.drawPlate(c, pr, st, on, accent, d, fill)
                 val rad = minOf(QsStyles.radiusFrac(st) * ps, ps / 2f)
                 plateGlass(c, pr, st, rad, d)
@@ -2790,8 +2798,10 @@ object ThunderSkin {
         /** v93: the icon plate of a wide / big tile. Candy, Gem and Leaf keep their own look there too. */
         private fun roundPlate(c: Canvas, cx: Float, cy: Float, size: Float, st: Int, on: Boolean, accent: Int, flatColor: Int) {
             if (st == QsStyles.CANDY || st == QsStyles.GEM || st == QsStyles.LEAF) {
-                QsStyles.drawPlate(c, RectF(cx - size / 2f, cy - size / 2f, cx + size / 2f, cy + size / 2f), st, on, accent, d, fill)
-            } else { fill.color = flatColor; c.drawCircle(cx, cy, size / 2f, fill) }
+                val pl = RectF(cx - size / 2f, cy - size / 2f, cx + size / 2f, cy + size / 2f)
+                plateUnder(c, pl, st, size / 2f, d)
+                QsStyles.drawPlate(c, pl, st, on, accent, d, fill)
+            } else { ShadeGlass.under(c, RectF(cx - size / 2f, cy - size / 2f, cx + size / 2f, cy + size / 2f), size / 2f, d); fill.color = flatColor; c.drawCircle(cx, cy, size / 2f, fill) }
         }
 
         private class Spring {
@@ -2864,6 +2874,7 @@ object ThunderSkin {
             fill.style = Paint.Style.FILL
             fill.color = if (ghost) 0x14FFFFFF else if (on) pal.glassOn else pal.glass
             val rad = minOf((if (w >= 2 || h >= 2) 26f else 22f) * d, r.height() / 2f, r.width() / 2f)
+            ShadeGlass.under(c, r, rad, d)
             c.drawRoundRect(r, rad, rad, fill)
             stroke.color = if (selected) 0xFFFFFFFF.toInt() else if (editing) 0x66FFFFFF else 0x33FFFFFF
             stroke.strokeWidth = if (selected) 2f * d else d
@@ -3185,7 +3196,7 @@ object ThunderSkin {
             val w = width.toFloat(); val h = height.toFloat()
             val r = h / 2f
             val tr = trackR()
-            if (flat) { fill.color = SliderArt.TRACK; rect.set(0f, 0f, tr, h); c.drawRoundRect(rect, r, r, fill) } else box.draw(c)
+            if (flat) { fill.color = SliderArt.TRACK; rect.set(0f, 0f, tr, h); ShadeGlass.under(c, rect, r, d); c.drawRoundRect(rect, r, r, fill) } else box.draw(c)
             val fw = r * 2f + (tr - r * 2f) * value
             c.save()
             rect.set(0f, 0f, tr, h); val clip = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
@@ -3455,6 +3466,7 @@ object ThunderSkin {
             pt.style = Paint.Style.FILL
             // same frosted tint as the media player card (pal.glass), not a dark slab
             pt.color = (pal.glass and 0x00FFFFFF) or (((pal.glass ushr 24) * f).toInt() shl 24)
+            if (f > 0.3f) ShadeGlass.under(c, box, rad, d)
             c.drawRoundRect(box, rad, rad, pt)
             if (f > 0.3f) GlassFx.draw(c, box, rad, d)
             // inset and shine start at 0: the first / last frame matches the real slider underneath pixel for pixel
@@ -3487,6 +3499,7 @@ object ThunderSkin {
                 QsStyles.onColor = 0
                 pt.color = if (on) pal.glassOn else 0x33FFFFFF
                 val kr = QsStyles.radiusFrac(QsCfg.style) * r.width()
+                plateUnder(c, r, QsCfg.style, kr, d)
                 if (QsCfg.style == QsStyles.LEAF || QsCfg.style == QsStyles.GEM) c.drawPath(QsStyles.pathOf(QsCfg.style, r), pt) else c.drawRoundRect(r, kr, kr, pt)
                 plateGlass(c, r, QsCfg.style, kr, d)
                 val col = 0xFFFFFFFF.toInt()
@@ -3509,6 +3522,7 @@ object ThunderSkin {
             val r = RectF(r0.left + r0.width() * 0.09f, r0.top, r0.right - r0.width() * 0.09f, r0.bottom)
             val rad = r.width() / 2f
             pt.style = Paint.Style.FILL; pt.color = SliderArt.TRACK
+            ShadeGlass.under(c, r, rad, d)
             c.drawRoundRect(r, rad, rad, pt)
             c.save()
             shape.reset(); shape.addRoundRect(r, rad, rad, Path.Direction.CW)
@@ -3616,17 +3630,17 @@ object ThunderSkin {
                 val r = 34f * d
                 // v97: with no blur behind (device without it) nothing frosts what is behind, so the sheet brings its own dense frosted base;
                 // with the real shade blur the tint stays light (lighter still with the liquid glass panel)
-                bg.color = if (!QsCfg.blurShown() && !ShadeGlass.ready) 0xDC262B36.toInt()
+                bg.color = if (!QsCfg.blurShown() && !ShadeGlass.hasPicture) 0xDC262B36.toInt()
                     else if (QsCfg.panelGlass) (pal.sheet and 0x00FFFFFF) or (((pal.sheet ushr 24) * (if (pal.night) 2 else 3) / 4) shl 24) else pal.sheet
                 path.reset(); rect.set(0f, -r, width.toFloat(), height.toFloat())
                 path.addRoundRect(rect, floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r), Path.Direction.CW)
                 ShadeGlass.host = this
-                if (ShadeGlass.backdrop(c, path)) bg.color = 0x5912161F
+                if (ShadeGlass.backdrop(c, path)) bg.color = if (ShadeGlass.enabled) 0x2612161F else pal.sheet
                 c.drawPath(path, bg)
                 line.shader = LinearGradient(0f, height - r, 0f, height.toFloat(), pal.strokeB, pal.strokeA, Shader.TileMode.CLAMP)
                 rect.set(d / 2, -r, width - d / 2, height - d / 2)
                 path.reset(); path.addRoundRect(rect, floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r), Path.Direction.CW)
-                c.drawPath(path, line)
+                if (!ShadeGlass.ready) c.drawPath(path, line)
                 handle.color = pal.sub
                 if (QsCfg.panelGlass && !ShadeGlass.ready) { rect.set(0f, -r, width.toFloat(), height.toFloat()); PanelGlass.draw(c, rect, r, d) }
                 rect.set(width / 2f - 18f * d, height - 14f * d, width / 2f + 18f * d, height - 10f * d)

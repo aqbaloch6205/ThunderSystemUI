@@ -21,8 +21,8 @@ import java.util.function.ObjIntConsumer
 object ShadeGlass {
     private const val TAG = "ThunderShadeGlass"
     private const val SCALE = 0.33f
-    private const val TILE_BLUR_DP = 9f
-    private const val SHEET_BLUR_DP = 22f
+    private const val TILE_BLUR_DP = 5f
+    private const val SHEET_BLUR_DP = 18f
 
     private val main = Handler(Looper.getMainLooper())
     private val worker by lazy { Handler(HandlerThread("ShadeGlass").apply { start() }.looper) }
@@ -38,9 +38,10 @@ object ShadeGlass {
 
     /** Follows the "Liquid glass panel" switch. Off = nothing is captured or drawn. */
     var enabled = false
-        set(v) { if (field != v) { field = v; if (!v) drop() } }
+        set(v) { field = v }
 
     val ready get() = enabled && tile != null
+    val hasPicture get() = sheet != null
 
     private val follow = ViewTreeObserver.OnPreDrawListener {
         for ((v, at) in hosts) {
@@ -53,7 +54,6 @@ object ShadeGlass {
 
     /** Call when the shade starts to open. */
     fun grab(skin: View) {
-        if (!enabled) return
         if (watched !== skin) { skin.viewTreeObserver.addOnPreDrawListener(follow); watched = skin }
         val gen = ++generation
         val d = skin.resources.displayMetrics.density
@@ -170,16 +170,22 @@ object ShadeGlass {
                 half luma = dot(c.rgb, half3(0.2126, 0.7152, 0.0722));
                 c.rgb = clamp(mix(half3(luma), c.rgb, 1.15), 0.0, 1.0);
                 // bright screens behind are pulled down more, so white icons and text stay readable
-                c.rgb *= 1.0 - mix(0.10, 0.42, smoothstep(0.35, 0.95, float(luma)));
+                c.rgb *= 1.0 - mix(0.04, 0.34, smoothstep(0.45, 0.95, float(luma)));
                 float light = clamp(dot(n, float2(-0.55, -0.835)), 0.0, 1.0);
-                float lit = smoothstep(-rimWidth, 0.0, d) * (0.18 + 0.5 * light) + bend * 0.12 * light;
-                c.rgb = clamp(c.rgb + half3(lit), 0.0, 1.0);
+                // clear glass edge: bright from both diagonal ends, tinted by the colour behind it
+                float back = clamp(dot(n, float2(0.55, 0.835)), 0.0, 1.0);
+                float lit = smoothstep(-rimWidth, 0.0, d) * (0.30 + 0.55 * light + 0.40 * back) + bend * 0.14 * (light + back);
+                half3 glow = mix(half3(1.0), clamp(c.rgb * 1.8, 0.0, 1.0), 0.35);
+                c.rgb = mix(c.rgb, glow, half(clamp(lit, 0.0, 1.0)));
                 return c;
             }
         """)
     }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val matrix = Matrix()
+    private val sheetPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.25f) })
+    }
 
     private fun source(bmp: Bitmap): BitmapShader? {
         val v = host ?: return null
@@ -201,8 +207,8 @@ object ShadeGlass {
             lens.setFloatUniform("origin", r.left, r.top)
             lens.setFloatUniform("size", r.width(), r.height())
             lens.setFloatUniform("radius", radius)
-            lens.setFloatUniform("edge", minOf(minOf(r.width(), r.height()) * 0.18f, 14f * d).coerceAtLeast(1f))
-            lens.setFloatUniform("rimWidth", 1.2f * d)
+            lens.setFloatUniform("edge", minOf(minOf(r.width(), r.height()) * 0.28f, 16f * d).coerceAtLeast(1f))
+            lens.setFloatUniform("rimWidth", 1.6f * d)
             paint.shader = lens
             c.drawRoundRect(r, radius, radius, paint)
             true
@@ -211,10 +217,10 @@ object ShadeGlass {
 
     /** The blurred screen behind the whole sheet. */
     fun backdrop(c: Canvas, path: Path): Boolean {
-        val bmp = sheet?.takeIf { enabled } ?: return false
+        val bmp = sheet ?: return false
         if (!c.isHardwareAccelerated) return false
-        paint.shader = source(bmp) ?: return false
-        c.drawPath(path, paint)
+        sheetPaint.shader = source(bmp) ?: return false
+        c.drawPath(path, sheetPaint)
         return true
     }
 }
