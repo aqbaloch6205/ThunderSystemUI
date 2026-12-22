@@ -301,3 +301,7 @@ Expanded player: lighter card tint again (as v133), spring open / damped close w
 ## v137
 
 Progress glides every frame (card) / ~30 fps (tile), no steps back on late player reports, holds the new spot after a seek. Not compiled locally.
+
+## v138
+
+Landscape shade: eight column grid with smaller cells, centred; sheet covers the cutout strip. Not compiled locally.

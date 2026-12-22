@@ -1899,7 +1899,7 @@ object ThunderSkin {
     /** Which cells fit where: first fit, row by row, on a 4 column grid (like the OEM control centres). */
     private class P(val cell: Cell, val col: Int, val row: Int)
 
-    private fun place(list: List<Cell>, pageRows: Int = 0): ArrayList<P> {
+    private fun place(list: List<Cell>, pageRows: Int = 0, cols: Int = 4): ArrayList<P> {
         val occ = ArrayList<BooleanArray>()
         val out = ArrayList<P>()
         for (cell in list) {
@@ -1910,8 +1910,8 @@ object ThunderSkin {
             while (!done) {
                 // paged: a tile never straddles two pages
                 if (pageRows > 0 && (r % pageRows) + h > pageRows) r = (r / pageRows + 1) * pageRows
-                while (occ.size < r + h) occ.add(BooleanArray(4))
-                for (col in 0..(4 - w)) {
+                while (occ.size < r + h) occ.add(BooleanArray(cols))
+                for (col in 0..(cols - w)) {
                     var ok = true
                     loop@ for (yy in r until r + h) for (xx in col until col + w) if (occ[yy][xx]) { ok = false; break@loop }
                     if (ok) {
@@ -2009,7 +2009,10 @@ object ThunderSkin {
                 if (active) { cells = Layout.load(context, v); Media.refresh(context); rebuild() }
                 requestLayout(); invalidate()
             }
-        private val pageRows get() = if (split && resources.displayMetrics.heightPixels / d >= 840f) 4 else 3
+        /** Landscape: eight columns of smaller cells instead of four huge ones. */
+        private val land get() = resources.displayMetrics.let { it.widthPixels > it.heightPixels }
+        private val cols get() = if (land) 8 else 4
+        private val pageRows get() = if (land) 2 else if (split && resources.displayMetrics.heightPixels / d >= 840f) 4 else 3
         private var pages = 1
         private var pageX = 0f
         private var pageNo = 0
@@ -2238,7 +2241,12 @@ object ThunderSkin {
             padX = if (styled) 14f * d else 0f
             gap = if (split) 12f * d else baseGap
             padY = if (styled) 14f * d else 0f
-            cellS = (w - 2f * padX - 3 * gap) / 4f
+            cellS = (w - 2f * padX - (cols - 1) * gap) / cols
+            if (land) {
+                // small enough that three rows fit the short screen; the grid is centred in what is left
+                cellS = minOf(cellS, maxOf(60f * d, resources.displayMetrics.heightPixels * 0.19f))
+                padX = (w - cols * cellS - (cols - 1) * gap) / 2f
+            }
             head.clear(); headRects.clear(); headH = 0f
             if (plated) {
                 plateS = cellS * 0.74f
@@ -2253,7 +2261,7 @@ object ThunderSkin {
                     for (i in head.indices) { val l = i * (tw + gap); headRects.add(RectF(l, 0f, l + tw, th)) }
                     headH = th + 10f * d
                 }
-                placed = place(body, pageRows)
+                placed = place(body, pageRows, cols)
                 rects.clear()
                 var maxRow = 0
                 var maxPage = 0
@@ -2281,7 +2289,7 @@ object ThunderSkin {
                 return
             }
             pages = 1; pageX = 0f; pageNo = 0
-            placed = place(vis)
+            placed = place(vis, 0, cols)
             rects.clear()
             // plate style editor: a line of help text above the first card
             val topOff = if (styled) 30f * d else 0f
@@ -2308,11 +2316,11 @@ object ThunderSkin {
                 } else trayTop0 = gridEnd + 18f * d + 26f * d
                 trayTop = trayTop0
                 for (i in tray.indices) {
-                    val l = padX + (i % 4) * (cellS + gap)
-                    val t = trayTop + (i / 4) * (cellS + gap)
+                    val l = padX + (i % cols) * (cellS + gap)
+                    val t = trayTop + (i / cols) * (cellS + gap)
                     trayRects.add(RectF(l, t, l + cellS, t + cellS))
                 }
-                val trayRows = (tray.size + 3) / 4
+                val trayRows = (tray.size + cols - 1) / cols
                 val trayEnd = trayTop + (if (trayRows == 0) 0f else trayRows * cellS + (trayRows - 1) * gap)
                 if (styled) {
                     card2Bottom = maxOf(trayEnd + padY, card2Top + 56f * d)
@@ -4353,17 +4361,23 @@ object ThunderSkin {
             override fun onDraw(c: Canvas) {
                 ShadeGlass.host = this
                 val r = 34f * d
+                // landscape: the stock panel stops short of the camera cutout, the sheet goes on to the screen edges
+                val at = IntArray(2); getLocationOnScreen(at)
+                val screen = resources.displayMetrics.widthPixels
+                val wide = screen > resources.displayMetrics.heightPixels
+                val gapL = if (wide) maxOf(0, at[0]).toFloat() else 0f
+                val gapR = if (wide) maxOf(0, screen - at[0] - width).toFloat() else 0f
                 // v97: with no blur behind (device without it) nothing frosts what is behind, so the sheet brings its own dense frosted base;
                 // with the real shade blur the tint stays light (lighter still with the liquid glass panel)
                 bg.color = if (!QsCfg.blurShown() && !ShadeGlass.hasPicture) 0xDC262B36.toInt()
                     else if (QsCfg.panelGlass) (pal.sheet and 0x00FFFFFF) or (((pal.sheet ushr 24) * (if (pal.night) 2 else 3) / 4) shl 24) else pal.sheet
-                path.reset(); rect.set(0f, -r, width.toFloat(), height.toFloat())
+                path.reset(); rect.set(-gapL, -r, width + gapR, height.toFloat())
                 path.addRoundRect(rect, floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r), Path.Direction.CW)
                 ShadeGlass.host = this
                 if (ShadeGlass.backdrop(c, path)) bg.color = if (ShadeGlass.enabled) 0x2612161F else pal.sheet
                 c.drawPath(path, bg)
                 line.shader = LinearGradient(0f, height - r, 0f, height.toFloat(), pal.strokeB, pal.strokeA, Shader.TileMode.CLAMP)
-                rect.set(d / 2, -r, width - d / 2, height - d / 2)
+                rect.set(d / 2 - gapL, -r, width + gapR - d / 2, height - d / 2)
                 path.reset(); path.addRoundRect(rect, floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r), Path.Direction.CW)
                 if (!ShadeGlass.ready) c.drawPath(path, line)
                 handle.color = pal.sub
@@ -4402,6 +4416,7 @@ object ThunderSkin {
             translationZ = 2000f
             outlineProvider = null
             sheet.setWillNotDraw(false)
+            clipChildren = false
             addView(sheet, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             val sbId = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
             val sb = if (sbId > 0) ctx.resources.getDimensionPixelSize(sbId) else (28 * d).toInt()
@@ -4519,6 +4534,9 @@ object ThunderSkin {
             QsCfg.read(context)
             Live.add(context, liveRedraw)
             Live.addLevel(levelRedraw)
+            // let the sheet's landscape bleed show past the stock panel
+            var p = parent
+            while (p is ViewGroup) { p.clipChildren = false; p.clipToPadding = false; p = p.parent }
             Live.setShown(visibility == View.VISIBLE)
             grid.setActive(visibility == View.VISIBLE)
         }
