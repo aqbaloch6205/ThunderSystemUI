@@ -84,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v102"
+    private const val BUILD = "v103"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -1292,6 +1292,60 @@ object ThunderSkin {
         var playing = false
         private var ctl: MediaController? = null
         val controller get() = ctl
+        /** The card colour, taken from the bottom of the cover and darkened so white text reads on it. */
+        var base = 0xFF1C1D21.toInt()
+        private var icon: Drawable? = null
+        private var iconPkg: String? = null
+        private val actionIcons = HashMap<String, Drawable?>()
+
+        private fun baseOf(b: Bitmap?): Int = try {
+            if (b == null) 0xFF1C1D21.toInt() else {
+                val soft = if (b.config == Bitmap.Config.HARDWARE) b.copy(Bitmap.Config.ARGB_8888, false) else b
+                val px = Bitmap.createScaledBitmap(soft, 4, 4, true)
+                var r = 0; var g = 0; var bl = 0
+                for (x in 0..3) for (y in 2..3) { val p = px.getPixel(x, y); r += (p shr 16) and 255; g += (p shr 8) and 255; bl += p and 255 }
+                val hsv = FloatArray(3)
+                android.graphics.Color.RGBToHSV(r / 8, g / 8, bl / 8, hsv)
+                hsv[1] = minOf(hsv[1], 0.55f); hsv[2] = minOf(hsv[2], 0.22f)
+                android.graphics.Color.HSVToColor(hsv)
+            }
+        } catch (_: Throwable) { 0xFF1C1D21.toInt() }
+
+        fun appIcon(c: Context): Drawable? {
+            val pkg = ctl?.packageName ?: return null
+            if (pkg != iconPkg) { iconPkg = pkg; icon = try { c.packageManager.getApplicationIcon(pkg) } catch (_: Throwable) { null } }
+            return icon
+        }
+        fun duration() = ctl?.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+        fun position(): Long {
+            val st = ctl?.playbackState ?: return 0L
+            val moved = if (st.state == PlaybackState.STATE_PLAYING) ((android.os.SystemClock.elapsedRealtime() - st.lastPositionUpdateTime) * st.playbackSpeed).toLong() else 0L
+            return maxOf(0L, st.position + moved)
+        }
+        fun progress(): Float { val len = duration(); return if (len > 0) (position().toFloat() / len).coerceIn(0f, 1f) else 0f }
+
+        /** The player's own extra buttons (like, shuffle): only what the app publishes in its session. */
+        fun action(vararg words: String): PlaybackState.CustomAction? = ctl?.playbackState?.customActions?.firstOrNull { a ->
+            val id = (a.action + " " + a.name).lowercase(Locale.US)
+            words.any { id.contains(it) }
+        }
+        fun actionIcon(c: Context, a: PlaybackState.CustomAction): Drawable? {
+            val pkg = ctl?.packageName ?: return null
+            return actionIcons.getOrPut("$pkg/${a.icon}") {
+                try { c.packageManager.getResourcesForApplication(pkg).getDrawable(a.icon, null)?.mutate() } catch (_: Throwable) { null }
+            }
+        }
+        fun send(a: PlaybackState.CustomAction) {
+            try { ctl?.transportControls?.sendCustomAction(a, a.extras) } catch (t: Throwable) { Log.w(TAG, "custom action failed", t) }
+        }
+        /** The system "Media output" sheet (speaker / headphones picker). */
+        fun output(c: Context) {
+            try {
+                val pkg = ctl?.packageName ?: return
+                c.sendBroadcast(Intent("com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG").setPackage("com.android.systemui")
+                    .putExtra("package_name", pkg).putExtra("key_media_session_token", ctl?.sessionToken))
+            } catch (t: Throwable) { Log.w(TAG, "media output failed", t) }
+        }
 
         private var token: Any? = null
         private val main = Handler(Looper.getMainLooper())
@@ -1305,7 +1359,8 @@ object ThunderSkin {
             title = m?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: ""
             artist = m?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: ""
             val b = m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-            art = if (b != null && b.width > 256) Bitmap.createScaledBitmap(b, 256, maxOf(1, b.height * 256 / b.width), true) else b
+            art = if (b != null && b.width > 720) Bitmap.createScaledBitmap(b, 720, maxOf(1, b.height * 720 / b.width), true) else b
+            base = baseOf(art)
         }
 
         /** Cheap to call every second: metadata (and the art bitmap) is read only when the session changes, later updates come by callback. */
@@ -2361,6 +2416,7 @@ object ThunderSkin {
             val box = if (plated && p.cell.h == 1) RectF(r.left, r.top, r.right, r.top + plateS) else r
             val x = downX + (if (plated) pageX else 0f)
             val y = downY + scroll
+            if (p.cell.w >= 2 && box.height() > 100f * d && Math.hypot((x - (box.right - 30f * d)).toDouble(), (y - (box.top + 30f * d)).toDouble()) < 24f * d) { Media.output(context); return }
             val hit = mediaButtons(box, p.cell.w, p.cell.h).indexOfFirst { Math.hypot((x - it.first).toDouble(), (y - it.second).toDouble()) < 26f * d }
             if (hit >= 0) Media.press(context, hit) else Media.open(context)
         }
@@ -2373,6 +2429,19 @@ object ThunderSkin {
             pt.color = pal.glass
             ShadeGlass.under(c, r, rad, d)
             c.drawRoundRect(r, rad, rad, pt)
+            // the cover fills the tile, dimmed towards the bottom so the text and buttons stay clear
+            val cover = Media.art
+            if (cover != null && w >= 2) {
+                c.save(); c.clipPath(Path().apply { addRoundRect(r, rad, rad, Path.Direction.CW) })
+                val k = maxOf(r.width() / cover.width, r.height() / cover.height)
+                val dst = RectF(r.centerX() - cover.width * k / 2f, r.centerY() - cover.height * k / 2f, r.centerX() + cover.width * k / 2f, r.centerY() + cover.height * k / 2f)
+                pt.color = -1; pt.alpha = 120
+                c.drawBitmap(cover, null, dst, pt)
+                pt.color = -1
+                pt.shader = LinearGradient(0f, r.top, 0f, r.bottom, Media.base and 0x00FFFFFF or (0x40 shl 24), Media.base and 0x00FFFFFF or (0xCC shl 24), Shader.TileMode.CLAMP)
+                c.drawRect(r, pt); pt.shader = null
+                c.restore()
+            }
             GlassFx.draw(c, r, rad, d)
             pt.style = Paint.Style.STROKE
             pt.strokeWidth = if (selected) 2f * d else d
@@ -2391,7 +2460,7 @@ object ThunderSkin {
             val tall = r.height() > 100f * d
             val showInfo = tall || w >= 4
             if (showInfo) {
-                val s = if (tall) (if (w >= 4) 72f * d else 46f * d) else r.height() - 16f * d
+                val s = if (tall) (if (w >= 4) 72f * d else 42f * d) else r.height() - 16f * d
                 val left = r.left + (if (tall) 14f else 8f) * d
                 val top = r.top + (if (tall) 14f * d else 8f * d)
                 val box = RectF(left, top, left + s, top + s)
@@ -2413,11 +2482,27 @@ object ThunderSkin {
                 val beside = !tall || w >= 4
                 val tx = if (beside) box.right + 10f * d else left
                 val ty = if (beside) box.centerY() - 3f * d else box.bottom + 24f * d
-                val maxW = (if (!tall) r.right - r.width() * 0.45f else r.right - 12f * d) - tx
+                val maxW = (if (!tall) r.right - r.width() * 0.45f else r.right - (if (beside) 52f else 12f) * d) - tx
                 pt.color = white; pt.textSize = 14f * sp; pt.typeface = face(true)
                 c.drawText(ellipsize(Media.title.ifEmpty { "Not playing" }, pt, maxW), tx, ty, pt)
                 pt.color = pal.onSub; pt.textSize = 12f * sp; pt.typeface = face(false)
                 c.drawText(ellipsize(Media.artist.ifEmpty { "Media" }, pt, maxW), tx, ty + 17f * d, pt)
+                Media.appIcon(context)?.let {
+                    val a = (s * 0.38f).toInt(); val ix = (box.right - a * 0.75f).toInt(); val iy = (box.bottom - a * 0.75f).toInt()
+                    it.setBounds(ix, iy, ix + a, iy + a); it.draw(c)
+                }
+            }
+            if (tall) {
+                // output picker, top right
+                val ox = r.right - 30f * d; val oy = r.top + 30f * d
+                pt.color = 0x33FFFFFF; c.drawCircle(ox, oy, 16f * d, pt)
+                speaker(c, ox - 2f * d, oy, 7f * d, white, 2, pt)
+                if (Media.duration() > 0) {
+                    val l = r.left + 18f * d; val rt = r.right - 18f * d; val py = r.bottom - 52f * d
+                    pt.color = 0x40FFFFFF; c.drawRoundRect(l, py, rt, py + 3f * d, 2f * d, 2f * d, pt)
+                    pt.color = white; c.drawRoundRect(l, py, l + (rt - l) * Media.progress(), py + 3f * d, 2f * d, 2f * d, pt)
+                    if (Media.playing) postInvalidateDelayed(1000L)
+                }
             }
 
             val u = 8f * d
@@ -3604,23 +3689,39 @@ object ThunderSkin {
         }
     }
 
-    /** v102: long press on the media tile: a large glass player that grows out of the tile. Tap outside to close. */
-    private class MediaPanel(ctx: Context, private val pal: Pal, private val from: RectF, private val behind: (Float) -> Unit) : View(ctx) {
+    /** A speaker with [waves] sound arcs. */
+    private fun speaker(c: Canvas, cx: Float, cy: Float, u: Float, color: Int, waves: Int, p: Paint) {
+        p.style = Paint.Style.FILL; p.color = color
+        val path = Path()
+        path.moveTo(cx - u, cy - u * 0.4f); path.lineTo(cx - u * 0.45f, cy - u * 0.4f); path.lineTo(cx + u * 0.15f, cy - u)
+        path.lineTo(cx + u * 0.15f, cy + u); path.lineTo(cx - u * 0.45f, cy + u * 0.4f); path.lineTo(cx - u, cy + u * 0.4f); path.close()
+        c.drawPath(path, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = u * 0.2f; p.strokeCap = Paint.Cap.ROUND
+        for (i in 1..waves) { val rr = u * 0.45f * i; c.drawArc(cx + u * 0.15f - rr, cy - rr, cx + u * 0.15f + rr, cy + rr, -42f, 84f, false, p) }
+        p.style = Paint.Style.FILL
+    }
+
+    /** v103: long press on the media tile: cover art card with seek, like, shuffle, volume and output. Tap outside to close. */
+    private class MediaPanel(ctx: Context, private val from: RectF, private val behind: (Float) -> Unit) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
         private val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         private val pt = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val card = RectF()
         private val box = RectF()
-        private val art = RectF()
         private val seek = RectF()
         private val vol = RectF()
-        private val keys = Array(3) { RectF() }
+        private val chip = RectF()
+        private val keys = Array(5) { RectF() } // like, previous, play, next, shuffle
         private val clip = Path()
+        private var side = 0f
+        private var titleY = 0f
         private var t = 0f
         private var closing = false
         private var anim: android.animation.ValueAnimator? = null
         private var drag = 0 // 1 seek, 2 volume
         private var seekTo = 0f
+        private var shownTitle = ""
+        private var titleAt = 0L
         private val tick = object : Runnable {
             override fun run() { Media.refresh(context); invalidate(); postDelayed(this, 500L) }
         }
@@ -3649,102 +3750,147 @@ object ThunderSkin {
         }
 
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-            val cw = minOf(w - 40f * d, 360f * d)
-            val ch = minOf(h - 40f * d, 470f * d)
+            val cw = minOf(w - 48f * d, 360f * d)
+            val below = 270f * d
+            side = minOf(cw, h - 40f * d - below).coerceAtLeast(96f * d)
+            val ch = side + below
             card.set((w - cw) / 2f, (h - ch) / 2f, (w + cw) / 2f, (h + ch) / 2f)
-            // the art takes the room the text and controls leave
-            val side = minOf(cw - 48f * d, ch - 270f * d).coerceAtLeast(64f * d)
-            art.set(card.centerX() - side / 2f, card.top + 24f * d, card.centerX() + side / 2f, card.top + 24f * d + side)
-            val l = card.left + 28f * d; val r = card.right - 28f * d
-            seek.set(l, art.bottom + 76f * d, r, art.bottom + 82f * d)
-            val ky = seek.bottom + 62f * d
-            for (i in 0..2) { val cx = card.centerX() + (i - 1) * 84f * d; keys[i].set(cx - 30f * d, ky - 30f * d, cx + 30f * d, ky + 30f * d) }
-            vol.set(l, card.bottom - 52f * d, r, card.bottom - 24f * d)
+            titleY = card.top + side - 12f * d
+            val l = card.left + 22f * d; val r = card.right - 22f * d
+            seek.set(l, titleY + 52f * d, r, titleY + 57f * d)
+            val ky = titleY + 128f * d
+            val step = (r - l) / 4.6f
+            for (i in 0..4) { val cx = card.centerX() + (i - 2) * step; val k = if (i == 2) 29f * d else 22f * d; keys[i].set(cx - k, ky - k, cx + k, ky + k) }
+            vol.set(l + 30f * d, titleY + 190f * d, r - 30f * d, titleY + 195f * d)
+            chip.set(card.centerX() - 66f * d, titleY + 222f * d, card.centerX() + 66f * d, titleY + 260f * d)
         }
 
-        private fun duration() = Media.controller?.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
-        private fun position(): Long {
-            val s = Media.controller?.playbackState ?: return 0L
-            val moved = if (s.state == PlaybackState.STATE_PLAYING) ((android.os.SystemClock.elapsedRealtime() - s.lastPositionUpdateTime) * s.playbackSpeed).toLong() else 0L
-            return maxOf(0L, s.position + moved)
-        }
-        private fun time(ms: Long) = String.format(Locale.US, "%d:%02d", ms / 60000, ms / 1000 % 60)
+        private fun time(ms: Long) = String.format(Locale.US, "%02d:%02d", ms / 60000, ms / 1000 % 60)
         private fun volume() = am.getStreamVolume(3).toFloat() / maxOf(1, am.getStreamMaxVolume(3))
+        private fun like() = Media.action("like", "thumb", "favorite", "favourite", "heart", "collection")
+        private fun shuffle() = Media.action("shuffle")
 
-        private fun glass(c: Canvas, r: RectF, rad: Float, tint: Int) {
-            ShadeGlass.under(c, r, rad, d)
-            pt.style = Paint.Style.FILL; pt.color = tint
-            c.drawRoundRect(r, rad, rad, pt)
+        private fun bar(c: Canvas, r: RectF, f: Float) {
+            val h = r.height() / 2f
+            pt.color = 0x33FFFFFF; c.drawRoundRect(r, h, h, pt)
+            pt.color = -1; c.drawRoundRect(r.left, r.top, r.left + r.width() * f, r.bottom, h, h, pt)
         }
 
         override fun onDraw(c: Canvas) {
-            ShadeGlass.host = this
             val at = IntArray(2); getLocationOnScreen(at)
             val src = RectF(from).apply { offset(-at[0].toFloat(), -at[1].toFloat()) }
             box.set(src.left + (card.left - src.left) * t, src.top + (card.top - src.top) * t,
                 src.right + (card.right - src.right) * t, src.bottom + (card.bottom - src.bottom) * t)
-            val rad = 36f * d
-            glass(c, box, rad, pal.glass)
-            GlassFx.draw(c, box, rad, d)
+            val rad = 48f * d
+            val base = Media.base
+            val clear = base and 0x00FFFFFF
+            // the shade behind goes almost black
+            pt.style = Paint.Style.FILL; pt.color = (0xB0 * t).toInt().coerceIn(0, 255) shl 24
+            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), pt)
+
+            c.save()
+            clip.reset(); clip.addRoundRect(box, rad, rad, Path.Direction.CW); c.clipPath(clip)
+            pt.color = base; c.drawRect(box, pt)
+            val artH = side * box.width() / card.width()
+            val cover = Media.art
+            if (cover != null) {
+                c.save(); c.clipRect(box.left, box.top, box.right, box.top + artH)
+                val k = maxOf(box.width() / cover.width, artH / cover.height)
+                pt.color = -1
+                c.drawBitmap(cover, null, RectF(box.centerX() - cover.width * k / 2f, box.top + artH / 2f - cover.height * k / 2f,
+                    box.centerX() + cover.width * k / 2f, box.top + artH / 2f + cover.height * k / 2f), pt)
+                c.restore()
+                pt.shader = LinearGradient(0f, box.top + artH * 0.62f, 0f, box.top + artH, clear, base, Shader.TileMode.CLAMP)
+                c.drawRect(box.left, box.top + artH * 0.62f, box.right, box.top + artH + 1f, pt)
+                pt.shader = null
+            } else {
+                speaker(c, box.centerX(), box.top + artH / 2f, artH * 0.14f, 0x80FFFFFF.toInt(), 3, pt)
+            }
+            c.restore()
+            // glass rim
+            pt.style = Paint.Style.STROKE; pt.strokeWidth = 1.4f * d; pt.color = -1
+            pt.shader = LinearGradient(box.left, box.top, box.right, box.bottom, intArrayOf(0x73FFFFFF, 0x14FFFFFF, 0x59B7CCFF), null, Shader.TileMode.CLAMP)
+            c.drawRoundRect(box, rad, rad, pt)
+            pt.shader = null; pt.style = Paint.Style.FILL
+
             val a = ((t - 0.5f) / 0.5f).coerceIn(0f, 1f)
             if (a <= 0f) return
             val save = c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * a).toInt())
 
-            val cover = Media.art
-            clip.reset(); clip.addRoundRect(art, 24f * d, 24f * d, Path.Direction.CW)
-            if (cover != null) {
-                c.save(); c.clipPath(clip)
-                val k = maxOf(art.width() / cover.width, art.height() / cover.height)
-                c.translate(art.centerX() - cover.width * k / 2f, art.centerY() - cover.height * k / 2f); c.scale(k, k)
-                pt.color = -1
-                c.drawBitmap(cover, 0f, 0f, pt)
-                c.restore()
-            } else {
-                pt.style = Paint.Style.FILL; pt.color = 0x26FFFFFF; c.drawPath(clip, pt)
-                pt.color = pal.onGlass; pt.textAlign = Paint.Align.CENTER; pt.textSize = art.width() * 0.35f
-                c.drawText("\u266A", art.centerX(), art.centerY() + pt.textSize * 0.35f, pt)
+            Media.appIcon(context)?.let {
+                val s = (34f * d).toInt(); val x = (card.right - 52f * d).toInt(); val y = (card.top + 18f * d).toInt()
+                it.setBounds(x, y, x + s, y + s); it.draw(c)
             }
+            title(c)
+            pt.textAlign = Paint.Align.CENTER; pt.color = 0x99FFFFFF.toInt(); pt.typeface = face(false); pt.textSize = 16f * d
+            c.drawText(ellipsize(Media.artist.ifEmpty { "Media" }, pt, card.width() - 48f * d), card.centerX(), titleY + 26f * d, pt)
 
-            pt.style = Paint.Style.FILL; pt.textAlign = Paint.Align.CENTER
-            pt.color = pal.onGlass; pt.typeface = face(true); pt.textSize = 19f * d
-            c.drawText(ellipsize(Media.title.ifEmpty { "Not playing" }, pt, card.width() - 40f * d), card.centerX(), art.bottom + 34f * d, pt)
-            pt.color = pal.onSub; pt.typeface = face(false); pt.textSize = 13f * d
-            c.drawText(ellipsize(Media.artist.ifEmpty { "Media" }, pt, card.width() - 40f * d), card.centerX(), art.bottom + 56f * d, pt)
-
-            val len = duration()
-            val f = if (drag == 1) seekTo else if (len > 0) (position().toFloat() / len).coerceIn(0f, 1f) else 0f
-            pt.color = 0x40FFFFFF; c.drawRoundRect(seek, 3f * d, 3f * d, pt)
-            pt.color = -1; c.drawRoundRect(seek.left, seek.top, seek.left + seek.width() * f, seek.bottom, 3f * d, 3f * d, pt)
-            c.drawCircle(seek.left + seek.width() * f, seek.centerY(), 7f * d, pt)
-            pt.color = pal.onSub; pt.textSize = 11f * d
-            pt.textAlign = Paint.Align.LEFT; c.drawText(time(if (len > 0) (f * len).toLong() else 0L), seek.left, seek.bottom + 18f * d, pt)
-            pt.textAlign = Paint.Align.RIGHT; c.drawText(time(len), seek.right, seek.bottom + 18f * d, pt)
-
-            for (i in 0..2) {
-                val k = keys[i]
-                glass(c, k, k.width() / 2f, 0x26FFFFFF)
-                icon(c, i, k.centerX(), k.centerY())
+            val len = Media.duration()
+            val f = if (drag == 1) seekTo else Media.progress()
+            bar(c, seek, f)
+            if (f > 0.01f) {
+                val px = seek.left + seek.width() * f
+                pt.shader = android.graphics.RadialGradient(px, seek.centerY(), 26f * d, 0x66BFD8FF, 0x00BFD8FF, Shader.TileMode.CLAMP)
+                pt.color = -1; c.drawCircle(px, seek.centerY(), 26f * d, pt); pt.shader = null
             }
+            pt.color = 0x73FFFFFF; pt.textSize = 12f * d
+            pt.textAlign = Paint.Align.LEFT; c.drawText(time(if (len > 0) (f * len).toLong() else 0L), seek.left, seek.bottom + 22f * d, pt)
+            pt.textAlign = Paint.Align.RIGHT; c.drawText(time(len), seek.right, seek.bottom + 22f * d, pt)
 
-            glass(c, vol, vol.height() / 2f, 0x26FFFFFF)
-            c.save()
-            clip.reset(); clip.addRoundRect(vol, vol.height() / 2f, vol.height() / 2f, Path.Direction.CW); c.clipPath(clip)
-            pt.color = 0xD9FFFFFF.toInt(); c.drawRect(vol.left, vol.top, vol.left + vol.width() * volume(), vol.bottom, pt)
-            c.restore()
+            pt.color = 0x1FFFFFFF; c.drawCircle(keys[2].centerX(), keys[2].centerY(), keys[2].width() / 2f, pt)
+            for (i in 1..3) icon(c, i, keys[i].centerX(), keys[i].centerY())
+            custom(c, keys[0], like())
+            custom(c, keys[4], shuffle())
+
+            speaker(c, vol.left - 24f * d, vol.centerY(), 9f * d, 0x80FFFFFF.toInt(), 1, pt)
+            bar(c, vol, volume())
+            speaker(c, vol.right + 20f * d, vol.centerY(), 9f * d, 0x80FFFFFF.toInt(), 3, pt)
+
+            pt.color = 0x26FFFFFF; c.drawRoundRect(chip, chip.height() / 2f, chip.height() / 2f, pt)
+            speaker(c, chip.left + 22f * d, chip.centerY(), 7f * d, -1, 2, pt)
+            pt.color = -1; pt.textAlign = Paint.Align.LEFT; pt.textSize = 13f * d; pt.typeface = face(true)
+            c.drawText("Media output", chip.left + 38f * d, chip.centerY() + 4.5f * d, pt)
             c.restoreToCount(save)
         }
 
+        /** A long title scrolls (marquee), a short one is centred. */
+        private fun title(c: Canvas) {
+            val text = Media.title.ifEmpty { "Not playing" }
+            val now = android.os.SystemClock.uptimeMillis()
+            if (text != shownTitle) { shownTitle = text; titleAt = now }
+            pt.color = -1; pt.typeface = face(true); pt.textSize = 25f * d
+            val room = card.width() - 48f * d
+            val w = pt.measureText(text)
+            if (w <= room) { pt.textAlign = Paint.Align.CENTER; c.drawText(text, card.centerX(), titleY, pt); return }
+            val run = w + 48f * d
+            val off = maxOf(0L, now - titleAt - 1500L) * 0.04f * d % run
+            pt.textAlign = Paint.Align.LEFT
+            c.save(); c.clipRect(card.left + 24f * d, titleY - 32f * d, card.right - 24f * d, titleY + 10f * d)
+            c.drawText(text, card.left + 24f * d - off, titleY, pt)
+            c.drawText(text, card.left + 24f * d - off + run, titleY, pt)
+            c.restore()
+            postInvalidateOnAnimation()
+        }
+
+        private fun custom(c: Canvas, r: RectF, a: PlaybackState.CustomAction?) {
+            val dr = a?.let { Media.actionIcon(context, it) } ?: return
+            val s = 13f * d
+            dr.setTint(-1)
+            dr.setBounds((r.centerX() - s).toInt(), (r.centerY() - s).toInt(), (r.centerX() + s).toInt(), (r.centerY() + s).toInt())
+            dr.draw(c)
+        }
+
         private fun icon(c: Canvas, i: Int, x: Float, y: Float) {
-            pt.style = Paint.Style.FILL; pt.color = pal.onGlass
-            val u = 10f * d
+            pt.style = Paint.Style.FILL; pt.color = -1
+            val u = 11f * d
             fun tri(px: Float, dir: Float) {
                 clip.reset(); clip.moveTo(px - dir * u * 0.6f, y - u * 0.8f); clip.lineTo(px + dir * u * 0.7f, y); clip.lineTo(px - dir * u * 0.6f, y + u * 0.8f); clip.close()
                 c.drawPath(clip, pt)
             }
             when {
-                i == 0 -> { tri(x + 2f * d, -1f); c.drawRect(x - u * 0.9f, y - u * 0.8f, x - u * 0.6f, y + u * 0.8f, pt) }
-                i == 2 -> { tri(x - 2f * d, 1f); c.drawRect(x + u * 0.6f, y - u * 0.8f, x + u * 0.9f, y + u * 0.8f, pt) }
-                Media.playing -> { c.drawRect(x - u * 0.6f, y - u * 0.8f, x - u * 0.2f, y + u * 0.8f, pt); c.drawRect(x + u * 0.2f, y - u * 0.8f, x + u * 0.6f, y + u * 0.8f, pt) }
+                i == 1 -> { tri(x + 2f * d, -1f); c.drawRect(x - u * 0.9f, y - u * 0.8f, x - u * 0.6f, y + u * 0.8f, pt) }
+                i == 3 -> { tri(x - 2f * d, 1f); c.drawRect(x + u * 0.6f, y - u * 0.8f, x + u * 0.9f, y + u * 0.8f, pt) }
+                Media.playing -> { c.drawRect(x - u * 0.7f, y - u, x - u * 0.2f, y + u, pt); c.drawRect(x + u * 0.2f, y - u, x + u * 0.7f, y + u, pt) }
                 else -> tri(x + d, 1f)
             }
         }
@@ -3757,23 +3903,32 @@ object ThunderSkin {
             invalidate()
         }
 
+        private fun near(r: RectF, x: Float, y: Float) = x >= r.left - 12f * d && x <= r.right + 12f * d && y >= r.top - 18f * d && y <= r.bottom + 18f * d
+
         override fun onTouchEvent(e: MotionEvent): Boolean {
             if (closing) return true
             val x = e.x; val y = e.y
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     parent?.requestDisallowInterceptTouchEvent(true)
-                    drag = if (duration() > 0 && x in seek.left - 12f * d..seek.right + 12f * d && y in seek.top - 18f * d..seek.bottom + 18f * d) 1
-                        else if (vol.contains(x, y)) 2 else 0
+                    drag = if (Media.duration() > 0 && near(seek, x, y)) 1 else if (near(vol, x, y)) 2 else 0
                     if (drag != 0) slide(x)
                 }
                 MotionEvent.ACTION_MOVE -> if (drag != 0) slide(x)
                 MotionEvent.ACTION_UP -> {
-                    if (drag == 1) try { Media.controller?.transportControls?.seekTo((seekTo * duration()).toLong()) } catch (t: Throwable) { Log.w(TAG, "seek failed", t) }
+                    if (drag == 1) try { Media.controller?.transportControls?.seekTo((seekTo * Media.duration()).toLong()) } catch (t: Throwable) { Log.w(TAG, "seek failed", t) }
                     else if (drag == 0) {
                         val k = keys.indexOfFirst { it.contains(x, y) }
-                        if (k >= 0) { Media.press(context, k); performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); postDelayed({ invalidate() }, 150L) }
-                        else if (art.contains(x, y)) Media.open(context)
+                        if (k >= 0) {
+                            when (k) {
+                                0 -> like()?.let { Media.send(it) }
+                                4 -> shuffle()?.let { Media.send(it) }
+                                else -> Media.press(context, k - 1)
+                            }
+                            performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                            for (ms in longArrayOf(150L, 600L)) postDelayed({ Media.refresh(context); invalidate() }, ms)
+                        } else if (chip.contains(x, y)) Media.output(context)
+                        else if (card.contains(x, y) && y < card.top + side) Media.open(context)
                         else if (!card.contains(x, y)) close()
                     }
                     drag = 0
@@ -3943,7 +4098,7 @@ object ThunderSkin {
         private fun showPanel(spec: String, from: RectF) {
             if (panel?.parent != null) return
             try {
-                val p: View = if (spec == Media.SPEC) MediaPanel(context, pal, from) { behind(it) } else Panel(context, pal, grid, spec, from) { behind(it) }
+                val p: View = if (spec == Media.SPEC) MediaPanel(context, from) { behind(it) } else Panel(context, pal, grid, spec, from) { behind(it) }
                 panel = p
                 addView(p, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 if (p is MediaPanel) p.open() else (p as Panel).open()
