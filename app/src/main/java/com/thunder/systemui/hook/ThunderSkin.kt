@@ -89,7 +89,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v115"
+    private const val BUILD = "v116"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -178,6 +178,7 @@ object ThunderSkin {
                 QsCfg.read(v.context)
                 ShadeGlass.grab(v)
                 v.setSide(side)
+                v.motion.snap(shownF)
                 v.setExpansion(shownF)
                 applyOn(group, true)
                 if (rotated) v.intro()
@@ -202,6 +203,7 @@ object ThunderSkin {
         val ff = if (lastOn && android.os.SystemClock.uptimeMillis() < holdUntil) maxOf(ff, holdF) else ff
         val on = ff > MIN_OPEN
         if (!on) {
+            s.motion.snap(0f)
             if (s.visibility != View.INVISIBLE) { s.visibility = View.INVISIBLE; ShadeGlass.drop() }
             if (lastOn) applyOn(group, false)
             return false
@@ -220,6 +222,7 @@ object ThunderSkin {
             applyOn(group, true)
         }
         shownF = ff
+        s.motion.touchX = downX
         s.setExpansion(ff)
         return true
     }
@@ -1122,6 +1125,8 @@ object ThunderSkin {
         var bigTop = true
         var glass = true
         var panelGlass = false
+        /** v116: "QS open motion" switch. */
+        var motion = true
         var glassType = 0
         /** v97: the stock shade blur gate is open (device supports it, cross window blur on, not switched off by the ROM's Blur tile / developer option). */
         var sysBlur = true
@@ -1155,6 +1160,8 @@ object ThunderSkin {
             val gt = StatusKeys.int(cr, StatusKeys.QS_GLASS_TYPE, 0)
             if (pg != panelGlass || gt != glassType) { panelGlass = pg; glassType = gt; stamp++ }
             ShadeGlass.enabled = panelGlass
+            val om = StatusKeys.int(cr, StatusKeys.QS_MOTION, 1) != 0
+            if (om != motion) { motion = om; stamp++ }
             if (blurState(c)) stamp++
             TileColors.read(cr)
             val look = StatusKeys.int(cr, "thunder_qs_icon_style", ThunderGlyphs.SOLID).coerceIn(0, ThunderGlyphs.STYLE_NAMES.size - 1)
@@ -2070,6 +2077,29 @@ object ThunderSkin {
 
         /** How far above the grid the page may scroll (the header's room), and who moves the header with it. */
         var lead: () -> Float = { 0f }
+        /** v116: the open motion of the skin, null = off. [originX] / [originY] = where the grid rests on screen. */
+        var motion: OpenMotion? = null
+        var originX = 0f
+        var originY = 0f
+
+        /** Draws what rests at [r] (grid coordinates, shown shifted by [sx] / [sy]) where the open motion has it right now. */
+        private inline fun moved(c: Canvas, r: RectF, sx: Float, sy: Float, draw: () -> Unit) {
+            val m = motion
+            if (m == null || editing) { draw(); return }
+            val cx = originX + r.centerX() - sx
+            val cy = originY + r.centerY() - sy
+            val p = m.progress(cx, cy)
+            if (p == 1f) { draw(); return }
+            val a = (255 * m.alpha(p)).toInt()
+            if (a == 0) return
+            val n = c.save()
+            c.translate(m.offsetX(cx, cy, p), m.offsetY(cy, p))
+            c.scale(m.scale(p), m.scale(p), r.centerX(), r.centerY())
+            // room for the tile's glow and name
+            if (a < 255) c.saveLayerAlpha(r.left - 16f * d, r.top - 16f * d, r.right + 16f * d, r.bottom + 32f * d, a)
+            draw()
+            c.restoreToCount(n)
+        }
         var onScrolled: ((Float) -> Unit)? = null
         private val edgeFade = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
         var split = false
@@ -2086,6 +2116,8 @@ object ThunderSkin {
         private val pageRows get() = if (land) 2 else if (split && resources.displayMetrics.heightPixels / d >= 840f) 4 else 3
         private var pages = 1
         private var pageX = 0f
+        /** 1 while the pager tiles are drawn, 0 for the big tiles above them. */
+        private var inPager = 0f
         private var pageNo = 0
         private var plateS = 0f
         private var rowH = 0f
@@ -2559,10 +2591,12 @@ object ThunderSkin {
         private fun drawPaged(c: Canvas) {
             for (i in head.indices) drawTile(c, headRects[i], 2, 1, st(head[i].spec), false, false, head[i] === pressed)
             if (placed.isEmpty()) return
-            cardBox.draw(c)
+            moved(c, cardR, 0f, 0f) { cardBox.draw(c) }
             c.save()
-            c.clipRect(cardR)
+            // flying tiles start outside the card: no clip until they have landed
+            if (motion?.let { !it.running && it.progress(0f, 0f) == 1f } != false) c.clipRect(cardR)
             c.translate(-pageX, 0f)
+            inPager = 1f
             ShadeGlass.dx = -pageX
             for (i in placed.indices) {
                 val r0 = rects[i]
@@ -2581,6 +2615,7 @@ object ThunderSkin {
                 if (fadeIn >= 0) c.restoreToCount(fadeIn)
             }
             c.restore()
+            inPager = 0f
             ShadeGlass.dx = 0f
             if (pages > 1 && (!compact || open >= 1f)) {
                 val cy = cardR.bottom - 14f * d
@@ -3279,15 +3314,18 @@ object ThunderSkin {
             if (sp0.step(target, now, if (down) 900f else 420f, if (down) 0.85f else 0.48f)) moving = true
             var sc = sp0.x
             val age = now - openAt - (maxOf(0f, r.top) / d * 0.22f + r.left / d * 0.10f).toLong()
-            if (age < 420L) {
+            // the open motion replaces the small open bounce
+            if (motion == null && age < 420L) {
                 val t = (age / 420f).coerceIn(0f, 1f) - 1f
                 sc *= 0.84f + 0.16f * (1f + t * t * (2.4f * t + 1.4f))
                 moving = true
             }
-            c.save()
-            c.scale(sc, sc, r.centerX(), r.centerY())
-            drawTileNow(c, r, w, h, ts, selected, ghost, isPressed)
-            c.restore()
+            moved(c, r, if (plated) pageX * inPager else 0f, if (plated) 0f else scroll) {
+                c.save()
+                c.scale(sc, sc, r.centerX(), r.centerY())
+                drawTileNow(c, r, w, h, ts, selected, ghost, isPressed)
+                c.restore()
+            }
             if (moving) postInvalidateOnAnimation()
         }
 
@@ -4473,11 +4511,21 @@ object ThunderSkin {
             .also { QsStyles.light = false }
         private val sheet = object : FrameLayout(ctx) {
             private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
+            /** 0..255, only the sheet itself (not the content) fades with the open motion. */
+            var fade = 255
+                set(v) { if (field != v) { field = v; invalidate() } }
             private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
             private val handle = Paint(Paint.ANTI_ALIAS_FLAG)
             private val path = Path()
             private val rect = RectF()
             override fun onDraw(c: Canvas) {
+                if (fade >= 255) { drawSheet(c); return }
+                val r = 34f * d
+                val n = c.saveLayerAlpha(-width.toFloat(), -r, 2f * width, height.toFloat(), fade)
+                drawSheet(c)
+                c.restoreToCount(n)
+            }
+            private fun drawSheet(c: Canvas) {
                 ShadeGlass.host = this
                 val r = 34f * d
                 // landscape: the stock panel stops short of the camera cutout, the sheet goes on to the screen edges
@@ -4582,6 +4630,9 @@ object ThunderSkin {
         private val notif = NotifCard(ctx, pal)
         private var curSide = 0
         val side get() = curSide
+        val motion = OpenMotion(d, { resources.displayMetrics.widthPixels.toFloat() }) { applyMotion() }
+        private var openF = 0f
+        private val restAt = IntArray(2)
         /** The configuration this instance was built for. */
         val born = Configuration(ctx.resources.configuration)
         private var editing = false
@@ -4589,7 +4640,7 @@ object ThunderSkin {
         private val liveRedraw = Runnable {
             // v75q: a changed tile style / titles / big tiles switch is applied within a second, no restart
             QsCfg.read(context)
-            if (seenCfg != QsCfg.stamp) { seenCfg = QsCfg.stamp; applyLayout(); requestLayout(); sheet.invalidate() }
+            if (seenCfg != QsCfg.stamp) { seenCfg = QsCfg.stamp; applyLayout(); requestLayout(); sheet.invalidate(); setExpansion(openF) }
             statusRow.invalidate(); header.invalidate(); grid.tick()
         }
 
@@ -4746,6 +4797,7 @@ object ThunderSkin {
         }
 
         override fun onDetachedFromWindow() {
+            motion.snap(0f)
             Live.setShown(false)
             try { if (editing) { editing = false; grid.setEditing(false) }; grid.setActive(false) } catch (_: Throwable) {}
             Live.removeLevel(levelRedraw)
@@ -4812,14 +4864,75 @@ object ThunderSkin {
         /** How far the header has scrolled up with the tiles. */
         private var shift = 0f
         private var headerIn = 1f
+        private var headerY = 0f
+
+        /** Where [v] rests on screen: layout positions only, so the motion never feeds back into itself. */
+        private fun restOf(v: View): IntArray {
+            var x = 0
+            var y = 0
+            var cur: View = v
+            while (cur !== this) {
+                x += cur.left; y += cur.top
+                cur = cur.parent as? View ?: break
+            }
+            getLocationOnScreen(restAt)
+            restAt[0] += x; restAt[1] += y
+            return restAt
+        }
+
+        private fun move(v: View) {
+            val at = restOf(v)
+            val cx = at[0] + v.width / 2f
+            val cy = at[1] + v.height / 2f
+            val p = motion.progress(cx, cy)
+            v.pivotX = v.width / 2f; v.pivotY = v.height / 2f
+            v.scaleX = motion.scale(p); v.scaleY = v.scaleX
+            v.translationX = motion.offsetX(cx, cy, p)
+            val y = motion.offsetY(cy, p)
+            if (v === header) { headerY = y; headerIn = motion.alpha(p); placeHeader() }
+            else { v.translationY = y; v.alpha = motion.alpha(p) }
+        }
+
+        private fun applyMotion() {
+            if (!QsCfg.motion) return
+            sheet.fade = (255 * smooth(openF / 0.5f)).toInt()
+            sheet.translationY = 0f
+            content.translationY = 0f
+            qs.alpha = 1f; qs.translationY = 0f
+            headerIn = 1f
+            move(statusRow); move(header)
+            if (notif.visibility == View.VISIBLE) move(notif)
+            if (qs.visibility == View.VISIBLE) {
+                move(sliderCard)
+                val at = restOf(grid)
+                grid.originX = at[0].toFloat(); grid.originY = at[1].toFloat()
+                grid.invalidate()
+            }
+        }
+
+        /** Switch off (also while the shade is open): everything back where setExpansion expects it. */
+        private fun restMotion() {
+            sheet.fade = 255
+            headerY = 0f
+            for (v in listOf<View>(statusRow, header, notif, sliderCard)) { v.translationX = 0f; v.scaleX = 1f; v.scaleY = 1f }
+            sliderCard.translationY = 0f; sliderCard.alpha = 1f
+        }
         private fun placeHeader() {
             val gone = if (header.height > 0) (shift / header.height).coerceIn(0f, 1f) else 0f
-            header.translationY = (1f - headerIn) * 16f * d - shift
+            header.translationY = (1f - headerIn) * 16f * d - shift + headerY
             header.alpha = headerIn * (1f - gone)
             header.visibility = if (gone >= 1f) View.INVISIBLE else View.VISIBLE
         }
 
         fun setExpansion(f: Float) {
+            openF = f
+            if (QsCfg.motion) {
+                grid.motion = motion
+                motion.to(f)
+                applyMotion()
+                return
+            }
+            if (grid.motion != null) { grid.motion = null; motion.snap(f); restMotion(); grid.invalidate() }
             val h = if (height > 0) height.toFloat() else resources.displayMetrics.heightPixels.toFloat()
             sheet.translationY = -(1f - f) * h
             content.translationY = (1f - f) * h * 0.10f

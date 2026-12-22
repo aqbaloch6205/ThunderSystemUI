@@ -95,6 +95,13 @@ class QuickSettingsActivity : Activity() {
             StatusKeys.SHADE_SINGLE
         ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
+        col.addView(toggleCard(
+            "QS open motion",
+            "On: tiles, sliders and cards fly in from the side your finger pulls, one after another. Off: the sheet slides down as before.",
+            StatusKeys.int(contentResolver, StatusKeys.QS_MOTION, 1) != 0,
+            StatusKeys.QS_MOTION
+        ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+
         curStyle = QsStyles.clamp(StatusKeys.int(contentResolver, StatusKeys.QS_STYLE, QsStyles.VIVO))
         col.addView(styleCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 

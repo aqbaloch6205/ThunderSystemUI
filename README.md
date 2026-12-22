@@ -20,6 +20,7 @@ chosen with the floating **Signal / Wi-Fi** switch (each has its own list, see b
 | `thunder_sb_wifi_style` | 0 Stock (exact stock vector), 1 iOS, 2 Pixel, 3 One UI, 4 HyperOS, 5 Nothing, 6 Outline, 7 Flat, 8 Ripple, 9 Blocks, 10 Thunder, 11 Chevron, 12 Stack, 13 Halo, 14 Radio, 15 Heart, 16 Target, 17 Spokes, 18 Surge, 19 Cut, 20 Rainbow, 21 Wavy. Default (key not set): 10 |
 | `thunder_sb_bridge_ver` | written by SystemUI (SysUiBridge.init): the code version SystemUI really runs |
 | `thunder_sb_dual_stack` | 1 = with two SIMs, one stacked icon (`hook/DualSim.kt`), default 0 |
+| `thunder_qs_motion` | 1 (default) = QS open motion in the Thunder shade (`hook/OpenMotion.kt`), 0 = plain slide |
 | `thunder_sb_data_style` | network type badge (5G / 4G / LTE / H+ ...): 0 Stock (the ROM's vector), 1 iOS, 2 One UI, 3 HyperOS, 4 Pill, 5 Outline, 6 Thunder, 7 Underline, 8 Brackets, 9 Tag. Default (key not set): 6. Changes apply live, also back to Stock |
 | `thunder_sb_dim_empty` | 1 = unused levels faded (default), 0 = not drawn |
 
