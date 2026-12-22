@@ -281,3 +281,7 @@ Expanded media player (long press on the media tile): tall card, album art on to
 ## v132
 
 Expanded player: progress, play button and volume colour from the album art; headlight beam (AGSL) behind the progress head; QS sheet tint under the card. Not compiled locally.
+
+## v133
+
+Media tile redesigned (cover colour wash, progress with beam, app icon, empty state), stronger beam, cover colour ignores skin tones, player app opens reliably (tile and card). Not compiled locally.

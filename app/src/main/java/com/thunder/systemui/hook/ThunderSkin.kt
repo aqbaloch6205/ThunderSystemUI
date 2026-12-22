@@ -1283,6 +1283,98 @@ object ThunderSkin {
         fun longClick(spec: String) { val i = specs.indexOf(spec); if (i >= 0) Live.open(i) }
     }
 
+    /** v133: the progress look shared by the media tile and the expanded player: a colour from the cover and a headlight beam. */
+    private object MediaLook {
+        private const val PLAIN = 0xFF9CC4FF.toInt()
+        private var color = PLAIN
+        private var of: Bitmap? = null
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        /** A cone that is thin at the head of the level and opens backwards. Gaussian falloff on every side, so no edge and no grain. */
+        private val shader by lazy {
+            try {
+                RuntimeShader("""
+                    uniform float2 head;
+                    uniform float start;
+                    uniform float unit;
+                    uniform float3 tint;
+                    half4 main(float2 p) {
+                        float back = max(head.x - p.x, 0.0) / unit;
+                        float front = max(p.x - head.x, 0.0) / unit;
+                        float dy = abs(p.y - head.y) / unit;
+                        float spread = 4.0 + back * 0.20;
+                        float a = exp(-(dy * dy) / (spread * spread))
+                                * exp(-(back * back) / 14400.0)
+                                * exp(-(front * front) / 30.0);
+                        a += 0.45 * exp(-(back * back + front * front * 2.0 + dy * dy * 1.6) / 260.0);
+                        a = min(a * 1.1, 1.0);
+                        a *= 1.0 - smoothstep(28.0, 40.0, dy);
+                        a *= smoothstep(start - 14.0 * unit, start + 14.0 * unit, p.x);
+                        float3 col = mix(tint, float3(1.0), 0.75 * exp(-(back * back) / 700.0));
+                        return half4(half3(col * a), half(a));
+                    }
+                """)
+            } catch (t: Throwable) { Log.w(TAG, "beam shader failed", t); null }
+        }
+
+        /**
+         * The most vivid colour of the cover. Faces and warm light fill many covers with the same skin orange, so those hues count for little;
+         * a cover with no real colour gets a cool white-blue.
+         */
+        fun accent(): Int {
+            val cover = Media.art
+            if (cover === of) return color
+            of = cover
+            color = PLAIN
+            if (cover == null) return color
+            try {
+                val soft = if (cover.config == Bitmap.Config.HARDWARE) cover.copy(Bitmap.Config.ARGB_8888, false) else cover
+                val small = Bitmap.createScaledBitmap(soft, 48, 48, true)
+                val weight = FloatArray(24); val hue = FloatArray(24); val sat = FloatArray(24)
+                val hsv = FloatArray(3)
+                for (y in 0 until 48) for (x in 0 until 48) {
+                    android.graphics.Color.colorToHSV(small.getPixel(x, y), hsv)
+                    if (hsv[1] < 0.35f || hsv[2] < 0.3f) continue
+                    var w = hsv[1] * hsv[1] * hsv[1] * hsv[2]
+                    if (hsv[0] in 8f..48f && hsv[1] < 0.8f) w *= 0.12f
+                    val i = (hsv[0] / 15f).toInt().coerceIn(0, 23)
+                    weight[i] += w; hue[i] += hsv[0] * w; sat[i] += hsv[1] * w
+                }
+                val best = weight.indices.maxByOrNull { weight[it] } ?: return color
+                if (weight[best] >= 6f) color = android.graphics.Color.HSVToColor(floatArrayOf(hue[best] / weight[best], (sat[best] / weight[best]).coerceIn(0.6f, 0.82f), 1f))
+            } catch (t: Throwable) { Log.w(TAG, "cover colour failed", t) }
+            return color
+        }
+
+        /** [color] mixed towards white by [f]. */
+        fun lift(color: Int, f: Float): Int {
+            fun ch(shift: Int): Int { val v = (color shr shift) and 0xFF; return (v + (255 - v) * f).toInt() shl shift }
+            return (0xFF shl 24) or ch(16) or ch(8) or ch(0)
+        }
+
+        /** Track, level and beam. [u] scales the beam. */
+        fun bar(c: Canvas, r: RectF, f: Float, u: Float) {
+            val h = r.height() / 2f
+            val x = r.left + r.width() * f
+            paint.shader = null; paint.color = 0x38FFFFFF
+            c.drawRoundRect(r, h, h, paint)
+            if (f <= 0f) return
+            val tint = accent()
+            paint.color = -1 // the paint alpha would dim the gradient
+            paint.shader = LinearGradient(r.left, 0f, maxOf(x, r.left + 1f), 0f, tint, lift(tint, 0.75f), Shader.TileMode.CLAMP)
+            c.drawRoundRect(r.left, r.top, x, r.bottom, h, h, paint)
+            val glow = shader
+            if (glow != null && c.isHardwareAccelerated) {
+                glow.setFloatUniform("head", x, r.centerY())
+                glow.setFloatUniform("start", r.left)
+                glow.setFloatUniform("unit", u)
+                glow.setFloatUniform("tint", ((tint shr 16) and 0xFF) / 255f, ((tint shr 8) and 0xFF) / 255f, (tint and 0xFF) / 255f)
+                paint.shader = glow
+                c.drawRect(r.left - 14f * u, r.centerY() - 40f * u, x + 18f * u, r.centerY() + 40f * u, paint)
+            }
+            paint.shader = null
+        }
+    }
+
     /** v75s: the media widget, a grid cell like a tile (spec [SPEC]). Reads and drives the active media session (SystemUI may do that). */
     private object Media {
         const val SPEC = "thunder_media"
@@ -1380,13 +1472,39 @@ object ThunderSkin {
             } catch (t: Throwable) { Log.w(TAG, "media output failed", t) }
         }
 
+        fun duration(): Long = ctl?.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+
+        fun position(): Long {
+            val s = ctl?.playbackState ?: return 0L
+            val moved = if (s.state == PlaybackState.STATE_PLAYING) ((android.os.SystemClock.elapsedRealtime() - s.lastPositionUpdateTime) * s.playbackSpeed).toLong() else 0L
+            return maxOf(0L, s.position + moved)
+        }
+
+        fun progress(): Float { val len = duration(); return if (len > 0) (position().toFloat() / len).coerceIn(0f, 1f) else 0f }
+
+        /** The player's own screen; else its launcher entry (some apps publish no session screen); with no player, the default music app. */
         fun open(c: Context) {
+            var opened = false
             try {
-                val pi = ctl?.sessionActivity ?: return
-                pi.send()
+                ctl?.sessionActivity?.let { pi ->
+                    val opts = android.app.ActivityOptions.makeBasic()
+                    if (android.os.Build.VERSION.SDK_INT >= 34)
+                        opts.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                    pi.send(c, 0, null, null, null, null, opts.toBundle())
+                    opened = true
+                }
+            } catch (t: Throwable) { Log.w(TAG, "media open failed", t) }
+            try {
+                if (!opened) {
+                    val pkg = ctl?.packageName
+                    val i = if (pkg != null) c.packageManager.getLaunchIntentForPackage(pkg)
+                        else Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC)
+                    if (i == null) return
+                    c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
                 val bar = c.getSystemService("statusbar") ?: return
                 bar.javaClass.getMethod("collapsePanels").invoke(bar)
-            } catch (t: Throwable) { Log.w(TAG, "media open failed", t) }
+            } catch (t: Throwable) { Log.w(TAG, "media launch failed", t) }
         }
     }
 
@@ -2389,7 +2507,7 @@ object ThunderSkin {
         /** Centres of previous / play / next inside a media cell (same numbers for drawing and touch). */
         private fun mediaButtons(r: RectF, w: Int, h: Int): List<Pair<Float, Float>> {
             val tall = r.height() > 100f * d
-            val y = if (tall) r.bottom - 28f * d else r.centerY()
+            val y = if (tall) r.bottom - 27f * d else r.centerY() - (if (w >= 4) 0f else 3f * d)
             val from = if (!tall && w >= 4) r.right - r.width() * 0.45f else r.left
             val step = (r.right - from) / 3f
             return List(3) { Pair(from + step * (it + 0.5f), y) }
@@ -2402,18 +2520,37 @@ object ThunderSkin {
             val box = if (plated && p.cell.h == 1) RectF(r.left, r.top, r.right, r.top + plateS) else r
             val x = downX + (if (plated) pageX else 0f)
             val y = downY + scroll
-            val hit = mediaButtons(box, p.cell.w, p.cell.h).indexOfFirst { Math.hypot((x - it.first).toDouble(), (y - it.second).toDouble()) < 26f * d }
+            val hit = if (p.cell.w < 2) -1 else mediaButtons(box, p.cell.w, p.cell.h).indexOfFirst { Math.hypot((x - it.first).toDouble(), (y - it.second).toDouble()) < 26f * d }
             if (hit >= 0) Media.press(context, hit) else Media.open(context)
+        }
+
+        private var mediaPkg: String? = null
+        private var mediaApp: Drawable? = null
+        private fun playerIcon(): Drawable? {
+            val pkg = Media.controller?.packageName
+            if (pkg != mediaPkg) {
+                mediaPkg = pkg
+                mediaApp = try { pkg?.let { context.packageManager.getApplicationIcon(it) } } catch (t: Throwable) { null }
+            }
+            return mediaApp
         }
 
         private fun drawMedia(c: Canvas, r: RectF, w: Int, h: Int, selected: Boolean) {
             val pt = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             val white = pal.onGlass
             val rad = minOf(QsStyles.radiusFrac(QsCfg.style) * minOf(r.width(), r.height()), 36f * d)
-            // a dark base keeps the white text readable on both themes
+            val empty = Media.controller == null
+            val tint = MediaLook.accent()
             pt.color = pal.glass
             ShadeGlass.under(c, r, rad, d)
             c.drawRoundRect(r, rad, rad, pt)
+            if (!empty) {
+                // a wash of the cover colour from the art corner
+                pt.color = -1
+                pt.shader = LinearGradient(r.left, r.top, r.right, r.bottom, (tint and 0x00FFFFFF) or 0x4A000000, tint and 0x00FFFFFF, Shader.TileMode.CLAMP)
+                c.drawRoundRect(r, rad, rad, pt)
+                pt.shader = null
+            }
             GlassFx.draw(c, r, rad, d)
             pt.style = Paint.Style.STROKE
             pt.strokeWidth = if (selected) 2f * d else d
@@ -2430,49 +2567,67 @@ object ThunderSkin {
             if (w < 2) { note(r.centerX(), r.centerY(), r.width() * 0.5f); return }
 
             val tall = r.height() > 100f * d
-            val showInfo = tall || w >= 4
-            if (showInfo) {
-                val s = if (tall) (if (w >= 4) 72f * d else 46f * d) else r.height() - 16f * d
+            if (tall || w >= 4) {
+                val s = if (tall) (if (w >= 4) 70f * d else 46f * d) else r.height() - 16f * d
                 val left = r.left + (if (tall) 14f else 8f) * d
-                val top = r.top + (if (tall) 14f * d else 8f * d)
+                val top = r.top + (if (tall) 14f else 8f) * d
                 val box = RectF(left, top, left + s, top + s)
                 val art = Media.art
                 if (art != null) {
-                    val clip = Path().apply { addRoundRect(box, 12f * d, 12f * d, Path.Direction.CW) }
+                    val clip = Path().apply { addRoundRect(box, 14f * d, 14f * d, Path.Direction.CW) }
                     val side = minOf(art.width, art.height)
                     val ax = (art.width - side) / 2
                     val ay = (art.height - side) / 2
                     c.save(); c.clipPath(clip)
-                    pt.color = white
+                    pt.color = -1
                     c.drawBitmap(art, Rect(ax, ay, ax + side, ay + side), box, pt)
                     c.restore()
+                    playerIcon()?.let {
+                        val k = 18f * d
+                        it.setBounds((box.right - k * 0.7f).toInt(), (box.bottom - k * 0.7f).toInt(), (box.right + k * 0.3f).toInt(), (box.bottom + k * 0.3f).toInt())
+                        it.draw(c)
+                    }
                 } else {
-                    pt.color = 0x33FFFFFF
-                    c.drawRoundRect(box, 12f * d, 12f * d, pt)
+                    pt.color = 0x26FFFFFF
+                    c.drawRoundRect(box, 14f * d, 14f * d, pt)
                     note(box.centerX(), box.centerY(), s * 0.6f)
                 }
-                val beside = !tall || w >= 4
-                val tx = if (beside) box.right + 10f * d else left
-                val ty = if (beside) box.centerY() - 3f * d else box.bottom + 24f * d
+                val tx = box.right + 11f * d
+                val ty = box.centerY() - 3f * d
                 val maxW = (if (!tall) r.right - r.width() * 0.45f else r.right - 12f * d) - tx
                 pt.color = white; pt.textSize = 14f * sp; pt.typeface = face(true)
-                c.drawText(ellipsize(Media.title.ifEmpty { "Not playing" }, pt, maxW), tx, ty, pt)
+                c.drawText(ellipsize(if (empty) "Nothing playing" else Media.title.ifEmpty { "Unknown" }, pt, maxW), tx, ty, pt)
                 pt.color = pal.onSub; pt.textSize = 12f * sp; pt.typeface = face(false)
-                c.drawText(ellipsize(Media.artist.ifEmpty { "Media" }, pt, maxW), tx, ty + 17f * d, pt)
+                c.drawText(ellipsize(if (empty) "Tap to open music" else Media.artist.ifEmpty { "Media" }, pt, maxW), tx, ty + 17f * d, pt)
             }
 
-            val u = 8f * d
+            if (!empty && Media.duration() > 0) {
+                val bar = if (tall) RectF(r.left + 16f * d, r.bottom - 58f * d, r.right - 16f * d, r.bottom - 54f * d)
+                    else if (w >= 4) RectF(r.left + r.height() + 3f * d, r.bottom - 10f * d, r.right - r.width() * 0.47f, r.bottom - 7f * d)
+                    else RectF(r.left + 18f * d, r.bottom - 10f * d, r.right - 18f * d, r.bottom - 7f * d)
+                c.save()
+                c.clipPath(Path().apply { addRoundRect(r, rad, rad, Path.Direction.CW) })
+                MediaLook.bar(c, bar, Media.progress(), d * (if (tall) 0.6f else 0.4f))
+                c.restore()
+                if (Media.playing) postInvalidateDelayed(500L)
+            }
+
+            val u = 7f * d
             for ((i, b) in mediaButtons(r, w, h).withIndex()) {
                 val (x, y) = b
-                pt.color = white
+                if (i == 1) {
+                    pt.color = if (empty) 0x26FFFFFF else (tint and 0x00FFFFFF) or 0x66000000
+                    c.drawCircle(x, y, minOf(18f * d, r.height() / 2f - 6f * d), pt)
+                }
+                pt.color = if (empty && i != 1) (white and 0x00FFFFFF) or 0x66000000 else white
                 val path = Path()
-                fun tri(left: Float, dir: Float) { path.moveTo(left, y - u); path.lineTo(left + dir * u * 1.3f, y); path.lineTo(left, y + u); path.close() }
+                fun tri(left: Float, dir: Float) { path.moveTo(left, y - u); path.lineTo(left + dir * u * 1.35f, y); path.lineTo(left, y + u); path.close() }
                 when (i) {
-                    0 -> { tri(x + u, -1f); c.drawRect(x - u, y - u, x - u * 0.6f, y + u, pt) }
-                    2 -> { tri(x - u, 1f); c.drawRect(x + u * 0.6f, y - u, x + u, y + u, pt) }
+                    0 -> { tri(x + u * 0.8f, -1f); c.drawRoundRect(x - u, y - u, x - u * 0.65f, y + u, d, d, pt) }
+                    2 -> { tri(x - u * 0.8f, 1f); c.drawRoundRect(x + u * 0.65f, y - u, x + u, y + u, d, d, pt) }
                     else -> if (Media.playing) {
-                        c.drawRect(x - u * 0.8f, y - u, x - u * 0.2f, y + u, pt)
-                        c.drawRect(x + u * 0.2f, y - u, x + u * 0.8f, y + u, pt)
+                        c.drawRoundRect(x - u * 0.75f, y - u, x - u * 0.2f, y + u, d, d, pt)
+                        c.drawRoundRect(x + u * 0.2f, y - u, x + u * 0.75f, y + u, d, d, pt)
                     } else tri(x - u * 0.5f, 1f)
                 }
                 c.drawPath(path, pt)
@@ -3674,33 +3829,6 @@ object ThunderSkin {
         private var appIcon: Drawable? = null
         private val actionIcons = HashMap<String, Drawable?>()
         private var marqueeTitle = ""
-        /** The progress colour, taken from the cover. */
-        private var accent = 0xFFB4D2FF.toInt()
-        private var accentOf: Bitmap? = null
-        private val beam = Paint(Paint.ANTI_ALIAS_FLAG)
-        /** Headlight: a cone that is thin at the head of the level and opens backwards. Gaussian falloff on every side, so no edge and no grain. */
-        private val beamShader = try {
-            RuntimeShader("""
-                uniform float2 head;
-                uniform float start;
-                uniform float unit;
-                uniform float3 tint;
-                half4 main(float2 p) {
-                    float back = max(head.x - p.x, 0.0) / unit;
-                    float front = max(p.x - head.x, 0.0) / unit;
-                    float dy = abs(p.y - head.y) / unit;
-                    float spread = 2.6 + back * 0.15;
-                    float a = exp(-(dy * dy) / (spread * spread))
-                            * exp(-(back * back) / 8100.0)
-                            * exp(-(front * front) / 14.0);
-                    a *= 1.0 - smoothstep(20.0, 30.0, dy);
-                    a *= smoothstep(start - 14.0 * unit, start + 14.0 * unit, p.x);
-                    a *= 0.85;
-                    float3 col = mix(tint, float3(1.0), 0.7 * exp(-(back * back) / 500.0));
-                    return half4(half3(col * a), half(a));
-                }
-            """)
-        } catch (t: Throwable) { Log.w(TAG, "beam shader failed", t); null }
         private var marqueeFrom = 0L
         private var t = 0f
         private var closing = false
@@ -3748,47 +3876,11 @@ object ThunderSkin {
             around(output, card.centerX(), b - 48f * u, 74f * u, 21f * u)
         }
 
-        private fun duration() = Media.controller?.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
-        private fun position(): Long {
-            val s = Media.controller?.playbackState ?: return 0L
-            val moved = if (s.state == PlaybackState.STATE_PLAYING) ((android.os.SystemClock.elapsedRealtime() - s.lastPositionUpdateTime) * s.playbackSpeed).toLong() else 0L
-            return maxOf(0L, s.position + moved)
-        }
+        private fun duration() = Media.duration()
         private fun time(ms: Long) = String.format(Locale.US, "%02d:%02d", ms / 60000, ms / 1000 % 60)
         private fun volume() = am.getStreamVolume(3).toFloat() / maxOf(1, am.getStreamMaxVolume(3))
 
         private fun fade(color: Int, a: Float) = (color and 0x00FFFFFF) or (((color ushr 24) * a).toInt().coerceIn(0, 255) shl 24)
-
-        /** The strongest colour of the cover (hues weighted by how vivid they are), lifted so it reads on glass. Grey covers give white. */
-        private fun pickAccent() {
-            val cover = Media.art
-            if (cover === accentOf) return
-            accentOf = cover
-            accent = 0xFFB4D2FF.toInt()
-            if (cover == null) return
-            try {
-                val soft = if (cover.config == Bitmap.Config.HARDWARE) cover.copy(Bitmap.Config.ARGB_8888, false) else cover
-                val small = Bitmap.createScaledBitmap(soft, 32, 32, true)
-                val weight = FloatArray(24); val hue = FloatArray(24); val sat = FloatArray(24)
-                val hsv = FloatArray(3)
-                for (y in 0 until 32) for (x in 0 until 32) {
-                    android.graphics.Color.colorToHSV(small.getPixel(x, y), hsv)
-                    if (hsv[1] < 0.2f || hsv[2] < 0.2f) continue
-                    val w = hsv[1] * hsv[1] * hsv[2]
-                    val i = (hsv[0] / 15f).toInt().coerceIn(0, 23)
-                    weight[i] += w; hue[i] += hsv[0] * w; sat[i] += hsv[1] * w
-                }
-                val best = weight.indices.maxByOrNull { weight[it] } ?: return
-                accent = if (weight[best] < 4f) -1
-                    else android.graphics.Color.HSVToColor(floatArrayOf(hue[best] / weight[best], (sat[best] / weight[best]).coerceIn(0.45f, 0.72f), 1f))
-            } catch (t: Throwable) { Log.w(TAG, "cover colour failed", t) }
-        }
-
-        /** [color] mixed towards white by [f]. */
-        private fun lift(color: Int, f: Float): Int {
-            fun ch(shift: Int): Int { val v = (color shr shift) and 0xFF; return (v + (255 - v) * f).toInt() shl shift }
-            return (0xFF shl 24) or ch(16) or ch(8) or ch(0)
-        }
 
         private fun boxPath(rad: Float) { path.reset(); path.addRoundRect(box, rad, rad, Path.Direction.CW) }
 
@@ -3873,7 +3965,6 @@ object ThunderSkin {
             c.drawRoundRect(box, rad, rad, pt)
             pt.color = pal.glass
             c.drawRoundRect(box, rad, rad, pt)
-            pickAccent()
             val a = ((t - 0.5f) / 0.5f).coerceIn(0f, 1f)
             drawArt(c, rad, a)
             GlassFx.draw(c, box, rad, d)
@@ -3897,33 +3988,16 @@ object ThunderSkin {
 
         private fun drawSeek(c: Canvas) {
             val len = duration()
-            val f = if (drag == 1) seekTo else if (len > 0) (position().toFloat() / len).coerceIn(0f, 1f) else 0f
-            val h = seek.height() / 2f
-            val x = seek.left + seek.width() * f
-            pt.style = Paint.Style.FILL; pt.color = 0x38FFFFFF
-            c.drawRoundRect(seek, h, h, pt)
-            if (f > 0f) {
-                pt.color = -1 // the paint alpha would dim the gradient
-                pt.shader = LinearGradient(seek.left, 0f, maxOf(x, seek.left + 1f), 0f, accent, lift(accent, 0.75f), Shader.TileMode.CLAMP)
-                c.drawRoundRect(seek.left, seek.top, x, seek.bottom, h, h, pt)
-                pt.shader = null
-                val glow = beamShader
-                if (glow != null && c.isHardwareAccelerated) {
-                    glow.setFloatUniform("head", x, seek.centerY())
-                    glow.setFloatUniform("start", seek.left)
-                    glow.setFloatUniform("unit", u)
-                    glow.setFloatUniform("tint", ((accent shr 16) and 0xFF) / 255f, ((accent shr 8) and 0xFF) / 255f, (accent and 0xFF) / 255f)
-                    beam.shader = glow
-                    c.drawRect(seek.left - 14f * u, seek.centerY() - 30f * u, x + 14f * u, seek.centerY() + 30f * u, beam)
-                }
-            }
+            val f = if (drag == 1) seekTo else Media.progress()
+            MediaLook.bar(c, seek, f, u)
+            pt.style = Paint.Style.FILL
             pt.color = pal.onSub; pt.typeface = face(false); pt.textSize = 14f * u
             pt.textAlign = Paint.Align.LEFT; c.drawText(time(if (len > 0) (f * len).toLong() else 0L), seek.left, seek.bottom + 27f * u, pt)
             pt.textAlign = Paint.Align.RIGHT; c.drawText(time(len), seek.right, seek.bottom + 27f * u, pt)
         }
 
         private fun drawKeys(c: Canvas) {
-            pt.style = Paint.Style.FILL; pt.color = (accent and 0x00FFFFFF) or 0x40000000
+            pt.style = Paint.Style.FILL; pt.color = (MediaLook.accent() and 0x00FFFFFF) or 0x66000000
             c.drawCircle(keys[2].centerX(), keys[2].centerY(), 28f * u, pt)
             for (i in keys.indices) {
                 val x = keys[i].centerX(); val y = keys[i].centerY()
@@ -3987,7 +4061,7 @@ object ThunderSkin {
             c.drawRoundRect(vol, h, h, pt)
             path.reset(); path.addRoundRect(vol, h, h, Path.Direction.CW)
             c.save(); c.clipPath(path)
-            pt.color = lift(accent, 0.55f)
+            pt.color = MediaLook.lift(MediaLook.accent(), 0.55f)
             c.drawRect(vol.left, vol.top, vol.left + vol.width() * v, vol.bottom, pt)
             c.restore()
             val dim = fade(pal.onGlass, 0.5f)
