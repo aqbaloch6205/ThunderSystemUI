@@ -293,3 +293,7 @@ Softer beam with a small head glow; media tile has its own layout for 1x1, 2x1, 
 ## v135
 
 More visible beam, two pass cover colour, hashtags removed from titles, 10 s back / forward when the player has no like / shuffle, stronger frost under the expanded card. Not compiled locally.
+
+## v136
+
+Expanded player: lighter card tint again (as v133), spring open / damped close with content scaling along, spring press on the buttons. Not compiled locally.

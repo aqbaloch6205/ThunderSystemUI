@@ -3938,26 +3938,47 @@ object ThunderSkin {
         }
 
         override fun onAttachedToWindow() { super.onAttachedToWindow(); post(tick) }
-        override fun onDetachedFromWindow() { removeCallbacks(tick); anim?.cancel(); super.onDetachedFromWindow() }
+        override fun onDetachedFromWindow() { removeCallbacks(tick); anim?.cancel(); pressAnim?.cancel(); super.onDetachedFromWindow() }
 
-        fun open() = run(1f, 420L) {}
+        fun open() = run(1f, 620L, android.animation.TimeInterpolator { p ->
+            if (p >= 1f) 1f else 1f - kotlin.math.exp(-7f * p) * (kotlin.math.cos(7f * p) + kotlin.math.sin(7f * p))
+        }) {}
         private fun close() {
             if (closing) return
             closing = true
-            run(0f, 300L) { (parent as? ViewGroup)?.removeView(this) }
+            run(0f, 380L, android.animation.TimeInterpolator { p -> if (p >= 1f) 1f else (1f - (1f + 9f * p) * kotlin.math.exp(-9f * p)) / 0.99877f }) { (parent as? ViewGroup)?.removeView(this) }
         }
 
-        private fun run(to: Float, ms: Long, end: () -> Unit) {
+        private fun run(to: Float, ms: Long, curve: android.animation.TimeInterpolator, end: () -> Unit) {
             anim?.cancel()
             anim = android.animation.ValueAnimator.ofFloat(t, to).apply {
                 duration = ms
-                interpolator = android.view.animation.DecelerateInterpolator(2f)
-                addUpdateListener { t = it.animatedValue as Float; behind(1f - t); invalidate() }
+                interpolator = curve
+                addUpdateListener { t = it.animatedValue as Float; behind((1f - t).coerceIn(0f, 1f)); invalidate() }
                 addListener(object : android.animation.AnimatorListenerAdapter() {
                     override fun onAnimationEnd(a: android.animation.Animator) { end() }
                 })
                 start()
             }
+        }
+
+        /** The button under the finger (0..4 = keys, 5 = media output) sinks, and springs back when let go. */
+        private var held = -1
+        private var press = 0f
+        private var pressAnim: android.animation.ValueAnimator? = null
+        private fun pressTo(to: Float) {
+            pressAnim?.cancel()
+            pressAnim = android.animation.ValueAnimator.ofFloat(press, to).apply {
+                duration = if (to > 0f) 100L else 420L
+                interpolator = if (to > 0f) android.view.animation.DecelerateInterpolator() else android.view.animation.OvershootInterpolator(3.5f)
+                addUpdateListener { press = it.animatedValue as Float; invalidate() }
+                start()
+            }
+        }
+        private fun squeeze(c: Canvas, i: Int, r: RectF) {
+            if (i != held) return
+            val k = 1f - 0.16f * press
+            c.scale(k, k, r.centerX(), r.centerY())
         }
 
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
@@ -4057,18 +4078,22 @@ object ThunderSkin {
             val src = RectF(from).apply { offset(-at[0].toFloat(), -at[1].toFloat()) }
             box.set(src.left + (card.left - src.left) * t, src.top + (card.top - src.top) * t,
                 src.right + (card.right - src.right) * t, src.bottom + (card.bottom - src.bottom) * t)
-            val rad = 46f * u
+            val rad = (46f * u * t.coerceIn(0f, 1f) + minOf(36f * d, src.height() / 2f) * (1f - t.coerceIn(0f, 1f)))
             // the same glass as every quick settings card: no fill colour of its own
             ShadeGlass.under(c, box, rad, d)
-            pt.style = Paint.Style.FILL; pt.color = fade(0xA612161F.toInt(), t.coerceIn(0f, 1f))
+            pt.style = Paint.Style.FILL; pt.color = fade(pal.sheet, t.coerceIn(0f, 1f))
             c.drawRoundRect(box, rad, rad, pt)
             pt.color = pal.glass
             c.drawRoundRect(box, rad, rad, pt)
-            val a = ((t - 0.5f) / 0.5f).coerceIn(0f, 1f)
+            val a = ((t - 0.35f) / 0.55f).coerceIn(0f, 1f)
             drawArt(c, rad, a)
             GlassFx.draw(c, box, rad, d)
             if (a <= 0f) return
             val save = c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * a).toInt())
+            val grow = box.width() / card.width()
+            c.translate(box.centerX(), box.centerY())
+            c.scale(grow, grow)
+            c.translate(-card.centerX(), -card.centerY())
 
             if (Media.controller == null) {
                 drawEmpty(c)
@@ -4086,7 +4111,7 @@ object ThunderSkin {
             drawSeek(c)
             drawKeys(c)
             drawVolume(c)
-            drawOutput(c)
+            c.save(); squeeze(c, 5, output); drawOutput(c); c.restore()
             c.restoreToCount(save)
         }
 
@@ -4126,11 +4151,15 @@ object ThunderSkin {
         }
 
         private fun drawKeys(c: Canvas) {
-            pt.style = Paint.Style.FILL; pt.color = (MediaLook.accent() and 0x00FFFFFF) or 0x66000000
-            c.drawCircle(keys[2].centerX(), keys[2].centerY(), 28f * u, pt)
             for (i in keys.indices) {
                 val x = keys[i].centerX(); val y = keys[i].centerY()
-                if (i == 0 || i == 4) { extraIcon(c, i == 4, x, y); continue }
+                c.save()
+                squeeze(c, i, keys[i])
+                if (i == 0 || i == 4) { extraIcon(c, i == 4, x, y); c.restore(); continue }
+                if (i == 2) {
+                    pt.style = Paint.Style.FILL; pt.color = (MediaLook.accent() and 0x00FFFFFF) or 0x66000000
+                    c.drawCircle(x, y, 28f * u, pt)
+                }
                 pt.style = Paint.Style.FILL; pt.color = pal.onGlass
                 val s = 10f * u
                 fun tri(px: Float, dir: Float) {
@@ -4146,6 +4175,7 @@ object ThunderSkin {
                     }
                     else -> tri(x + 2f * u, 1f)
                 }
+                c.restore()
             }
         }
 
@@ -4247,10 +4277,13 @@ object ThunderSkin {
                 MotionEvent.ACTION_DOWN -> {
                     parent?.requestDisallowInterceptTouchEvent(true)
                     drag = if (duration() > 0 && near(seek, x, y)) 1 else if (near(vol, x, y)) 2 else 0
+                    held = if (drag != 0) -1 else if (output.contains(x, y)) 5 else keys.indexOfFirst { it.contains(x, y) }
+                    if (held >= 0) pressTo(1f)
                     if (drag != 0) slide(x)
                 }
                 MotionEvent.ACTION_MOVE -> if (drag != 0) slide(x)
                 MotionEvent.ACTION_UP -> {
+                    if (held >= 0) pressTo(0f)
                     if (drag == 1) try { Media.controller?.transportControls?.seekTo((seekTo * duration()).toLong()) } catch (t: Throwable) { Log.w(TAG, "seek failed", t) }
                     else if (drag == 0) {
                         val k = keys.indexOfFirst { it.contains(x, y) }
@@ -4266,7 +4299,7 @@ object ThunderSkin {
                     drag = 0
                     invalidate()
                 }
-                MotionEvent.ACTION_CANCEL -> drag = 0
+                MotionEvent.ACTION_CANCEL -> { drag = 0; if (held >= 0) pressTo(0f) }
             }
             return true
         }
