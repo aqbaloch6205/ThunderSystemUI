@@ -1285,7 +1285,7 @@ object ThunderSkin {
 
     /** v133: the progress look shared by the media tile and the expanded player: a colour from the cover and a headlight beam. */
     private object MediaLook {
-        private const val PLAIN = 0xFF9CC4FF.toInt()
+        private const val PLAIN = 0xFFF2F6FF.toInt()
         private var color = PLAIN
         private var of: Bitmap? = null
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -1301,13 +1301,13 @@ object ThunderSkin {
                         float back = max(head.x - p.x, 0.0) / unit;
                         float front = max(p.x - head.x, 0.0) / unit;
                         float dy = abs(p.y - head.y) / unit;
-                        float spread = 2.0 + back * 0.13;
+                        float spread = 3.0 + back * 0.17;
                         float a = exp(-(dy * dy) / (spread * spread))
-                                * exp(-(back * back) / 8100.0)
-                                * exp(-(front * front) / 8.0);
-                        a += 0.10 * exp(-(back * back + front * front * 3.0 + dy * dy * 3.0) / 110.0);
-                        a = min(a * 0.72, 1.0);
-                        a *= 1.0 - smoothstep(16.0, 24.0, dy);
+                                * exp(-(back * back) / 12100.0)
+                                * exp(-(front * front) / 14.0);
+                        a += 0.22 * exp(-(back * back + front * front * 3.0 + dy * dy * 2.2) / 180.0);
+                        a = min(a * 0.98, 1.0);
+                        a *= 1.0 - smoothstep(22.0, 32.0, dy);
                         a *= smoothstep(start - 14.0 * unit, start + 14.0 * unit, p.x);
                         float3 col = mix(tint, float3(1.0), 0.35 * exp(-(back * back) / 300.0));
                         return half4(half3(col * a), half(a));
@@ -1329,18 +1329,25 @@ object ThunderSkin {
             try {
                 val soft = if (cover.config == Bitmap.Config.HARDWARE) cover.copy(Bitmap.Config.ARGB_8888, false) else cover
                 val small = Bitmap.createScaledBitmap(soft, 48, 48, true)
-                val weight = FloatArray(24); val hue = FloatArray(24); val sat = FloatArray(24)
                 val hsv = FloatArray(3)
-                for (y in 0 until 48) for (x in 0 until 48) {
-                    android.graphics.Color.colorToHSV(small.getPixel(x, y), hsv)
-                    if (hsv[1] < 0.35f || hsv[2] < 0.3f) continue
-                    var w = hsv[1] * hsv[1] * hsv[1] * hsv[2]
-                    if (hsv[0] in 8f..48f && hsv[1] < 0.8f) w *= 0.12f
-                    val i = (hsv[0] / 15f).toInt().coerceIn(0, 23)
-                    weight[i] += w; hue[i] += hsv[0] * w; sat[i] += hsv[1] * w
+                // pass 1: vivid colours, skin counted low. pass 2 (nothing vivid): any clear tint the cover has
+                for (pass in 0..1) {
+                    val minS = if (pass == 0) 0.35f else 0.18f
+                    val weight = FloatArray(24); val hue = FloatArray(24); val sat = FloatArray(24)
+                    for (y in 0 until 48) for (x in 0 until 48) {
+                        android.graphics.Color.colorToHSV(small.getPixel(x, y), hsv)
+                        if (hsv[1] < minS || hsv[2] < 0.3f) continue
+                        var w = hsv[1] * hsv[1] * hsv[2]
+                        if (pass == 0 && hsv[0] in 8f..48f && hsv[1] < 0.8f) w *= 0.12f
+                        val i = (hsv[0] / 15f).toInt().coerceIn(0, 23)
+                        weight[i] += w; hue[i] += hsv[0] * w; sat[i] += hsv[1] * w
+                    }
+                    val best = weight.indices.maxByOrNull { weight[it] } ?: break
+                    if (weight[best] >= (if (pass == 0) 6f else 5f)) {
+                        color = android.graphics.Color.HSVToColor(floatArrayOf(hue[best] / weight[best], (sat[best] / weight[best]).coerceIn(0.55f, 0.82f), 1f))
+                        break
+                    }
                 }
-                val best = weight.indices.maxByOrNull { weight[it] } ?: return color
-                if (weight[best] >= 6f) color = android.graphics.Color.HSVToColor(floatArrayOf(hue[best] / weight[best], (sat[best] / weight[best]).coerceIn(0.6f, 0.82f), 1f))
             } catch (t: Throwable) { Log.w(TAG, "cover colour failed", t) }
             return color
         }
@@ -1369,7 +1376,7 @@ object ThunderSkin {
                 glow.setFloatUniform("unit", u)
                 glow.setFloatUniform("tint", ((tint shr 16) and 0xFF) / 255f, ((tint shr 8) and 0xFF) / 255f, (tint and 0xFF) / 255f)
                 paint.shader = glow
-                c.drawRect(r.left - 14f * u, r.centerY() - 26f * u, x + 16f * u, r.centerY() + 26f * u, paint)
+                c.drawRect(r.left - 14f * u, r.centerY() - 34f * u, x + 18f * u, r.centerY() + 34f * u, paint)
             }
             paint.shader = null
         }
@@ -1398,8 +1405,12 @@ object ThunderSkin {
             override fun onPlaybackStateChanged(state: PlaybackState?) { playing = state?.state == PlaybackState.STATE_PLAYING; onChange?.invoke() }
         }
 
+        /** Video apps put their hashtags in the title: show the words only (the raw title when nothing else is left). */
+        private fun clean(raw: String): String = raw.replace(Regex("#\\p{L}[^\\s#]*"), " ")
+            .replace(Regex("(\\s*[.~|_\u2022-]){2,}"), " ").replace(Regex("\\s+"), " ").trim(' ', '~', '|', '-').ifEmpty { raw }
+
         private fun readMeta(m: MediaMetadata?) {
-            title = m?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: ""
+            title = clean(m?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "")
             artist = m?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: ""
             val b = m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             art = if (b != null && b.width > 800) Bitmap.createScaledBitmap(b, 800, maxOf(1, b.height * 800 / b.width), true) else b
@@ -1458,7 +1469,11 @@ object ThunderSkin {
             try {
                 val t = ctl?.transportControls ?: return
                 val a = custom(shuffle)
-                if (a != null) t.sendCustomAction(a, a.extras)
+                if (a == null && (shuffle || !canRate())) {
+                    val len = duration()
+                    if (len > 0) t.seekTo((position() + if (shuffle) 10_000L else -10_000L).coerceIn(0L, len))
+                }
+                else if (a != null) t.sendCustomAction(a, a.extras)
                 else if (!shuffle && canRate()) t.setRating(if (ctl?.ratingType == Rating.RATING_HEART) Rating.newHeartRating(!liked()) else Rating.newThumbRating(!liked()))
             } catch (t: Throwable) { Log.w(TAG, "media action failed", t) }
         }
@@ -4045,7 +4060,7 @@ object ThunderSkin {
             val rad = 46f * u
             // the same glass as every quick settings card: no fill colour of its own
             ShadeGlass.under(c, box, rad, d)
-            pt.style = Paint.Style.FILL; pt.color = fade(pal.sheet, t.coerceIn(0f, 1f))
+            pt.style = Paint.Style.FILL; pt.color = fade(0xA612161F.toInt(), t.coerceIn(0f, 1f))
             c.drawRoundRect(box, rad, rad, pt)
             pt.color = pal.glass
             c.drawRoundRect(box, rad, rad, pt)
@@ -4134,10 +4149,27 @@ object ThunderSkin {
             }
         }
 
+        /** A round arrow with "10": forward when [ahead]. */
+        private fun skipIcon(c: Canvas, ahead: Boolean, x: Float, y: Float) {
+            c.save()
+            if (ahead) c.scale(-1f, 1f, x, y)
+            pt.style = Paint.Style.STROKE; pt.strokeWidth = 2.4f * u; pt.strokeCap = Paint.Cap.ROUND; pt.strokeJoin = Paint.Join.ROUND
+            pt.color = pal.onGlass
+            val r = 13f * u
+            c.drawArc(x - r, y - r, x + r, y + r, -90f, -300f, false, pt)
+            // the arc ends up right of the top, the head sits at the top and points back
+            path.reset(); path.moveTo(x + 4f * u, y - r - 5f * u); path.lineTo(x - 1f * u, y - r); path.lineTo(x + 4f * u, y - r + 5f * u)
+            c.drawPath(path, pt)
+            c.restore()
+            pt.style = Paint.Style.FILL; pt.textAlign = Paint.Align.CENTER; pt.typeface = face(true); pt.textSize = 10f * u
+            c.drawText("10", x, y + 3.5f * u, pt)
+        }
+
         /** Like / shuffle: the player's own icon when it has the button, else ours; faded when the player offers neither. */
         private fun extraIcon(c: Canvas, shuffle: Boolean, x: Float, y: Float) {
             val a = Media.custom(shuffle)
             val able = a != null || (!shuffle && Media.canRate())
+            if (!able && duration() > 0) { skipIcon(c, shuffle, x, y); return }
             val color = if (able) pal.onGlass else fade(pal.onGlass, 0.45f)
             val icon = a?.let { actionIcon(it) }
             val s = 14f * u

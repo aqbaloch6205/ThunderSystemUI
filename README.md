@@ -289,3 +289,7 @@ Media tile redesigned (cover colour wash, progress with beam, app icon, empty st
 ## v134
 
 Softer beam with a small head glow; media tile has its own layout for 1x1, 2x1, 2x2, 4x1, 4x2; empty state on tile and expanded card. Not compiled locally.
+
+## v135
+
+More visible beam, two pass cover colour, hashtags removed from titles, 10 s back / forward when the player has no like / shuffle, stronger frost under the expanded card. Not compiled locally.
