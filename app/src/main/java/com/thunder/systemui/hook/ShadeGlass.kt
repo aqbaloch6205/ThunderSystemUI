@@ -21,7 +21,7 @@ import java.util.function.ObjIntConsumer
 object ShadeGlass {
     private const val TAG = "ThunderShadeGlass"
     private const val SCALE = 0.33f
-    private const val TILE_BLUR_DP = 4f
+    private const val TILE_BLUR_DP = 9f
     private const val SHEET_BLUR_DP = 22f
 
     private val main = Handler(Looper.getMainLooper())
@@ -36,7 +36,11 @@ object ShadeGlass {
     private var watched: View? = null
     private val tmp = IntArray(2)
 
-    val ready get() = tile != null
+    /** Follows the "Liquid glass panel" switch. Off = nothing is captured or drawn. */
+    var enabled = false
+        set(v) { if (field != v) { field = v; if (!v) drop() } }
+
+    val ready get() = enabled && tile != null
 
     private val follow = ViewTreeObserver.OnPreDrawListener {
         for ((v, at) in hosts) {
@@ -49,6 +53,7 @@ object ShadeGlass {
 
     /** Call when the shade starts to open. */
     fun grab(skin: View) {
+        if (!enabled) return
         if (watched !== skin) { skin.viewTreeObserver.addOnPreDrawListener(follow); watched = skin }
         val gen = ++generation
         val d = skin.resources.displayMetrics.density
@@ -164,6 +169,8 @@ object ShadeGlass {
                 c.a = 1.0;
                 half luma = dot(c.rgb, half3(0.2126, 0.7152, 0.0722));
                 c.rgb = clamp(mix(half3(luma), c.rgb, 1.15), 0.0, 1.0);
+                // bright screens behind are pulled down more, so white icons and text stay readable
+                c.rgb *= 1.0 - mix(0.10, 0.42, smoothstep(0.35, 0.95, float(luma)));
                 float light = clamp(dot(n, float2(-0.55, -0.835)), 0.0, 1.0);
                 float lit = smoothstep(-rimWidth, 0.0, d) * (0.18 + 0.5 * light) + bend * 0.12 * light;
                 c.rgb = clamp(c.rgb + half3(lit), 0.0, 1.0);
@@ -185,7 +192,7 @@ object ShadeGlass {
 
     /** The lens under a plate. Draw it BEFORE the plate's tint. Returns false = no picture yet. */
     fun under(c: Canvas, r: RectF, rad: Float, d: Float): Boolean {
-        val bmp = tile ?: return false
+        val bmp = tile?.takeIf { enabled } ?: return false
         if (!c.isHardwareAccelerated || r.width() <= 0f || r.height() <= 0f) return false
         return try {
             val src = source(bmp) ?: return false
@@ -204,7 +211,7 @@ object ShadeGlass {
 
     /** The blurred screen behind the whole sheet. */
     fun backdrop(c: Canvas, path: Path): Boolean {
-        val bmp = sheet ?: return false
+        val bmp = sheet?.takeIf { enabled } ?: return false
         if (!c.isHardwareAccelerated) return false
         paint.shader = source(bmp) ?: return false
         c.drawPath(path, paint)

@@ -109,7 +109,7 @@ class QuickSettingsActivity : Activity() {
 
         col.addView(toggleCard(
             "Liquid glass panel",
-            "Glass light over the whole panel and a lighter tint behind it.",
+            "On: real glass (the screen behind is blurred and bent through every tile). Off: the normal look.",
             StatusKeys.int(contentResolver, StatusKeys.QS_PANEL_GLASS, 0) != 0,
             StatusKeys.QS_PANEL_GLASS
         ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })

@@ -84,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v98"
+    private const val BUILD = "v99"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -160,6 +160,7 @@ object ThunderSkin {
         if (group.getChildAt(group.childCount - 1) !== s) s.bringToFront()
         if (lastOn) reshove()
         if (!lastOn) {
+            QsCfg.read(s.context)
             ShadeGlass.grab(s)
             // split shade: the side the pull came from decides (left = notifications only, right = quick settings only);
             // an open by command (launcher swipe, tap) says it itself: mode 0 = notifications, 1 = quick settings
@@ -472,7 +473,7 @@ object ThunderSkin {
         }
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         fun draw(c: Canvas, r: RectF, rad: Float, d: Float) {
-            if (!QsCfg.glass || !c.isHardwareAccelerated || r.width() <= 0f || r.height() <= 0f) return
+            if (!QsCfg.glass || ShadeGlass.ready || !c.isHardwareAccelerated || r.width() <= 0f || r.height() <= 0f) return
             try {
                 shader.setFloatUniform("origin", r.left, r.top)
                 shader.setFloatUniform("size", r.width(), r.height())
@@ -533,7 +534,7 @@ object ThunderSkin {
         fun draw(c: Canvas) {
             fill.color = color
             val r = minOf(rad, rect.width() / 2f, rect.height() / 2f)
-            if (QsCfg.glass) ShadeGlass.under(c, rect, r, dens)
+            ShadeGlass.under(c, rect, r, dens)
             c.drawRoundRect(rect, r, r, fill)
             c.drawRoundRect(rect, r, r, edge)
             GlassFx.draw(c, rect, r, dens)
@@ -1118,6 +1119,7 @@ object ThunderSkin {
             val pg = StatusKeys.int(cr, StatusKeys.QS_PANEL_GLASS, 0) != 0
             val gt = StatusKeys.int(cr, StatusKeys.QS_GLASS_TYPE, 0)
             if (pg != panelGlass || gt != glassType) { panelGlass = pg; glassType = gt; stamp++ }
+            ShadeGlass.enabled = panelGlass
             if (blurState(c)) { stamp++; push(c) }
             TileColors.read(cr)
             val look = StatusKeys.int(cr, "thunder_qs_icon_style", ThunderGlyphs.SOLID).coerceIn(0, ThunderGlyphs.STYLE_NAMES.size - 1)
@@ -2374,7 +2376,7 @@ object ThunderSkin {
             val rad = minOf(QsStyles.radiusFrac(QsCfg.style) * minOf(r.width(), r.height()), 36f * d)
             // a dark base keeps the white text readable on both themes
             pt.color = pal.glass
-            if (QsCfg.glass) ShadeGlass.under(c, r, rad, d)
+            ShadeGlass.under(c, r, rad, d)
             c.drawRoundRect(r, rad, rad, pt)
             GlassFx.draw(c, r, rad, d)
             pt.style = Paint.Style.STROKE
@@ -2524,7 +2526,7 @@ object ThunderSkin {
             fun box(b: RectF, rad: Float) {
                 pt.style = Paint.Style.FILL
                 pt.color = if (st == QsStyles.NEON) 0x14FFFFFF else pal.glass
-                if (QsCfg.glass && st != QsStyles.NEON) { ShadeGlass.under(c, b, rad, d); pt.color = pal.glass }
+                if (st != QsStyles.NEON) ShadeGlass.under(c, b, rad, d)
                 c.drawRoundRect(b, rad, rad, pt)
                 if (st == QsStyles.NEON) { pt.style = Paint.Style.STROKE; pt.strokeWidth = 1.4f * d; pt.color = 0x73FFFFFF; c.drawRoundRect(b, rad, rad, pt); pt.style = Paint.Style.FILL }
                 else GlassFx.draw(c, b, rad, d)
@@ -2655,7 +2657,7 @@ object ThunderSkin {
             val b = RectF(r.left + ix, r.top + iy, r.right - ix, r.bottom - iy)
             val rad = minOf(b.width(), b.height()) / 2f
             pt.color = if (pal.night) SliderArt.TRACK else 0x80343D52.toInt()   // frosted glass track, not black
-            if (QsCfg.glass && shine >= 1f) ShadeGlass.under(c, b, rad, d)
+            if (shine >= 1f) ShadeGlass.under(c, b, rad, d)
             c.drawRoundRect(b, rad, rad, pt)
             c.save()
             ccPath.reset(); ccPath.addRoundRect(b, rad, rad, Path.Direction.CW)
@@ -2738,7 +2740,7 @@ object ThunderSkin {
             val rad = if (h == 1) r.height() * 0.5f else 26f * d
             fill.style = Paint.Style.FILL
             fill.color = if (st == QsStyles.NEON) 0x0DFFFFFF else pal.glass
-            if (QsCfg.glass && st != QsStyles.NEON) ShadeGlass.under(c, r, rad, d)
+            if (st != QsStyles.NEON) ShadeGlass.under(c, r, rad, d)
             c.drawRoundRect(r, rad, rad, fill)
             stroke.color = if (selected) 0xFFFFFFFF.toInt() else if (editing) 0x66FFFFFF else if (st == QsStyles.NEON) (if (on) (accent or (0xFF shl 24)) else 0x73FFFFFF) else 0x33FFFFFF
             stroke.strokeWidth = if (selected) 2f * d else d
@@ -3619,14 +3621,14 @@ object ThunderSkin {
                 path.reset(); rect.set(0f, -r, width.toFloat(), height.toFloat())
                 path.addRoundRect(rect, floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r), Path.Direction.CW)
                 ShadeGlass.host = this
-                if (ShadeGlass.backdrop(c, path)) bg.color = 0x3312161F
+                if (ShadeGlass.backdrop(c, path)) bg.color = 0x5912161F
                 c.drawPath(path, bg)
                 line.shader = LinearGradient(0f, height - r, 0f, height.toFloat(), pal.strokeB, pal.strokeA, Shader.TileMode.CLAMP)
                 rect.set(d / 2, -r, width - d / 2, height - d / 2)
                 path.reset(); path.addRoundRect(rect, floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r), Path.Direction.CW)
                 c.drawPath(path, line)
                 handle.color = pal.sub
-                if (QsCfg.panelGlass) { rect.set(0f, -r, width.toFloat(), height.toFloat()); PanelGlass.draw(c, rect, r, d) }
+                if (QsCfg.panelGlass && !ShadeGlass.ready) { rect.set(0f, -r, width.toFloat(), height.toFloat()); PanelGlass.draw(c, rect, r, d) }
                 rect.set(width / 2f - 18f * d, height - 14f * d, width / 2f + 18f * d, height - 10f * d)
                 c.drawRoundRect(rect, 2f * d, 2f * d, handle)
             }
