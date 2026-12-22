@@ -2001,6 +2001,10 @@ object ThunderSkin {
 
         // v75p: plate style (split quick settings side): rounded icon plates + label, 3 rows per page, swipe between pages
         /** v75s: true on the quick settings side of the split shade: its own tile layout, 4 rows on tall screens. */
+        /** How far above the grid the page may scroll (the header's room), and who moves the header with it. */
+        var lead: () -> Float = { 0f }
+        var onScrolled: ((Float) -> Unit)? = null
+        private val edgeFade = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
         var split = false
             set(v) {
                 if (field == v) return
@@ -2363,7 +2367,17 @@ object ThunderSkin {
             c.save()
             val bleed = 12f * d
             val scrolls = contentH > height + 1f
-            c.clipRect(-bleed, if (scrolls) 0f else -bleed, width + bleed, height + if (scrolls) 0f else bleed)
+            val up = if (split && !editing) lead() else 0f
+            val over = if (scrolls) scroll.coerceIn(0f, up) else 0f
+            onScrolled?.invoke(over)
+            val top = if (scrolls) -over else -bleed
+            val bottom = height + if (scrolls) 0f else bleed
+            // soft edges only where something is actually hidden past them
+            val fadeTop = if (scrolls) (scroll / (24f * d)).coerceIn(0f, 1f) * 28f * d else 0f
+            val fadeBottom = if (scrolls) ((contentH - height - scroll) / (24f * d)).coerceIn(0f, 1f) * 28f * d else 0f
+            val layer = if (fadeTop > 0.5f || fadeBottom > 0.5f) c.saveLayer(-bleed, top, width + bleed, bottom, null) else -1
+            c.save()
+            c.clipRect(-bleed, top, width + bleed, bottom)
             c.translate(0f, -scroll)
             ShadeGlass.dy = -scroll
             beginFrame()
@@ -2439,6 +2453,18 @@ object ThunderSkin {
                     c.drawText("${sc.w}×${sc.h}", rects[i].centerX(), rects[i].centerY() + 8f * d, ink)
                     ink.textAlign = Paint.Align.LEFT
                 }
+            }
+            c.restore()
+            if (layer >= 0) {
+                if (fadeTop > 0.5f) {
+                    edgeFade.shader = LinearGradient(0f, top, 0f, top + fadeTop, 0, -1, Shader.TileMode.CLAMP)
+                    c.drawRect(-bleed, top, width + bleed, top + fadeTop, edgeFade)
+                }
+                if (fadeBottom > 0.5f) {
+                    edgeFade.shader = LinearGradient(0f, bottom - fadeBottom, 0f, bottom, -1, 0, Shader.TileMode.CLAMP)
+                    c.drawRect(-bleed, bottom - fadeBottom, width + bleed, bottom, edgeFade)
+                }
+                c.restoreToCount(layer)
             }
             c.restore()
             ShadeGlass.dy = 0f
@@ -4386,7 +4412,20 @@ object ThunderSkin {
                 c.drawRoundRect(rect, 2f * d, 2f * d, handle)
             }
         }
-        private val content = LinearLayout(ctx)
+        /** Tiles scrolled up into the header's room lie outside the grid's bounds: touches there are handed to the grid. */
+        private val content = object : LinearLayout(ctx) {
+            private var toGrid = false
+            override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+                val x = (qs.left + gridCard.left + grid.left).toFloat()
+                val y = (qs.top + gridCard.top + grid.top).toFloat()
+                if (e.actionMasked == MotionEvent.ACTION_DOWN)
+                    toGrid = shift > 0f && qs.visibility == View.VISIBLE && e.y < y && e.y >= y - shift
+                if (!toGrid) return super.dispatchTouchEvent(e)
+                val copy = MotionEvent.obtain(e)
+                copy.offsetLocation(-x, -y)
+                return try { grid.dispatchTouchEvent(copy) } finally { copy.recycle() }
+            }
+        }
         private val parts = ArrayList<View>()
         private val qs = LinearLayout(ctx)
         private val grid = QsGrid(ctx, pal)
@@ -4432,6 +4471,8 @@ object ThunderSkin {
             // the stock status bar height: the status row takes exactly that, so the clock sits where the stock one does
             add(statusRow, maxOf(sb, (24 * d).toInt()), 0f)
             header.onReset = { grid.resetLayout() }
+            grid.lead = { if (header.height > 0) (qs.top + gridCard.top + grid.top - header.top).toFloat() else 0f }
+            grid.onScrolled = { px -> if (px != shift) { shift = px; placeHeader() } }
             grid.onExpand = { sp, r -> showPanel(sp, r) }
             slider.onExpand = { sp, r -> showPanel(sp, r) }
             volume.onExpand = { sp, r -> showPanel(sp, r) }
@@ -4569,6 +4610,16 @@ object ThunderSkin {
 
         private fun smooth(x: Float): Float { val t = x.coerceIn(0f, 1f); return t * t * (3f - 2f * t) }
 
+        /** How far the header has scrolled up with the tiles. */
+        private var shift = 0f
+        private var headerIn = 1f
+        private fun placeHeader() {
+            val gone = if (header.height > 0) (shift / header.height).coerceIn(0f, 1f) else 0f
+            header.translationY = (1f - headerIn) * 16f * d - shift
+            header.alpha = headerIn * (1f - gone)
+            header.visibility = if (gone >= 1f) View.INVISIBLE else View.VISIBLE
+        }
+
         fun setExpansion(f: Float) {
             val h = if (height > 0) height.toFloat() else resources.displayMetrics.heightPixels.toFloat()
             sheet.translationY = -(1f - f) * h
@@ -4577,6 +4628,7 @@ object ThunderSkin {
                 val a = smooth((f - 0.22f - 0.09f * i) / 0.4f)
                 v.alpha = a
                 v.translationY = (1f - a) * 16f * d
+                if (v === header) { headerIn = a; placeHeader() }
             }
         }
 

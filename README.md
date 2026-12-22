@@ -305,3 +305,7 @@ Progress glides every frame (card) / ~30 fps (tile), no steps back on late playe
 ## v138
 
 Landscape shade: eight column grid with smaller cells, centred; sheet covers the cutout strip. Not compiled locally.
+
+## v139
+
+Control centre scrolls as one page (header moves with the tiles), soft fade at the edges instead of a hard cut. Not compiled locally.
