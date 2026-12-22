@@ -109,9 +109,16 @@ class QuickSettingsActivity : Activity() {
 
         col.addView(toggleCard(
             "Liquid glass panel",
-            "On: the liquid glass look (bright rim, colour fringe, sheen) on the panel, tiles, cards and sliders. Off: plain frosted. With the system Blur off, the panel brings its own dense frosted base either way.",
+            "Glass light over the whole panel and a lighter tint behind it.",
             StatusKeys.int(contentResolver, StatusKeys.QS_PANEL_GLASS, 0) != 0,
             StatusKeys.QS_PANEL_GLASS
+        ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+
+        col.addView(toggleCard(
+            "Always blur the shade",
+            "On: the shade keeps the real live blur (the stock animated blur) even when the system Blur switch is off. Only the shade is affected, the rest of SystemUI follows the switch. Needs the Thunder blur smali patch.",
+            StatusKeys.int(contentResolver, StatusKeys.QS_FORCE_BLUR, 1) != 0,
+            StatusKeys.QS_FORCE_BLUR
         ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
         col.addView(toggleCard(
