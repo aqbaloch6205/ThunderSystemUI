@@ -4625,6 +4625,17 @@ object ThunderSkin {
             slider.flat = pills; volume.flat = pills
             gridCard.styled = false // the plate grid draws its own cards (the big tiles sit above the first one)
             sliderCard.styled = pills
+            // v113: landscape is too short for two stacked pills (the card was squeezed and the volume pill hung out of it): one row, side by side
+            val row = land && pills
+            sliderCard.orientation = if (row) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            for ((i, v) in listOf<View>(slider, volume).withIndex()) {
+                val lp = v.layoutParams as LinearLayout.LayoutParams
+                lp.width = if (row) 0 else ViewGroup.LayoutParams.MATCH_PARENT
+                lp.weight = if (row) 1f else 0f
+                lp.topMargin = if (i == 1 && !row) (8 * d).toInt() else 0
+                lp.marginStart = if (i == 1 && row) (12 * d).toInt() else 0
+                v.layoutParams = lp
+            }
             grid.split = qsOnly
             grid.styled = styled
             grid.compact = single && styled && !editing
