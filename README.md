@@ -277,3 +277,7 @@ Candy / Gem / Leaf plates on the icons of wide and big tiles (single shade heade
 ## v131
 
 Expanded media player (long press on the media tile): tall card, album art on top fading into the same glass as the quick settings cards, title marquee, like / shuffle (the player's own buttons), volume, Media output. Restart SystemUI after installing. Not compiled locally.
+
+## v132
+
+Expanded player: progress, play button and volume colour from the album art; headlight beam (AGSL) behind the progress head; QS sheet tint under the card. Not compiled locally.

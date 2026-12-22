@@ -30,7 +30,6 @@ import android.graphics.BitmapShader
 import android.graphics.Matrix
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
-import android.graphics.RadialGradient
 import android.media.Rating
 import android.graphics.RuntimeShader
 import android.view.KeyEvent
@@ -3675,6 +3674,33 @@ object ThunderSkin {
         private var appIcon: Drawable? = null
         private val actionIcons = HashMap<String, Drawable?>()
         private var marqueeTitle = ""
+        /** The progress colour, taken from the cover. */
+        private var accent = 0xFFB4D2FF.toInt()
+        private var accentOf: Bitmap? = null
+        private val beam = Paint(Paint.ANTI_ALIAS_FLAG)
+        /** Headlight: a cone that is thin at the head of the level and opens backwards. Gaussian falloff on every side, so no edge and no grain. */
+        private val beamShader = try {
+            RuntimeShader("""
+                uniform float2 head;
+                uniform float start;
+                uniform float unit;
+                uniform float3 tint;
+                half4 main(float2 p) {
+                    float back = max(head.x - p.x, 0.0) / unit;
+                    float front = max(p.x - head.x, 0.0) / unit;
+                    float dy = abs(p.y - head.y) / unit;
+                    float spread = 2.6 + back * 0.15;
+                    float a = exp(-(dy * dy) / (spread * spread))
+                            * exp(-(back * back) / 8100.0)
+                            * exp(-(front * front) / 14.0);
+                    a *= 1.0 - smoothstep(20.0, 30.0, dy);
+                    a *= smoothstep(start - 14.0 * unit, start + 14.0 * unit, p.x);
+                    a *= 0.85;
+                    float3 col = mix(tint, float3(1.0), 0.7 * exp(-(back * back) / 500.0));
+                    return half4(half3(col * a), half(a));
+                }
+            """)
+        } catch (t: Throwable) { Log.w(TAG, "beam shader failed", t); null }
         private var marqueeFrom = 0L
         private var t = 0f
         private var closing = false
@@ -3733,6 +3759,37 @@ object ThunderSkin {
 
         private fun fade(color: Int, a: Float) = (color and 0x00FFFFFF) or (((color ushr 24) * a).toInt().coerceIn(0, 255) shl 24)
 
+        /** The strongest colour of the cover (hues weighted by how vivid they are), lifted so it reads on glass. Grey covers give white. */
+        private fun pickAccent() {
+            val cover = Media.art
+            if (cover === accentOf) return
+            accentOf = cover
+            accent = 0xFFB4D2FF.toInt()
+            if (cover == null) return
+            try {
+                val soft = if (cover.config == Bitmap.Config.HARDWARE) cover.copy(Bitmap.Config.ARGB_8888, false) else cover
+                val small = Bitmap.createScaledBitmap(soft, 32, 32, true)
+                val weight = FloatArray(24); val hue = FloatArray(24); val sat = FloatArray(24)
+                val hsv = FloatArray(3)
+                for (y in 0 until 32) for (x in 0 until 32) {
+                    android.graphics.Color.colorToHSV(small.getPixel(x, y), hsv)
+                    if (hsv[1] < 0.2f || hsv[2] < 0.2f) continue
+                    val w = hsv[1] * hsv[1] * hsv[2]
+                    val i = (hsv[0] / 15f).toInt().coerceIn(0, 23)
+                    weight[i] += w; hue[i] += hsv[0] * w; sat[i] += hsv[1] * w
+                }
+                val best = weight.indices.maxByOrNull { weight[it] } ?: return
+                accent = if (weight[best] < 4f) -1
+                    else android.graphics.Color.HSVToColor(floatArrayOf(hue[best] / weight[best], (sat[best] / weight[best]).coerceIn(0.45f, 0.72f), 1f))
+            } catch (t: Throwable) { Log.w(TAG, "cover colour failed", t) }
+        }
+
+        /** [color] mixed towards white by [f]. */
+        private fun lift(color: Int, f: Float): Int {
+            fun ch(shift: Int): Int { val v = (color shr shift) and 0xFF; return (v + (255 - v) * f).toInt() shl shift }
+            return (0xFF shl 24) or ch(16) or ch(8) or ch(0)
+        }
+
         private fun boxPath(rad: Float) { path.reset(); path.addRoundRect(box, rad, rad, Path.Direction.CW) }
 
         /** Cover across the whole card width. Its alpha runs out towards the bottom, so whatever the card is made of shows through. */
@@ -3757,7 +3814,7 @@ object ThunderSkin {
             c.drawPath(path, pt)
             pt.shader = null
             c.restore()
-            mask.shader = LinearGradient(0f, art.top + art.width() * 0.56f, 0f, art.top + art.width() * 0.93f, -1, 0, Shader.TileMode.CLAMP)
+            mask.shader = LinearGradient(0f, art.top + art.width() * 0.50f, 0f, art.top + art.width() * 0.92f, -1, 0, Shader.TileMode.CLAMP)
             c.drawRect(art, mask)
             c.restoreToCount(save)
         }
@@ -3812,8 +3869,11 @@ object ThunderSkin {
             val rad = 46f * u
             // the same glass as every quick settings card: no fill colour of its own
             ShadeGlass.under(c, box, rad, d)
-            pt.style = Paint.Style.FILL; pt.color = pal.glass
+            pt.style = Paint.Style.FILL; pt.color = fade(pal.sheet, t.coerceIn(0f, 1f))
             c.drawRoundRect(box, rad, rad, pt)
+            pt.color = pal.glass
+            c.drawRoundRect(box, rad, rad, pt)
+            pickAccent()
             val a = ((t - 0.5f) / 0.5f).coerceIn(0f, 1f)
             drawArt(c, rad, a)
             GlassFx.draw(c, box, rad, d)
@@ -3843,16 +3903,19 @@ object ThunderSkin {
             pt.style = Paint.Style.FILL; pt.color = 0x38FFFFFF
             c.drawRoundRect(seek, h, h, pt)
             if (f > 0f) {
-                // soft light trailing the head of the level
-                val gx = 70f * u
-                c.save(); c.clipRect(seek.left, seek.centerY() - 20f * u, x, seek.centerY() + 20f * u)
-                c.translate(x, seek.centerY()); c.scale(1f, 0.26f)
-                pt.color = -1; pt.shader = RadialGradient(0f, 0f, gx, 0x80BFD8FF.toInt(), 0x00BFD8FF, Shader.TileMode.CLAMP)
-                c.drawCircle(0f, 0f, gx, pt)
-                c.restore()
-                pt.shader = LinearGradient(seek.left, 0f, x, 0f, 0xFFB4D2FF.toInt(), -1, Shader.TileMode.CLAMP)
+                pt.color = -1 // the paint alpha would dim the gradient
+                pt.shader = LinearGradient(seek.left, 0f, maxOf(x, seek.left + 1f), 0f, accent, lift(accent, 0.75f), Shader.TileMode.CLAMP)
                 c.drawRoundRect(seek.left, seek.top, x, seek.bottom, h, h, pt)
                 pt.shader = null
+                val glow = beamShader
+                if (glow != null && c.isHardwareAccelerated) {
+                    glow.setFloatUniform("head", x, seek.centerY())
+                    glow.setFloatUniform("start", seek.left)
+                    glow.setFloatUniform("unit", u)
+                    glow.setFloatUniform("tint", ((accent shr 16) and 0xFF) / 255f, ((accent shr 8) and 0xFF) / 255f, (accent and 0xFF) / 255f)
+                    beam.shader = glow
+                    c.drawRect(seek.left - 14f * u, seek.centerY() - 30f * u, x + 14f * u, seek.centerY() + 30f * u, beam)
+                }
             }
             pt.color = pal.onSub; pt.typeface = face(false); pt.textSize = 14f * u
             pt.textAlign = Paint.Align.LEFT; c.drawText(time(if (len > 0) (f * len).toLong() else 0L), seek.left, seek.bottom + 27f * u, pt)
@@ -3860,7 +3923,7 @@ object ThunderSkin {
         }
 
         private fun drawKeys(c: Canvas) {
-            pt.style = Paint.Style.FILL; pt.color = 0x1FFFFFFF
+            pt.style = Paint.Style.FILL; pt.color = (accent and 0x00FFFFFF) or 0x40000000
             c.drawCircle(keys[2].centerX(), keys[2].centerY(), 28f * u, pt)
             for (i in keys.indices) {
                 val x = keys[i].centerX(); val y = keys[i].centerY()
@@ -3887,7 +3950,7 @@ object ThunderSkin {
         private fun extraIcon(c: Canvas, shuffle: Boolean, x: Float, y: Float) {
             val a = Media.custom(shuffle)
             val able = a != null || (!shuffle && Media.canRate())
-            val color = if (able) pal.onGlass else fade(pal.onGlass, 0.35f)
+            val color = if (able) pal.onGlass else fade(pal.onGlass, 0.45f)
             val icon = a?.let { actionIcon(it) }
             val s = 14f * u
             if (icon != null) {
@@ -3924,7 +3987,7 @@ object ThunderSkin {
             c.drawRoundRect(vol, h, h, pt)
             path.reset(); path.addRoundRect(vol, h, h, Path.Direction.CW)
             c.save(); c.clipPath(path)
-            pt.color = 0xF2FFFFFF.toInt()
+            pt.color = lift(accent, 0.55f)
             c.drawRect(vol.left, vol.top, vol.left + vol.width() * v, vol.bottom, pt)
             c.restore()
             val dim = fade(pal.onGlass, 0.5f)
