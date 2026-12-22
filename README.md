@@ -272,3 +272,8 @@ Fixed Candy / Gem plate shine depending on the previous draw. Icons for Night li
 ## v93
 
 Candy / Gem / Leaf plates on the icons of wide and big tiles (single shade header included).
+
+
+## v131
+
+Expanded media player (long press on the media tile): tall card, album art on top fading into the same glass as the quick settings cards, title marquee, like / shuffle (the player's own buttons), volume, Media output. Restart SystemUI after installing. Not compiled locally.
