@@ -109,7 +109,7 @@ class QuickSettingsActivity : Activity() {
 
         col.addView(toggleCard(
             "Liquid glass panel",
-            "Glass light over the whole panel and a lighter tint behind it.",
+            "On: the liquid glass look (bright rim, colour fringe, sheen) on the panel, tiles, cards and sliders. Off: plain frosted. With the system Blur off, the panel brings its own dense frosted base either way.",
             StatusKeys.int(contentResolver, StatusKeys.QS_PANEL_GLASS, 0) != 0,
             StatusKeys.QS_PANEL_GLASS
         ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })

@@ -432,6 +432,32 @@ object ThunderSkin {
                     float2 k = abs(q) - (size * 0.5 - radius);
                     float sd = length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - radius;
                     float cover = clamp(0.5 - sd, 0.0, 1.0);
+                    if (kind > 1.5) {
+                        // v95 liquid glass (the HyperOS look): bright specular rim (strong top left, softer bottom right), a thin warm / cool colour
+                        // fringe just inside it, a faint dark refraction ring, a soft inner glow and a top sheen. No backdrop needed.
+                        if (cover <= 0.0) return half4(0.0);
+                        float px = max(-sd, 0.0) / dens;
+                        float2 m = max(k, 0.0);
+                        float2 g = (m.x + m.y > 0.0) ? normalize(m) : (k.x > k.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
+                        float2 n = g * float2(q.x < 0.0 ? -1.0 : 1.0, q.y < 0.0 ? -1.0 : 1.0);
+                        float ld = dot(n, float2(-0.6, -0.8));
+                        float top = max(ld, 0.0);
+                        float low = max(-ld, 0.0);
+                        float rim = exp(-px / 0.8);
+                        float spec = rim * (0.22 + 0.70 * top * top + 0.38 * low * low);
+                        float fx = (px - 1.8) / 1.2;
+                        float fr = exp(-fx * fx);
+                        half3 warm = half3(1.0, 0.70, 0.32) * half(fr * top * 0.50);
+                        half3 cool = half3(0.32, 0.72, 1.0) * half(fr * low * 0.50);
+                        float dx = (px - 7.0) / 3.5;
+                        float dark = exp(-dx * dx) * 0.06;
+                        float inner = exp(-px / 6.0) * (0.05 * low + 0.10 * top);
+                        float sheen = 0.13 * (1.0 - smoothstep(0.0, 0.5, (p.y - origin.y) / size.y));
+                        float w = clamp(spec + inner + sheen, 0.0, 1.0);
+                        float a = clamp(w + fr * (top + low) * 0.55 + dark, 0.0, 1.0);
+                        half3 col = min(half3(half(w)) + warm + cool, half3(half(a)));
+                        return half4(col, half(a)) * half(cover);
+                    }
                     if (kind > 0.5) {
                         // curved lens (clean): a rounded bevel around a carved centre. White light only, no colour fringe.
                         if (cover <= 0.0) return half4(0.0);
@@ -471,13 +497,14 @@ object ThunderSkin {
         }
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         fun draw(c: Canvas, r: RectF, rad: Float, d: Float) {
-            if (!QsCfg.glass || !c.isHardwareAccelerated || r.width() <= 0f || r.height() <= 0f) return
+            // v95: the Liquid glass panel switch is the master: off = plain frosted plates, on = the glass light
+            if (!QsCfg.glass || !QsCfg.panelGlass || !c.isHardwareAccelerated || r.width() <= 0f || r.height() <= 0f) return
             try {
                 shader.setFloatUniform("origin", r.left, r.top)
                 shader.setFloatUniform("size", r.width(), r.height())
                 shader.setFloatUniform("radius", minOf(rad, r.width() / 2f, r.height() / 2f))
                 shader.setFloatUniform("dens", d)
-                shader.setFloatUniform("kind", QsCfg.glassType.toFloat())
+                shader.setFloatUniform("kind", (if (QsCfg.panelGlass && QsCfg.glassType == 0) 2 else QsCfg.glassType).toFloat())
                 paint.shader = shader
                 c.drawRoundRect(r, rad, rad, paint)
             } catch (t: Throwable) { Log.w(TAG, "glass failed", t) }
@@ -975,6 +1002,40 @@ object ThunderSkin {
     }
 
     /**
+     * v96: our own backdrop blur, for when the stock shade blur is off (the ROM's Blur tile): a BackgroundBlurDrawable of the shade's own
+     * ViewRootImpl (hidden API, reflection), i.e. a blur region the compositor blurs behind this window, in the shape of [draw]'s rect. It follows
+     * the view while the shade is pulled. One region for the whole sheet: one extra blur pass, cheap on a Snapdragon 865.
+     * Needs the window manager to allow blur at all ([QsCfg.crossBlur]); otherwise [draw] does nothing and the sheet's dense frosted base is used.
+     */
+    private class BackBlur {
+        private var dr: Drawable? = null
+        private var root: Any? = null
+        private var failed = false
+        private var mRadius: java.lang.reflect.Method? = null
+        private var mCorner: java.lang.reflect.Method? = null
+        fun draw(v: View, c: Canvas, r: RectF, cornerPx: Float, blurPx: Int): Boolean {
+            if (!c.isHardwareAccelerated || blurPx <= 0) return false
+            try {
+                val vr = View::class.java.getMethod("getViewRootImpl").invoke(v) ?: return false
+                if (vr !== root) { root = vr; dr = null; failed = false }
+                if (failed) return false
+                if (dr == null) {
+                    val d = vr.javaClass.getMethod("createBackgroundBlurDrawable").invoke(vr) as? Drawable
+                    if (d == null) { failed = true; return false }
+                    mRadius = d.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType)
+                    mCorner = d.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType)
+                    dr = d
+                }
+                val d = dr ?: return false
+                mRadius?.invoke(d, blurPx); mCorner?.invoke(d, cornerPx)
+                d.setBounds(Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom))
+                d.draw(c)
+                return true
+            } catch (t: Throwable) { Log.w(TAG, "own blur failed: ${t.cause ?: t}"); failed = true; dr = null; return false }
+        }
+    }
+
+    /**
      * v94: the OEM slider colours, one place for every slider (pill, tall, panel): frosted track, pure white level, and an icon that is white on the
      * glass and dark grey where the level covers it (no orange sun / blue speaker any more).
      */
@@ -1065,8 +1126,24 @@ object ThunderSkin {
         var glass = true
         var panelGlass = false
         var glassType = 0
+        /** v95: is the system window blur really running (cross window blur on, not switched off by the ROM's Blur tile / developer option)? */
+        var sysBlur = true
+        /** v96: the window manager allows blur behind at all (then [BackBlur] works even while the stock shade blur is switched off). */
+        var crossBlur = true
         var stamp = 0
         fun plate() = QsStyles.plate(style)
+        private fun sysBool(k: String): Boolean = try {
+            Class.forName("android.os.SystemProperties").getMethod("getBoolean", String::class.java, Boolean::class.javaPrimitiveType).invoke(null, k, false) as Boolean
+        } catch (_: Throwable) { false }
+        /** Reads the blur state: [crossBlur] (window manager) and [sysBlur] (the stock shade blur really runs). Returns true when either changed. */
+        private fun blurState(c: Context): Boolean {
+            val cross = try { (c.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).isCrossWindowBlurEnabled } catch (_: Throwable) { true }
+            val devOff = try { Settings.Global.getInt(c.contentResolver, "disable_window_blurs", 0) != 0 } catch (_: Throwable) { false }
+            val stock = cross && !devOff && !sysBool("persist.sysui.disableBlur")
+            val ch = cross != crossBlur || stock != sysBlur
+            crossBlur = cross; sysBlur = stock
+            return ch
+        }
         fun read(c: Context) {
             val cr = c.contentResolver
             val s = QsStyles.clamp(StatusKeys.int(cr, StatusKeys.QS_STYLE, QsStyles.VIVO))
@@ -1077,6 +1154,7 @@ object ThunderSkin {
             val pg = StatusKeys.int(cr, StatusKeys.QS_PANEL_GLASS, 0) != 0
             val gt = StatusKeys.int(cr, StatusKeys.QS_GLASS_TYPE, 0)
             if (pg != panelGlass || gt != glassType) { panelGlass = pg; glassType = gt; stamp++ }
+            if (blurState(c)) stamp++
             TileColors.read(cr)
             val look = StatusKeys.int(cr, "thunder_qs_icon_style", ThunderGlyphs.SOLID).coerceIn(0, ThunderGlyphs.STYLE_NAMES.size - 1)
             if (look != ThunderGlyphs.style) { ThunderGlyphs.style = look; stamp++ }
@@ -2600,7 +2678,7 @@ object ThunderSkin {
         private fun autoBright() = Live.autoBright(context)
 
         /** A tall capsule slider: glass track, white fill, icon white on the glass and dark on the level ([SliderArt]). */
-        fun drawTall(c: Canvas, r: RectF, spec: String, selected: Boolean, v: Float, vertical: Boolean, iconOnly: Boolean, inset: Float = 0.09f, shine: Float = 1f) {
+        fun drawTall(c: Canvas, r: RectF, spec: String, selected: Boolean, v: Float, vertical: Boolean, iconOnly: Boolean, inset: Float = 0.09f, shine: Float = 1f, colored: Boolean = true) {
             val pt = ccPaint.apply { reset(); isAntiAlias = true }
             val bright = spec == Media.BRIGHT
             val ix = if (vertical) r.width() * inset else 0f
@@ -2624,8 +2702,8 @@ object ThunderSkin {
             val covered: RectF? = if (iconOnly) null else if (vertical) RectF(b.left, b.bottom - b.height() * v, b.right, b.bottom) else RectF(b.left, b.top, b.left + b.width() * v, b.bottom)
             val auto = bright && autoBright() && !flatPill
             SliderArt.dual(c, covered) { dcol ->
-                // the horizontal pill (start / end of the card animation) is the shade slider itself: coloured icon like it
-                val col = if (flatPill) (if (bright) SliderArt.ORANGE else SliderArt.BLUE) else dcol
+                // shade sliders (pill, tall in the split shade) keep the coloured icon; only the slot inside the expanded card is neutral (colored = false)
+                val col = if (flatPill || colored) (if (bright) SliderArt.ORANGE else SliderArt.BLUE) else dcol
                 pt.color = col; pt.style = Paint.Style.FILL
                 pt.strokeCap = Paint.Cap.ROUND; pt.strokeWidth = 2f * d
                 if (auto) {
@@ -3404,7 +3482,7 @@ object ThunderSkin {
             c.drawRoundRect(box, rad, rad, pt)
             if (f > 0.3f) GlassFx.draw(c, box, rad, d)
             // inset and shine start at 0: the first / last frame matches the real slider underneath pixel for pixel
-            grid.drawTall(c, cur, spec, false, vals[0], cur.height() > cur.width(), false, 0.09f * f, f)
+            grid.drawTall(c, cur, spec, false, vals[0], cur.height() > cur.width(), false, 0.09f * f, f, false)
             val a = ((f - 0.55f) / 0.45f).coerceIn(0f, 1f)
             if (a <= 0f) return
             val save = c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * a).toInt())
@@ -3557,9 +3635,15 @@ object ThunderSkin {
             private val handle = Paint(Paint.ANTI_ALIAS_FLAG)
             private val path = Path()
             private val rect = RectF()
+            private val ownBlur = BackBlur()
             override fun onDraw(c: Canvas) {
                 val r = 34f * d
-                bg.color = if (QsCfg.panelGlass) (pal.sheet and 0x00FFFFFF) or (((pal.sheet ushr 24) * (if (pal.night) 2 else 3) / 4) shl 24) else pal.sheet
+                // v96: stock shade blur off but the window manager still allows blur: blur behind the sheet ourselves (top corners sit above the screen)
+                if (QsCfg.crossBlur && !QsCfg.sysBlur) { rect.set(0f, -r, width.toFloat(), height.toFloat()); ownBlur.draw(this, c, rect, r, (26f * d).toInt()) }
+                // v95: with no blur at all (the window manager refuses it) nothing frosts what is behind, so the sheet brings its own dense frosted base;
+                // with the stock blur or our own region (v96) the blur does the frosting and the tint stays light (lighter still with the liquid glass panel)
+                bg.color = if (!QsCfg.crossBlur) 0xDC262B36.toInt()
+                    else if (QsCfg.panelGlass) (pal.sheet and 0x00FFFFFF) or (((pal.sheet ushr 24) * (if (pal.night) 2 else 3) / 4) shl 24) else pal.sheet
                 path.reset(); rect.set(0f, -r, width.toFloat(), height.toFloat())
                 path.addRoundRect(rect, floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r), Path.Direction.CW)
                 c.drawPath(path, bg)

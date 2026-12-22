@@ -12,8 +12,8 @@ android {
         applicationId = "com.thunder.systemui"
         minSdk = 36
         targetSdk = 37
-        versionCode = 121
-        versionName = "0.94.1"
+        versionCode = 124
+        versionName = "0.96.0"
     }
 
     buildTypes {
