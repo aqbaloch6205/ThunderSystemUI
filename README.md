@@ -309,3 +309,7 @@ Landscape shade: eight column grid with smaller cells, centred; sheet covers the
 ## v139
 
 Control centre scrolls as one page (header moves with the tiles), soft fade at the edges instead of a hard cut. Not compiled locally.
+
+## v140
+
+Single shade in two stages: opens with one row of five tiles (eight in landscape) above the notifications, a second swipe down grows it into the three paged rows, a swipe up on the tiles folds it. Not compiled locally.

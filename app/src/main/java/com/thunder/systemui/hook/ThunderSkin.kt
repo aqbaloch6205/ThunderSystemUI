@@ -2001,6 +2001,28 @@ object ThunderSkin {
 
         // v75p: plate style (split quick settings side): rounded icon plates + label, 3 rows per page, swipe between pages
         /** v75s: true on the quick settings side of the split shade: its own tile layout, 4 rows on tall screens. */
+        /** Single shade: first stage is one row of five (eight in landscape), [open] 0..1 grows it into the paged rows. */
+        var compact = false
+            set(v) {
+                if (field == v) return
+                field = v
+                pageX = 0f; pageNo = 0
+                relayout(width); requestLayout(); invalidate()
+            }
+        var open = 0f
+            private set
+        /** Height the second stage adds (what a finger has to travel). */
+        var travel = 0f
+            private set
+        fun setOpen(v: Float) {
+            val n = v.coerceIn(0f, 1f)
+            if (n == open) return
+            open = n
+            if (n < 1f) { anim?.cancel(); pageX = 0f; pageNo = 0 }
+            relayout(width); requestLayout(); invalidate()
+        }
+        private val smallRects = java.util.IdentityHashMap<Cell, RectF>()
+
         /** How far above the grid the page may scroll (the header's room), and who moves the header with it. */
         var lead: () -> Float = { 0f }
         var onScrolled: ((Float) -> Unit)? = null
@@ -2285,9 +2307,26 @@ object ThunderSkin {
                 val oldp = contentH
                 val hp = if (maxRow == 0) maxOf(0f, headH - 10f * d) else headH + padY + gridH + (if (pages > 1) 28f * d else 12f * d)
                 contentH = hp
-                cardR.set(0f, headH, w.toFloat(), hp)
+                smallRects.clear()
+                if (compact) {
+                    val n = if (land) 8 else 5
+                    val first = body.filter { it.w == 1 && it.h == 1 }.take(n)
+                    val g = 4f * d
+                    val cw = (w - 2f * padX - (n - 1) * g) / n
+                    val top = headH + padY
+                    for ((i, cl) in first.withIndex()) smallRects[cl] = RectF(padX + i * (cw + g), top, padX + i * (cw + g) + cw, top + rowH)
+                    val small = if (first.isEmpty()) contentH else top + rowH + 8f * d
+                    travel = maxOf(0f, hp - small)
+                    if (open <= 0f) {
+                        placed = ArrayList(first.mapIndexed { i, cl -> P(cl, i, 0) })
+                        rects.clear(); for (cl in first) rects.add(RectF(smallRects[cl]!!))
+                        pages = 1
+                    }
+                    contentH = small + (hp - small) * open
+                }
+                cardR.set(0f, headH, w.toFloat(), contentH)
                 cardBox.layout(cardR.left, cardR.top, cardR.right, cardR.bottom)
-                if (kotlin.math.abs(oldp - hp) > 1f) requestLayout()
+                if (kotlin.math.abs(oldp - contentH) > 0.5f) requestLayout()
                 pageX = pageX.coerceIn(0f, (pages - 1) * w.toFloat())
                 scroll = 0f
                 return
@@ -2485,12 +2524,20 @@ object ThunderSkin {
                 if (r0.right < pageX || r0.left > pageX + width) continue
                 val p = placed[i]
                 // a wide one-row tile is as tall as a plate, not as the whole row (plate + name)
-                val r = if (p.cell.h == 1 && p.cell.w > 1) RectF(r0.left, r0.top, r0.right, r0.top + plateS) else r0
+                var r = if (p.cell.h == 1 && p.cell.w > 1) RectF(r0.left, r0.top, r0.right, r0.top + plateS) else r0
+                var fadeIn = -1
+                if (compact && open > 0f && open < 1f) {
+                    val from = smallRects[p.cell]
+                    if (from != null) r = RectF(from.left + (r.left - from.left) * open, from.top + (r.top - from.top) * open,
+                        from.right + (r.right - from.right) * open, from.bottom + (r.bottom - from.bottom) * open)
+                    else fadeIn = c.saveLayerAlpha(r.left - 8f * d, r.top - 8f * d, r.right + 8f * d, r.bottom + 8f * d, (255 * open).toInt())
+                }
                 drawTile(c, r, p.cell.w, p.cell.h, st(p.cell.spec), false, false, p.cell === pressed)
+                if (fadeIn >= 0) c.restoreToCount(fadeIn)
             }
             c.restore()
             ShadeGlass.dx = 0f
-            if (pages > 1) {
+            if (pages > 1 && (!compact || open >= 1f)) {
                 val cy = cardR.bottom - 14f * d
                 val total = (pages - 1) * 14f * d
                 val x0 = width / 2f - total / 2f
@@ -3305,6 +3352,7 @@ object ThunderSkin {
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    if (compact && open > 0f && open < 1f) return false
                     downX = e.x; downY = e.y; lastY = e.y; lastX = e.x; changed = false
                     anim?.cancel()
                     val caught = !scroller.isFinished
@@ -4415,7 +4463,58 @@ object ThunderSkin {
         /** Tiles scrolled up into the header's room lie outside the grid's bounds: touches there are handed to the grid. */
         private val content = object : LinearLayout(ctx) {
             private var toGrid = false
+            private var startX = 0f
+            private var startY = 0f
+            private var startOpen = 0f
+            private var onQs = false
+            private var pulling = false
+            private var vt: android.view.VelocityTracker? = null
+            private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+            /** A vertical drag moves between the one-row and the full stage; taps and sideways drags stay with the children. */
             override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+                if (!grid.compact) return pass(e)
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startX = e.x; startY = e.y; startOpen = grid.open; pulling = false
+                        openAnim?.cancel()
+                        onQs = e.y >= qs.top && e.y <= qs.bottom
+                        vt?.recycle(); vt = android.view.VelocityTracker.obtain()
+                        vt?.addMovement(e)
+                        pass(e)
+                        // open: a swipe up on the tiles folds them, it must not close the shade
+                        if (startOpen >= 1f && onQs) parent?.requestDisallowInterceptTouchEvent(true)
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        vt?.addMovement(e)
+                        val dx = e.x - startX
+                        val dy = e.y - startY
+                        if (!pulling && Math.abs(dy) > touchSlop && Math.abs(dy) > Math.abs(dx) * 1.3f &&
+                            ((dy > 0f && startOpen < 1f) || (dy < 0f && startOpen > 0f && onQs))) {
+                            pulling = true
+                            startY = e.y
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                            val stop = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+                            pass(stop); stop.recycle()
+                        }
+                        if (pulling) { setStage(startOpen + (e.y - startY) / maxOf(120f * d, grid.travel)); return true }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (pulling || (grid.open > 0f && grid.open < 1f)) {
+                            vt?.addMovement(e); vt?.computeCurrentVelocity(1000)
+                            val v = vt?.yVelocity ?: 0f
+                            settle(if (v > 300f * d) 1f else if (v < -300f * d) 0f else if (grid.open > 0.45f) 1f else 0f)
+                        }
+                        vt?.recycle(); vt = null
+                        if (pulling) { pulling = false; return true }
+                    }
+                }
+                pass(e)
+                return true
+            }
+
+            private fun pass(e: MotionEvent): Boolean {
                 val x = (qs.left + gridCard.left + grid.left).toFloat()
                 val y = (qs.top + gridCard.top + grid.top).toFloat()
                 if (e.actionMasked == MotionEvent.ACTION_DOWN)
@@ -4497,6 +4596,7 @@ object ThunderSkin {
          */
         fun setSide(side: Int) {
             curSide = side
+            openAnim?.cancel(); setStage(0f)
             QsCfg.read(context)
             seenCfg = QsCfg.stamp
             applyLayout()
@@ -4527,10 +4627,14 @@ object ThunderSkin {
             sliderCard.styled = pills
             grid.split = qsOnly
             grid.styled = styled
-            statusRow.showClock = !styled
-            header.big = styled
+            grid.compact = single && styled && !editing
+            if (land && grid.compact && grid.open > 0.5f) sliderCard.visibility = View.GONE
+            // landscape is short: a small header, the clock goes to the status row
+            val bigHead = styled && (!land || editing)
+            statusRow.showClock = !bigHead
+            header.big = bigHead
             val hlp = header.layoutParams
-            val hh = ((if (styled) 84 else 56) * d).toInt()
+            val hh = ((if (bigHead) 84 else if (land) 48 else 56) * d).toInt()
             if (hlp.height != hh) { hlp.height = hh; header.layoutParams = hlp }
             // the editor (any style) and the Thunder box grid of the split side fill the screen; the plate grid outside the editor wraps its content
             val fillH = big && !(styled && !editing)
@@ -4595,7 +4699,7 @@ object ThunderSkin {
             if (changedView !== this) return
             try {
                 val on = visibility == View.VISIBLE
-                if (!on) dropPanel()
+                if (!on) { dropPanel(); openAnim?.cancel(); setStage(0f) }
                 Live.setShown(on)
                 grid.setActive(on)
                 if (!on && editing) { editing = false; grid.setEditing(false); applyLayout() }
@@ -4609,6 +4713,23 @@ object ThunderSkin {
         }
 
         private fun smooth(x: Float): Float { val t = x.coerceIn(0f, 1f); return t * t * (3f - 2f * t) }
+
+        private var openAnim: android.animation.ValueAnimator? = null
+        private val land get() = resources.displayMetrics.let { it.widthPixels > it.heightPixels }
+        private fun setStage(v: Float) {
+            grid.setOpen(v)
+            // landscape has no height for both the full rows and the sliders
+            if (land && grid.compact) sliderCard.visibility = if (grid.open > 0.5f) View.GONE else View.VISIBLE
+        }
+        private fun settle(to: Float) {
+            openAnim?.cancel()
+            openAnim = android.animation.ValueAnimator.ofFloat(grid.open, to).apply {
+                duration = 320L
+                interpolator = android.view.animation.DecelerateInterpolator(2.2f)
+                addUpdateListener { setStage(it.animatedValue as Float) }
+                start()
+            }
+        }
 
         /** How far the header has scrolled up with the tiles. */
         private var shift = 0f
