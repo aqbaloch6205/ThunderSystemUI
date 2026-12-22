@@ -1471,7 +1471,7 @@ object ThunderSkin {
                 val a = custom(shuffle)
                 if (a == null && (shuffle || !canRate())) {
                     val len = duration()
-                    if (len > 0) t.seekTo((position() + if (shuffle) 10_000L else -10_000L).coerceIn(0L, len))
+                    if (len > 0) seek((position() + if (shuffle) 10_000L else -10_000L).coerceIn(0L, len))
                 }
                 else if (a != null) t.sendCustomAction(a, a.extras)
                 else if (!shuffle && canRate()) t.setRating(if (ctl?.ratingType == Rating.RATING_HEART) Rating.newHeartRating(!liked()) else Rating.newThumbRating(!liked()))
@@ -1495,7 +1495,40 @@ object ThunderSkin {
             return maxOf(0L, s.position + moved)
         }
 
-        fun progress(): Float { val len = duration(); return if (len > 0) (position().toFloat() / len).coerceIn(0f, 1f) else 0f }
+        private var shown = 0.0
+        private var shownAt = 0L
+        private var seekHold = 0L
+        private var shownTrack = ""
+
+        /**
+         * The position the bars draw. It runs on the frame clock and only leans towards what the player reports, so a late or slightly
+         * older report never makes it jerk or step back. A real jump (seek, new track, loop) is taken at once.
+         */
+        private fun glide(): Double {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val dt = (now - shownAt).coerceAtLeast(0L)
+            shownAt = now
+            val speed = if (playing) (ctl?.playbackState?.playbackSpeed ?: 1f).toDouble() else 0.0
+            val track = title + "/" + duration()
+            val target = position().toDouble()
+            val run = shown + dt * speed
+            shown = when {
+                now < seekHold && track == shownTrack -> run // the player has not caught up with the seek yet
+                track != shownTrack || dt > 1000L || !playing || kotlin.math.abs(target - run) > 1500.0 -> target
+                else -> maxOf(shown, run + (target - run) * (dt / 600.0).coerceAtMost(1.0))
+            }
+            shownTrack = track
+            return shown
+        }
+
+        fun progress(): Float { val len = duration(); return if (len > 0) (glide() / len).toFloat().coerceIn(0f, 1f) else 0f }
+
+        fun seek(ms: Long) {
+            try {
+                ctl?.transportControls?.seekTo(ms) ?: return
+                shown = ms.toDouble(); shownAt = android.os.SystemClock.elapsedRealtime(); seekHold = shownAt + 900L
+            } catch (t: Throwable) { Log.w(TAG, "seek failed", t) }
+        }
 
         /** The player's own screen; else its launcher entry (some apps publish no session screen); with no player, the default music app. */
         fun open(c: Context) {
@@ -2707,7 +2740,7 @@ object ThunderSkin {
                     pt.textSize = 11f * sp
                     line(time(len), it.right - pt.measureText(time(len)), it.bottom + 15f * d, it.width() / 2f, 11f, false, pal.onSub, false)
                 }
-                if (Media.playing) postInvalidateDelayed(500L)
+                if (Media.playing) postInvalidateDelayed(32L)
             }
 
             val u = (if (tall) 7.5f else 6.5f) * d
@@ -4144,6 +4177,7 @@ object ThunderSkin {
             val len = duration()
             val f = if (drag == 1) seekTo else Media.progress()
             MediaLook.bar(c, seek, f, u)
+            if (Media.playing && len > 0) postInvalidateOnAnimation()
             pt.style = Paint.Style.FILL
             pt.color = pal.onSub; pt.typeface = face(false); pt.textSize = 14f * u
             pt.textAlign = Paint.Align.LEFT; c.drawText(time(if (len > 0) (f * len).toLong() else 0L), seek.left, seek.bottom + 27f * u, pt)
@@ -4284,7 +4318,7 @@ object ThunderSkin {
                 MotionEvent.ACTION_MOVE -> if (drag != 0) slide(x)
                 MotionEvent.ACTION_UP -> {
                     if (held >= 0) pressTo(0f)
-                    if (drag == 1) try { Media.controller?.transportControls?.seekTo((seekTo * duration()).toLong()) } catch (t: Throwable) { Log.w(TAG, "seek failed", t) }
+                    if (drag == 1) Media.seek((seekTo * duration()).toLong())
                     else if (drag == 0) {
                         val k = keys.indexOfFirst { it.contains(x, y) }
                         if (k >= 0 && (Media.controller != null || k == 2)) {

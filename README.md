@@ -297,3 +297,7 @@ More visible beam, two pass cover colour, hashtags removed from titles, 10 s bac
 ## v136
 
 Expanded player: lighter card tint again (as v133), spring open / damped close with content scaling along, spring press on the buttons. Not compiled locally.
+
+## v137
+
+Progress glides every frame (card) / ~30 fps (tile), no steps back on late player reports, holds the new spot after a seek. Not compiled locally.
