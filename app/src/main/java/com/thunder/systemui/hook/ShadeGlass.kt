@@ -20,7 +20,7 @@ import java.util.function.ObjIntConsumer
  */
 object ShadeGlass {
     private const val TAG = "ThunderShadeGlass"
-    private const val SCALE = 0.33f
+    private const val SCALE = 0.25f
     private const val TILE_BLUR_DP = 5f
     private const val SHEET_BLUR_DP = 18f
 
@@ -32,6 +32,10 @@ object ShadeGlass {
 
     /** The view whose onDraw is running; its screen position maps the capture under each plate. */
     var host: View? = null
+        set(v) { field = v; dx = 0f; dy = 0f }
+    /** The canvas translation inside [host] (grid scroll, pager), so a plate samples where it really is on screen. */
+    var dx = 0f
+    var dy = 0f
     private val hosts = WeakHashMap<View, IntArray>()
     private var watched: View? = null
     private val tmp = IntArray(2)
@@ -66,7 +70,7 @@ object ShadeGlass {
                     try {
                         val a = blur(shot, TILE_BLUR_DP * d * SCALE)
                         val b = blur(shot, SHEET_BLUR_DP * d * SCALE)
-                        main.post { if (gen == generation) { tile = a; sheet = b; redraw(skin) } }
+                        main.post { if (gen == generation) { shaders.clear(); tile = a; sheet = b; redraw(skin) } }
                     } catch (t: Throwable) { Log.w(TAG, "blur failed", t) }
                 }
             }
@@ -74,7 +78,7 @@ object ShadeGlass {
     }
 
     /** Shade closed: drop the picture so the next open never shows a stale one. */
-    fun drop() { generation++; tile = null; sheet = null }
+    fun drop() { generation++; tile = null; sheet = null; shaders.clear() }
 
     private fun redraw(v: View) {
         v.invalidate()
@@ -157,6 +161,14 @@ object ShadeGlass {
             half4 main(float2 p) {
                 float2 e = float2(1.0, 0.0);
                 float d = shape(p);
+                // inside the plate nothing bends and nothing shines: one sample and done (most pixels)
+                if (d < -edge) {
+                    half4 m = image.eval(p);
+                    half ml = dot(m.rgb, half3(0.2126, 0.7152, 0.0722));
+                    m.rgb = clamp(mix(half3(ml), m.rgb, 1.15), 0.0, 1.0) * (1.0 - mix(0.04, 0.34, smoothstep(0.45, 0.95, float(ml))));
+                    m.a = 1.0;
+                    return m;
+                }
                 float2 n = float2(shape(p + e.xy) - shape(p - e.xy), shape(p + e.yx) - shape(p - e.yx));
                 n = n / max(length(n), 0.0001);
                 float band = clamp(1.0 + d / max(edge, 1.0), 0.0, 1.0);
@@ -183,6 +195,7 @@ object ShadeGlass {
     }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val matrix = Matrix()
+    private val shaders = WeakHashMap<Bitmap, BitmapShader>()
     private val sheetPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.25f) })
     }
@@ -192,8 +205,11 @@ object ShadeGlass {
         val at = hosts.getOrPut(v) { IntArray(2) }
         v.getLocationOnScreen(at)
         matrix.setScale(1f / SCALE, 1f / SCALE)
-        matrix.postTranslate(-at[0].toFloat(), -at[1].toFloat())
-        return BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(matrix) }
+        matrix.postTranslate(-at[0] - dx, -at[1] - dy)
+        // one shader per picture (two pictures), only the matrix changes: no allocation per plate per frame
+        val sh = shaders.getOrPut(bmp) { BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+        sh.setLocalMatrix(matrix)
+        return sh
     }
 
     /** The lens under a plate. Draw it BEFORE the plate's tint. Returns false = no picture yet. */

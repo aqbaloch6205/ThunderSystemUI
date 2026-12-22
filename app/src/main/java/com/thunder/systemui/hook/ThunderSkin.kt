@@ -84,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v100"
+    private const val BUILD = "v101"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -2166,6 +2166,7 @@ object ThunderSkin {
             val scrolls = contentH > height + 1f
             c.clipRect(-bleed, if (scrolls) 0f else -bleed, width + bleed, height + if (scrolls) 0f else bleed)
             c.translate(0f, -scroll)
+            ShadeGlass.dy = -scroll
             beginFrame()
             var card1 = cardR
             if (editing && styled) {
@@ -2182,6 +2183,7 @@ object ThunderSkin {
                 val p = placed[i]
                 if (p.cell === dragCell) { drawTile(c, glideTo("#ghost", rects[i]), p.cell.w, p.cell.h, null, false, true); continue }
                 val r = if (editing) glideTo(p.cell.spec, rects[i]) else rects[i]
+                if (r.bottom < scroll - 40f * d || r.top > scroll + height + 40f * d) continue
                 drawTile(c, r, p.cell.w, p.cell.h, st(p.cell.spec), p.cell === sel && editing, false)
                 if (editing) drawBadges(c, r, p.cell === sel)
                 if (!editing && p.cell === pressed) { fill.color = 0x22FFFFFF; c.drawRoundRect(rects[i], 22f * d, 22f * d, fill) }
@@ -2205,6 +2207,7 @@ object ThunderSkin {
                 }
                 for (i in tray.indices) {
                     val r = glideTo(tray[i], trayRects[i])
+                    if (r.bottom < scroll - 40f * d || r.top > scroll + height + 40f * d) continue
                     drawTile(c, r, 1, 1, st(tray[i]), false, false)
                     // a small plus
                     badge.color = 0xFF2F6BFF.toInt()
@@ -2239,6 +2242,7 @@ object ThunderSkin {
                 }
             }
             c.restore()
+            ShadeGlass.dy = 0f
             if (colorable()) drawColorBar(c)
             endFrame()
         }
@@ -2250,6 +2254,7 @@ object ThunderSkin {
             c.save()
             c.clipRect(cardR)
             c.translate(-pageX, 0f)
+            ShadeGlass.dx = -pageX
             for (i in placed.indices) {
                 val r0 = rects[i]
                 if (r0.right < pageX || r0.left > pageX + width) continue
@@ -2259,6 +2264,7 @@ object ThunderSkin {
                 drawTile(c, r, p.cell.w, p.cell.h, st(p.cell.spec), false, false, p.cell === pressed)
             }
             c.restore()
+            ShadeGlass.dx = 0f
             if (pages > 1) {
                 val cy = cardR.bottom - 14f * d
                 val total = (pages - 1) * 14f * d
