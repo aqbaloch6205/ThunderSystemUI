@@ -983,6 +983,9 @@ object ThunderSkin {
         val TRACK = 0x38FFFFFF
         val INK = 0xFF4B505D.toInt()
         val ICON_OFF = 0xFFFFFFFF.toInt()
+        /** The pill sliders in the shade keep coloured icons (sun / speaker / A / bell); only the expanded card uses [dual]. */
+        val ORANGE = 0xFFFFA32B.toInt()
+        val BLUE = 0xFF2F7BFF.toInt()
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
         /** Draws the icon in white, then again in dark inside [covered] (the part of the track the level fills). */
@@ -2619,8 +2622,10 @@ object ThunderSkin {
             val cx = if (vertical || iconOnly) b.centerX() else b.left + b.height() * 0.55f   // same spot as the icon of the pill slider
             val cy = if (vertical) b.bottom - 28f * d else b.centerY()
             val covered: RectF? = if (iconOnly) null else if (vertical) RectF(b.left, b.bottom - b.height() * v, b.right, b.bottom) else RectF(b.left, b.top, b.left + b.width() * v, b.bottom)
-            val auto = bright && autoBright()
-            SliderArt.dual(c, covered) { col ->
+            val auto = bright && autoBright() && !flatPill
+            SliderArt.dual(c, covered) { dcol ->
+                // the horizontal pill (start / end of the card animation) is the shade slider itself: coloured icon like it
+                val col = if (flatPill) (if (bright) SliderArt.ORANGE else SliderArt.BLUE) else dcol
                 pt.color = col; pt.style = Paint.Style.FILL
                 pt.strokeCap = Paint.Cap.ROUND; pt.strokeWidth = 2f * d
                 if (auto) {
@@ -3136,15 +3141,14 @@ object ThunderSkin {
             fill.color = SliderArt.FILL
             rect.set(0f, 0f, fw, h); c.drawRect(rect, fill) // flat level edge, the track clip rounds the ends
             c.restore()
-            // v94: OEM colours: the icon is white on the glass track and dark grey where the white level covers it
+            // v94: white level on a frosted track, coloured icons (orange sun, blue speaker)
             val ic = h * 0.55f
-            val covered = RectF(0f, 0f, fw, h)
-            if (kind == 0) SliderArt.dual(c, covered) { col -> SliderArt.sun(c, ic, h / 2f, 19f * d, col) }
-            else SliderArt.dual(c, covered) { col -> OemIcons.draw(c, 0, ic, h / 2f, 20f * d, col, value) }
+            if (kind == 0) SliderArt.sun(c, ic, h / 2f, 19f * d, SliderArt.ORANGE)
+            else OemIcons.draw(c, 0, ic, h / 2f, 20f * d, SliderArt.BLUE, value)
             if (flat) {
                 // side button: white while active (auto brightness / ringer on), glass otherwise
                 val on = if (kind == 0) autoOn() else ringerNormal()
-                val inkCol = if (on) SliderArt.INK else SliderArt.ICON_OFF
+                val inkCol = if (on) (if (kind == 0) SliderArt.BLUE else SliderArt.ORANGE) else SliderArt.ICON_OFF
                 fill.color = if (on) SliderArt.FILL else SliderArt.TRACK
                 c.drawCircle(w - r, r, r, fill)
                 if (kind == 0) {
@@ -3446,7 +3450,9 @@ object ThunderSkin {
         private val shape = Path()
 
         /** A vertical glass pill (call / notification / alarm), drawn like the tall media slider. 1 = call, 2 = notification, 3 = alarm. */
-        private fun mini(c: Canvas, r: RectF, v: Float, kind: Int) {
+        private fun mini(c: Canvas, r0: RectF, v: Float, kind: Int) {
+            // same 9 % side inset the media pill gets in drawTall, so all four pills are one width
+            val r = RectF(r0.left + r0.width() * 0.09f, r0.top, r0.right - r0.width() * 0.09f, r0.bottom)
             val rad = r.width() / 2f
             pt.style = Paint.Style.FILL; pt.color = SliderArt.TRACK
             c.drawRoundRect(r, rad, rad, pt)
