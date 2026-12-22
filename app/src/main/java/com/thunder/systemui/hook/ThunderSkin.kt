@@ -89,7 +89,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v116"
+    private const val BUILD = "v117"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -4854,7 +4854,7 @@ object ThunderSkin {
         private fun settle(to: Float) {
             openAnim?.cancel()
             openAnim = android.animation.ValueAnimator.ofFloat(grid.open, to).apply {
-                duration = 320L
+                duration = 220L
                 interpolator = android.view.animation.DecelerateInterpolator(2.2f)
                 addUpdateListener { setStage(it.animatedValue as Float) }
                 start()
@@ -4895,7 +4895,7 @@ object ThunderSkin {
 
         private fun applyMotion() {
             if (!QsCfg.motion) return
-            sheet.fade = (255 * smooth(openF / 0.5f)).toInt()
+            sheet.fade = (255 * smooth(openF / 0.25f)).toInt()
             sheet.translationY = 0f
             content.translationY = 0f
             qs.alpha = 1f; qs.translationY = 0f

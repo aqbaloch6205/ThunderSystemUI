@@ -97,26 +97,26 @@ class OpenMotion(private val density: Float, private val screenWidth: () -> Floa
     /** Progress of the element resting at screen position [cx], [cy]. */
     fun progress(cx: Float, cy: Float): Float {
         if (!running) return value
-        val delay = (hypot(cx - anchor(), cy) / density * 0.4f).toLong().coerceAtMost(MAX_DELAY_MS)
+        val delay = (hypot(cx - anchor(), cy) / density * 0.15f).toLong().coerceAtMost(MAX_DELAY_MS)
         return valueAt(now - delay).coerceIn(0f, 1.15f)
     }
 
     fun offsetX(cx: Float, cy: Float, p: Float): Float {
         val half = screenWidth() / 2f
         val side = ((anchor() - half) / half).coerceIn(-1f, 1f)
-        return ((anchor() - cx) * 0.6f + side * abs(cy) * 0.25f) * (1f - p)
+        return ((anchor() - cx) * 0.35f + side * abs(cy) * 0.14f) * (1f - p)
     }
 
-    fun offsetY(cy: Float, p: Float): Float = (-cy * 0.12f - 28f * density) * (1f - p)
+    fun offsetY(cy: Float, p: Float): Float = (-cy * 0.07f - 18f * density) * (1f - p)
 
-    fun scale(p: Float): Float = 1f - 0.3f * (1f - p)
+    fun scale(p: Float): Float = 1f - 0.16f * (1f - p)
 
-    fun alpha(p: Float): Float = ((p - 0.15f) / 0.85f).coerceIn(0f, 1f)
+    fun alpha(p: Float): Float = ((p - 0.05f) / 0.5f).coerceIn(0f, 1f)
 
     private companion object {
         const val SAMPLES = 128
-        const val STIFFNESS = 600f
-        val DAMPING = 2f * 0.7f * sqrt(STIFFNESS)
-        const val MAX_DELAY_MS = 220L
+        const val STIFFNESS = 1300f
+        val DAMPING = 2f * 0.8f * sqrt(STIFFNESS)
+        const val MAX_DELAY_MS = 90L
     }
 }
