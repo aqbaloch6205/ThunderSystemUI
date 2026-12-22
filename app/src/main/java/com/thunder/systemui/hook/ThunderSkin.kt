@@ -84,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v101"
+    private const val BUILD = "v102"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -1077,13 +1077,10 @@ object ThunderSkin {
         var sysBlur = true
         /** The device can blur behind windows at all (CROSS_WINDOW_BLUR_SUPPORTED). */
         var blurSupported = true
-        /** `thunder_qs_force_blur` (default 1): the shade keeps its real blur even while the system Blur switch is off (smali hook, shade only). */
-        var forceBlur = true
         /** Is a blur really behind the sheet? Then the tint stays light; if not, the sheet brings a dense frosted base of its own. */
-        fun blurShown() = blurSupported && (forceBlur || sysBlur)
+        fun blurShown() = blurSupported && sysBlur
         var stamp = 0
         fun plate() = QsStyles.plate(style)
-        private var attachedRoot: Any? = null
         private fun sysBool(k: String): Boolean = try {
             Class.forName("android.os.SystemProperties").getMethod("getBoolean", String::class.java, Boolean::class.javaPrimitiveType).invoke(null, k, false) as Boolean
         } catch (_: Throwable) { false }
@@ -1093,27 +1090,10 @@ object ThunderSkin {
             val cross = try { (c.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).isCrossWindowBlurEnabled } catch (_: Throwable) { true }
             val devOff = try { Settings.Global.getInt(c.contentResolver, "disable_window_blurs", 0) != 0 } catch (_: Throwable) { false }
             val stock = sup && cross && !devOff && !sysBool("persist.sysui.disableBlur")
-            val fb = StatusKeys.int(c.contentResolver, StatusKeys.QS_FORCE_BLUR, 1) != 0
-            val ch = sup != blurSupported || stock != sysBlur || fb != forceBlur
-            blurSupported = sup; sysBlur = stock; forceBlur = fb
+            val ch = sup != blurSupported || stock != sysBlur
+            blurSupported = sup; sysBlur = stock
             return ch
         }
-        /**
-         * v97: tells the smali (ThunderSkin.sBlur / sShadeRoot) that the shade may blur even with the system Blur switch off. The smali only lets
-         * the shade's own DepthController and the blur calls aimed at THIS window through; every other SystemUI blur keeps the system switch.
-         */
-        private fun push(c: Context) {
-            try {
-                val k = Class.forName("com.android.systemui.shade.ThunderSkin", true, c.classLoader)
-                k.getField("sBlur").setBoolean(null, attachedRoot != null && forceBlur && blurSupported)
-                k.getField("sShadeRoot").set(null, attachedRoot)
-            } catch (t: Throwable) { Log.w(TAG, "blur flags failed: ${t.cause ?: t}") }
-        }
-        fun attach(c: Context, v: View) {
-            attachedRoot = try { View::class.java.getMethod("getViewRootImpl").invoke(v) } catch (_: Throwable) { null }
-            read(c); push(c)
-        }
-        fun detach(c: Context) { attachedRoot = null; push(c) }
         fun read(c: Context) {
             val cr = c.contentResolver
             val s = QsStyles.clamp(StatusKeys.int(cr, StatusKeys.QS_STYLE, QsStyles.VIVO))
@@ -1125,7 +1105,7 @@ object ThunderSkin {
             val gt = StatusKeys.int(cr, StatusKeys.QS_GLASS_TYPE, 0)
             if (pg != panelGlass || gt != glassType) { panelGlass = pg; glassType = gt; stamp++ }
             ShadeGlass.enabled = panelGlass
-            if (blurState(c)) { stamp++; push(c) }
+            if (blurState(c)) stamp++
             TileColors.read(cr)
             val look = StatusKeys.int(cr, "thunder_qs_icon_style", ThunderGlyphs.SOLID).coerceIn(0, ThunderGlyphs.STYLE_NAMES.size - 1)
             if (look != ThunderGlyphs.style) { ThunderGlyphs.style = look; stamp++ }
@@ -1311,6 +1291,7 @@ object ThunderSkin {
         var art: Bitmap? = null
         var playing = false
         private var ctl: MediaController? = null
+        val controller get() = ctl
 
         private var token: Any? = null
         private val main = Handler(Looper.getMainLooper())
@@ -1874,7 +1855,10 @@ object ThunderSkin {
                 if (p != null && hitKind == 1) {
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     mode = 0; pressed = null
-                    if (p.cell.spec == Media.SPEC) Media.open(context) else Src.longClick(context, if (p.cell.spec == Media.CONN) connAt(hitP) ?: return@Runnable else p.cell.spec, this)
+                    if (p.cell.spec == Media.SPEC) {
+                        val at = IntArray(2); getLocationOnScreen(at)
+                        onExpand?.invoke(Media.SPEC, RectF(rects[hitP]).apply { offset(at[0].toFloat(), at[1] - scroll) })
+                    } else Src.longClick(context, if (p.cell.spec == Media.CONN) connAt(hitP) ?: return@Runnable else p.cell.spec, this)
                     invalidate()
                 } else if (hitKind == 6 || hitKind == 7) {
                     val hc = head.getOrNull(hitP)
@@ -3620,6 +3604,187 @@ object ThunderSkin {
         }
     }
 
+    /** v102: long press on the media tile: a large glass player that grows out of the tile. Tap outside to close. */
+    private class MediaPanel(ctx: Context, private val pal: Pal, private val from: RectF, private val behind: (Float) -> Unit) : View(ctx) {
+        private val d = ctx.resources.displayMetrics.density
+        private val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        private val pt = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val card = RectF()
+        private val box = RectF()
+        private val art = RectF()
+        private val seek = RectF()
+        private val vol = RectF()
+        private val keys = Array(3) { RectF() }
+        private val clip = Path()
+        private var t = 0f
+        private var closing = false
+        private var anim: android.animation.ValueAnimator? = null
+        private var drag = 0 // 1 seek, 2 volume
+        private var seekTo = 0f
+        private val tick = object : Runnable {
+            override fun run() { Media.refresh(context); invalidate(); postDelayed(this, 500L) }
+        }
+
+        override fun onAttachedToWindow() { super.onAttachedToWindow(); post(tick) }
+        override fun onDetachedFromWindow() { removeCallbacks(tick); anim?.cancel(); super.onDetachedFromWindow() }
+
+        fun open() = run(1f, 420L) {}
+        private fun close() {
+            if (closing) return
+            closing = true
+            run(0f, 300L) { (parent as? ViewGroup)?.removeView(this) }
+        }
+
+        private fun run(to: Float, ms: Long, end: () -> Unit) {
+            anim?.cancel()
+            anim = android.animation.ValueAnimator.ofFloat(t, to).apply {
+                duration = ms
+                interpolator = android.view.animation.DecelerateInterpolator(2f)
+                addUpdateListener { t = it.animatedValue as Float; behind(1f - t); invalidate() }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(a: android.animation.Animator) { end() }
+                })
+                start()
+            }
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+            val cw = minOf(w - 40f * d, 360f * d)
+            val ch = minOf(h - 40f * d, 470f * d)
+            card.set((w - cw) / 2f, (h - ch) / 2f, (w + cw) / 2f, (h + ch) / 2f)
+            // the art takes the room the text and controls leave
+            val side = minOf(cw - 48f * d, ch - 270f * d).coerceAtLeast(64f * d)
+            art.set(card.centerX() - side / 2f, card.top + 24f * d, card.centerX() + side / 2f, card.top + 24f * d + side)
+            val l = card.left + 28f * d; val r = card.right - 28f * d
+            seek.set(l, art.bottom + 76f * d, r, art.bottom + 82f * d)
+            val ky = seek.bottom + 62f * d
+            for (i in 0..2) { val cx = card.centerX() + (i - 1) * 84f * d; keys[i].set(cx - 30f * d, ky - 30f * d, cx + 30f * d, ky + 30f * d) }
+            vol.set(l, card.bottom - 52f * d, r, card.bottom - 24f * d)
+        }
+
+        private fun duration() = Media.controller?.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+        private fun position(): Long {
+            val s = Media.controller?.playbackState ?: return 0L
+            val moved = if (s.state == PlaybackState.STATE_PLAYING) ((android.os.SystemClock.elapsedRealtime() - s.lastPositionUpdateTime) * s.playbackSpeed).toLong() else 0L
+            return maxOf(0L, s.position + moved)
+        }
+        private fun time(ms: Long) = String.format(Locale.US, "%d:%02d", ms / 60000, ms / 1000 % 60)
+        private fun volume() = am.getStreamVolume(3).toFloat() / maxOf(1, am.getStreamMaxVolume(3))
+
+        private fun glass(c: Canvas, r: RectF, rad: Float, tint: Int) {
+            ShadeGlass.under(c, r, rad, d)
+            pt.style = Paint.Style.FILL; pt.color = tint
+            c.drawRoundRect(r, rad, rad, pt)
+        }
+
+        override fun onDraw(c: Canvas) {
+            ShadeGlass.host = this
+            val at = IntArray(2); getLocationOnScreen(at)
+            val src = RectF(from).apply { offset(-at[0].toFloat(), -at[1].toFloat()) }
+            box.set(src.left + (card.left - src.left) * t, src.top + (card.top - src.top) * t,
+                src.right + (card.right - src.right) * t, src.bottom + (card.bottom - src.bottom) * t)
+            val rad = 36f * d
+            glass(c, box, rad, pal.glass)
+            GlassFx.draw(c, box, rad, d)
+            val a = ((t - 0.5f) / 0.5f).coerceIn(0f, 1f)
+            if (a <= 0f) return
+            val save = c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * a).toInt())
+
+            val cover = Media.art
+            clip.reset(); clip.addRoundRect(art, 24f * d, 24f * d, Path.Direction.CW)
+            if (cover != null) {
+                c.save(); c.clipPath(clip)
+                val k = maxOf(art.width() / cover.width, art.height() / cover.height)
+                c.translate(art.centerX() - cover.width * k / 2f, art.centerY() - cover.height * k / 2f); c.scale(k, k)
+                pt.color = -1
+                c.drawBitmap(cover, 0f, 0f, pt)
+                c.restore()
+            } else {
+                pt.style = Paint.Style.FILL; pt.color = 0x26FFFFFF; c.drawPath(clip, pt)
+                pt.color = pal.onGlass; pt.textAlign = Paint.Align.CENTER; pt.textSize = art.width() * 0.35f
+                c.drawText("\u266A", art.centerX(), art.centerY() + pt.textSize * 0.35f, pt)
+            }
+
+            pt.style = Paint.Style.FILL; pt.textAlign = Paint.Align.CENTER
+            pt.color = pal.onGlass; pt.typeface = face(true); pt.textSize = 19f * d
+            c.drawText(ellipsize(Media.title.ifEmpty { "Not playing" }, pt, card.width() - 40f * d), card.centerX(), art.bottom + 34f * d, pt)
+            pt.color = pal.onSub; pt.typeface = face(false); pt.textSize = 13f * d
+            c.drawText(ellipsize(Media.artist.ifEmpty { "Media" }, pt, card.width() - 40f * d), card.centerX(), art.bottom + 56f * d, pt)
+
+            val len = duration()
+            val f = if (drag == 1) seekTo else if (len > 0) (position().toFloat() / len).coerceIn(0f, 1f) else 0f
+            pt.color = 0x40FFFFFF; c.drawRoundRect(seek, 3f * d, 3f * d, pt)
+            pt.color = -1; c.drawRoundRect(seek.left, seek.top, seek.left + seek.width() * f, seek.bottom, 3f * d, 3f * d, pt)
+            c.drawCircle(seek.left + seek.width() * f, seek.centerY(), 7f * d, pt)
+            pt.color = pal.onSub; pt.textSize = 11f * d
+            pt.textAlign = Paint.Align.LEFT; c.drawText(time(if (len > 0) (f * len).toLong() else 0L), seek.left, seek.bottom + 18f * d, pt)
+            pt.textAlign = Paint.Align.RIGHT; c.drawText(time(len), seek.right, seek.bottom + 18f * d, pt)
+
+            for (i in 0..2) {
+                val k = keys[i]
+                glass(c, k, k.width() / 2f, 0x26FFFFFF)
+                icon(c, i, k.centerX(), k.centerY())
+            }
+
+            glass(c, vol, vol.height() / 2f, 0x26FFFFFF)
+            c.save()
+            clip.reset(); clip.addRoundRect(vol, vol.height() / 2f, vol.height() / 2f, Path.Direction.CW); c.clipPath(clip)
+            pt.color = 0xD9FFFFFF.toInt(); c.drawRect(vol.left, vol.top, vol.left + vol.width() * volume(), vol.bottom, pt)
+            c.restore()
+            c.restoreToCount(save)
+        }
+
+        private fun icon(c: Canvas, i: Int, x: Float, y: Float) {
+            pt.style = Paint.Style.FILL; pt.color = pal.onGlass
+            val u = 10f * d
+            fun tri(px: Float, dir: Float) {
+                clip.reset(); clip.moveTo(px - dir * u * 0.6f, y - u * 0.8f); clip.lineTo(px + dir * u * 0.7f, y); clip.lineTo(px - dir * u * 0.6f, y + u * 0.8f); clip.close()
+                c.drawPath(clip, pt)
+            }
+            when {
+                i == 0 -> { tri(x + 2f * d, -1f); c.drawRect(x - u * 0.9f, y - u * 0.8f, x - u * 0.6f, y + u * 0.8f, pt) }
+                i == 2 -> { tri(x - 2f * d, 1f); c.drawRect(x + u * 0.6f, y - u * 0.8f, x + u * 0.9f, y + u * 0.8f, pt) }
+                Media.playing -> { c.drawRect(x - u * 0.6f, y - u * 0.8f, x - u * 0.2f, y + u * 0.8f, pt); c.drawRect(x + u * 0.2f, y - u * 0.8f, x + u * 0.6f, y + u * 0.8f, pt) }
+                else -> tri(x + d, 1f)
+            }
+        }
+
+        private fun slide(x: Float) {
+            if (drag == 1) seekTo = ((x - seek.left) / seek.width()).coerceIn(0f, 1f)
+            if (drag == 2) try {
+                am.setStreamVolume(3, Math.round(((x - vol.left) / vol.width()).coerceIn(0f, 1f) * am.getStreamMaxVolume(3)), 0)
+            } catch (e: Throwable) { Log.w(TAG, "volume failed", e) }
+            invalidate()
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (closing) return true
+            val x = e.x; val y = e.y
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    drag = if (duration() > 0 && x in seek.left - 12f * d..seek.right + 12f * d && y in seek.top - 18f * d..seek.bottom + 18f * d) 1
+                        else if (vol.contains(x, y)) 2 else 0
+                    if (drag != 0) slide(x)
+                }
+                MotionEvent.ACTION_MOVE -> if (drag != 0) slide(x)
+                MotionEvent.ACTION_UP -> {
+                    if (drag == 1) try { Media.controller?.transportControls?.seekTo((seekTo * duration()).toLong()) } catch (t: Throwable) { Log.w(TAG, "seek failed", t) }
+                    else if (drag == 0) {
+                        val k = keys.indexOfFirst { it.contains(x, y) }
+                        if (k >= 0) { Media.press(context, k); performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); postDelayed({ invalidate() }, 150L) }
+                        else if (art.contains(x, y)) Media.open(context)
+                        else if (!card.contains(x, y)) close()
+                    }
+                    drag = 0
+                    invalidate()
+                }
+                MotionEvent.ACTION_CANCEL -> drag = 0
+            }
+            return true
+        }
+    }
+
     private class SkinView(ctx: Context, private val single: Boolean) : FrameLayout(ctx) {
         private val d = ctx.resources.displayMetrics.density
         // the shade is always the night look
@@ -3769,7 +3934,7 @@ object ThunderSkin {
             header.editing = editing
         }
 
-        private var panel: Panel? = null
+        private var panel: View? = null
         private fun behind(a: Float) {
             content.alpha = a
             content.scaleX = 0.94f + 0.06f * a
@@ -3778,10 +3943,10 @@ object ThunderSkin {
         private fun showPanel(spec: String, from: RectF) {
             if (panel?.parent != null) return
             try {
-                val p = Panel(context, pal, grid, spec, from) { behind(it) }
+                val p: View = if (spec == Media.SPEC) MediaPanel(context, pal, from) { behind(it) } else Panel(context, pal, grid, spec, from) { behind(it) }
                 panel = p
                 addView(p, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                p.open()
+                if (p is MediaPanel) p.open() else (p as Panel).open()
             } catch (t: Throwable) { behind(1f); Log.w(TAG, "panel failed", t) }
         }
         private fun dropPanel() { panel?.let { removeView(it) }; panel = null; behind(1f) }
@@ -3797,7 +3962,7 @@ object ThunderSkin {
 
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
-            QsCfg.attach(context, this)
+            QsCfg.read(context)
             Live.add(context, liveRedraw)
             Live.addLevel(levelRedraw)
             Live.setShown(visibility == View.VISIBLE)
@@ -3809,7 +3974,6 @@ object ThunderSkin {
             try { if (editing) { editing = false; grid.setEditing(false) }; grid.setActive(false) } catch (_: Throwable) {}
             Live.removeLevel(levelRedraw)
             Live.remove(liveRedraw)
-            QsCfg.detach(context)
             super.onDetachedFromWindow()
         }
 

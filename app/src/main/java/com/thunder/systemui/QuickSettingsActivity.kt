@@ -115,13 +115,6 @@ class QuickSettingsActivity : Activity() {
         ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
         col.addView(toggleCard(
-            "Always blur the shade",
-            "On: the shade keeps the real live blur (the stock animated blur) even when the system Blur switch is off. Only the shade is affected, the rest of SystemUI follows the switch. Needs the Thunder blur smali patch.",
-            StatusKeys.int(contentResolver, StatusKeys.QS_FORCE_BLUR, 1) != 0,
-            StatusKeys.QS_FORCE_BLUR
-        ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
-
-        col.addView(toggleCard(
             "Curved glass",
             "On: curved lens edge with a carved centre (clean white light). Off: standard Thunder glass. Needs Liquid glass on.",
             StatusKeys.int(contentResolver, StatusKeys.QS_GLASS_TYPE, 0) == 1,

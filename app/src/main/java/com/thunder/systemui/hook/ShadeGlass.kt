@@ -20,8 +20,8 @@ import java.util.function.ObjIntConsumer
  */
 object ShadeGlass {
     private const val TAG = "ThunderShadeGlass"
-    private const val SCALE = 0.25f
-    private const val TILE_BLUR_DP = 5f
+    private const val SCALE = 0.33f
+    private const val TILE_BLUR_DP = 8f
     private const val SHEET_BLUR_DP = 18f
 
     private val main = Handler(Looper.getMainLooper())
@@ -207,7 +207,7 @@ object ShadeGlass {
         matrix.setScale(1f / SCALE, 1f / SCALE)
         matrix.postTranslate(-at[0] - dx, -at[1] - dy)
         // one shader per picture (two pictures), only the matrix changes: no allocation per plate per frame
-        val sh = shaders.getOrPut(bmp) { BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+        val sh = shaders.getOrPut(bmp) { BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR } }
         sh.setLocalMatrix(matrix)
         return sh
     }
