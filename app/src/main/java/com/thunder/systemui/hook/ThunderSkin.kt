@@ -89,7 +89,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v114"
+    private const val BUILD = "v115"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -154,6 +154,9 @@ object ThunderSkin {
 
     private var wantF = 0f
     private var shownF = 0f
+    /** v115: right after a rotation the stock panel reports half-way heights; the skin keeps its expansion until this time. */
+    private var holdUntil = 0L
+    private var holdF = 0f
 
     /**
      * v114: rotation / theme / density change. The new skin replaces the old one in one step, stock stays muted the whole time.
@@ -172,7 +175,6 @@ object ThunderSkin {
             group.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             skin = v
             if (lastOn) {
-                ShadeGlass.drop()
                 QsCfg.read(v.context)
                 ShadeGlass.grab(v)
                 v.setSide(side)
@@ -196,6 +198,8 @@ object ThunderSkin {
 
     /** The skin on / off + expansion for one step. Shared by the stock panel steps ([update]) and the lock screen drag ([drag]). */
     private fun present(group: ViewGroup, s: SkinView, ff: Float, mode: Int, downX: Float): Boolean {
+        @Suppress("NAME_SHADOWING")
+        val ff = if (lastOn && android.os.SystemClock.uptimeMillis() < holdUntil) maxOf(ff, holdF) else ff
         val on = ff > MIN_OPEN
         if (!on) {
             if (s.visibility != View.INVISIBLE) { s.visibility = View.INVISIBLE; ShadeGlass.drop() }
@@ -296,7 +300,7 @@ object ThunderSkin {
     fun route(root: View, e: MotionEvent): Int {
         val s = skin
         val a = e.actionMasked
-        if (a == MotionEvent.ACTION_DOWN) lastDownX = e.rawX
+        if (a == MotionEvent.ACTION_DOWN) { lastDownX = e.rawX; holdUntil = 0L }
         if (a == MotionEvent.ACTION_DOWN) {
             gated = lastOn && s != null && s.visibility == View.VISIBLE && s.isAttachedToWindow
             rootOwns = false
@@ -4768,14 +4772,21 @@ object ThunderSkin {
             if (born.diff(cfg) == 0) return
             val rotated = born.orientation != cfg.orientation
             born.setTo(cfg)
-            post { rebuild(this, cfg, rotated) }
+            if (rotated) {
+                holdF = shownF
+                holdUntil = android.os.SystemClock.uptimeMillis() + 700L
+                ShadeGlass.rotating()
+            }
+            // v115: swap before any other queued work, so the old layout is not left on screen
+            handler.postAtFrontOfQueue { rebuild(this, cfg, rotated) }
         }
 
         /** v114: after a rotation the content settles into the new layout; the sheet stays solid, so nothing shows through. */
         fun intro() {
             content.animate().cancel()
-            content.alpha = 0f; content.scaleX = 0.92f; content.scaleY = 0.92f
-            content.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(90L).setDuration(420L)
+            // v115: never fully transparent (that was the empty panel) and no start delay
+            content.alpha = 0.5f; content.scaleX = 0.97f; content.scaleY = 0.97f
+            content.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320L)
                 .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).start()
         }
 

@@ -7,6 +7,7 @@ import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.SurfaceControl
 import android.view.View
@@ -29,6 +30,14 @@ object ShadeGlass {
     private var tile: Bitmap? = null
     private var sheet: Bitmap? = null
     private var generation = 0
+    /** v115: no capture before this time: during a rotation the display shows the system's snapshot of the OLD screen, our shade included. */
+    private var notBefore = 0L
+    private var old: Bitmap? = null
+    private var fadeStart = 0L
+    private const val ROTATE_SETTLE_MS = 700L
+    private const val FADE_MS = 220f
+
+    fun rotating() { generation++; notBefore = SystemClock.uptimeMillis() + ROTATE_SETTLE_MS }
 
     /** The view whose onDraw is running; its screen position maps the capture under each plate. */
     var host: View? = null
@@ -59,18 +68,35 @@ object ShadeGlass {
     /** Call when the shade starts to open. */
     fun grab(skin: View) {
         if (watched !== skin) { skin.viewTreeObserver.addOnPreDrawListener(follow); watched = skin }
-        val gen = ++generation
+        attempt(skin, ++generation, 0)
+    }
+
+    private fun attempt(skin: View, gen: Int, tries: Int) {
+        if (gen != generation) return
+        val wait = notBefore - SystemClock.uptimeMillis()
+        if (wait > 0) { main.postDelayed({ attempt(skin, gen, tries) }, wait); return }
         val d = skin.resources.displayMetrics.density
         val displayId = skin.display?.displayId ?: 0
         try {
             val own = View::class.java.getMethod("getViewRootImpl").invoke(skin)
             val surface = own?.javaClass?.getMethod("getSurfaceControl")?.invoke(own) as? SurfaceControl
+            // v115: without a valid own surface the capture fails ("Exclude layer is null") or contains the shade itself: try again shortly
+            if (surface == null || !surface.isValid) {
+                if (tries < 20) main.postDelayed({ attempt(skin, gen, tries + 1) }, 32L)
+                else Log.w(TAG, "no window surface, capture skipped")
+                return
+            }
             capture(displayId, surface) { shot ->
                 worker.post {
                     try {
                         val a = blur(shot, TILE_BLUR_DP * d * SCALE)
                         val b = blur(shot, SHEET_BLUR_DP * d * SCALE)
-                        main.post { if (gen == generation) { shaders.clear(); tile = a; sheet = b; redraw(skin) } }
+                        main.post {
+                            if (gen == generation) {
+                                old = sheet; fadeStart = SystemClock.uptimeMillis()
+                                shaders.clear(); tile = a; sheet = b; redraw(skin)
+                            }
+                        }
                     } catch (t: Throwable) { Log.w(TAG, "blur failed", t) }
                 }
             }
@@ -78,7 +104,7 @@ object ShadeGlass {
     }
 
     /** Shade closed: drop the picture so the next open never shows a stale one. */
-    fun drop() { generation++; tile = null; sheet = null; shaders.clear() }
+    fun drop() { generation++; tile = null; sheet = null; old = null; shaders.clear() }
 
     private fun redraw(v: View) {
         v.invalidate()
@@ -93,7 +119,7 @@ object ShadeGlass {
         try { Class.forName("android.window.ScreenCaptureInternal$suffix") }
         catch (_: ClassNotFoundException) { Class.forName("android.window.ScreenCapture$suffix") }
 
-    private fun capture(displayId: Int, exclude: SurfaceControl?, done: (Bitmap) -> Unit) {
+    private fun capture(displayId: Int, exclude: SurfaceControl, done: (Bitmap) -> Unit) {
         val consumer = ObjIntConsumer<Any?> { buffer, status ->
             if (buffer == null) { Log.w(TAG, "no buffer, status $status"); return@ObjIntConsumer }
             try {
@@ -111,7 +137,7 @@ object ShadeGlass {
             builder.javaClass.methods.first { it.name == name && it.parameterTypes.size == 1 }.invoke(builder, value)
         }
         set("setFrameScale", SCALE)
-        if (exclude != null) set("setExcludeLayers", arrayOf(exclude))
+        set("setExcludeLayers", arrayOf(exclude))
         val args = builder.javaClass.getMethod("build").invoke(builder)
         val wm = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null)!!
         wm.javaClass.methods.first { it.name == "captureDisplay" && it.parameterTypes.size == 3 }.invoke(wm, displayId, args, listener)
@@ -204,8 +230,16 @@ object ShadeGlass {
         val v = host ?: return null
         val at = hosts.getOrPut(v) { IntArray(2) }
         v.getLocationOnScreen(at)
-        matrix.setScale(1f / SCALE, 1f / SCALE)
-        matrix.postTranslate(-at[0] - dx, -at[1] - dy)
+        val m = v.resources.displayMetrics
+        if ((bmp.width > bmp.height) == (m.widthPixels > m.heightPixels)) {
+            matrix.setScale(1f / SCALE, 1f / SCALE)
+            matrix.postTranslate(-at[0] - dx, -at[1] - dy)
+        } else {
+            // the picture from before the rotation, shown until the new one arrives: center crop, so it covers the screen
+            val k = maxOf(m.widthPixels / bmp.width.toFloat(), m.heightPixels / bmp.height.toFloat())
+            matrix.setScale(k, k)
+            matrix.postTranslate((m.widthPixels - bmp.width * k) / 2f - at[0] - dx, (m.heightPixels - bmp.height * k) / 2f - at[1] - dy)
+        }
         // one shader per picture (two pictures), only the matrix changes: no allocation per plate per frame
         val sh = shaders.getOrPut(bmp) { BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR } }
         sh.setLocalMatrix(matrix)
@@ -235,8 +269,17 @@ object ShadeGlass {
     fun backdrop(c: Canvas, path: Path): Boolean {
         val bmp = sheet ?: return false
         if (!c.isHardwareAccelerated) return false
+        val t = ((SystemClock.uptimeMillis() - fadeStart) / FADE_MS).coerceIn(0f, 1f)
+        val prev = old?.takeIf { t < 1f }
+        if (prev != null) {
+            sheetPaint.shader = source(prev) ?: return false
+            c.drawPath(path, sheetPaint)
+        } else old = null
         sheetPaint.shader = source(bmp) ?: return false
+        sheetPaint.alpha = if (prev != null) (t * 255).toInt() else 255
         c.drawPath(path, sheetPaint)
+        sheetPaint.alpha = 255
+        if (prev != null) host?.postInvalidateOnAnimation()
         return true
     }
 }
