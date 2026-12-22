@@ -89,7 +89,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v102"
+    private const val BUILD = "v114"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -114,27 +114,6 @@ object ThunderSkin {
             if (lastOn) applyOn(group, false)
             return false
         }
-        val s = skin
-        if (s == null || s.parent !== group) {
-            if (lastOn) applyOn(group, false)
-            if (!creating) {
-                creating = true
-                // never add a view while the stock panel is in a layout pass
-                group.post {
-                    try {
-                        skin?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                        val v = SkinView(group.context, singleCache)
-                        group.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                        skin = v
-                        Log.i(TAG, "skin $BUILD added to ${group.javaClass.simpleName} ${group.width}x${group.height} single=$singleCache z=${v.translationZ} childIndex=${group.indexOfChild(v)}/${group.childCount}")
-                    } catch (t: Throwable) {
-                        Log.e(TAG, "skin add failed", t)
-                    }
-                    creating = false
-                }
-            }
-            return false
-        }
         // v75b: the stock shade is fully open at maxDistance (content dependent), not at the view height
         val full = if (maxDistance > 0) maxDistance.toFloat() else group.height.toFloat()
         val f = if (full > 0f) (expandedHeight / full).coerceIn(0f, 1f) else 0f
@@ -144,7 +123,69 @@ object ThunderSkin {
         // v75j/m: on the lock screen (KEYGUARD) the stock panel is always "fully open", so the pull is measured by the lock screen drag
         // or by the stock quick settings expansion (status bar pull), whichever is further
         val ff = if (barState == 1) maxOf(dragF, qsF) else f
+        wantF = ff
+        val s = skin
+        if (s == null || s.parent !== group) {
+            if (!creating) {
+                creating = true
+                // never add a view while the stock panel is in a layout pass
+                group.post {
+                    try {
+                        skin?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                        val v = SkinView(group.context, singleCache)
+                        v.visibility = View.INVISIBLE
+                        group.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                        skin = v
+                        Log.i(TAG, "skin $BUILD added to ${group.javaClass.simpleName} ${group.width}x${group.height} single=$singleCache")
+                        // v114: do not wait for the next stock step (stock stayed on screen until then)
+                        val wasOn = lastOn
+                        lastOn = false
+                        if (!present(group, v, wantF, mode, downX) && wasOn) applyOn(group, false)
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "skin add failed", t)
+                    }
+                    creating = false
+                }
+            }
+            return lastOn
+        }
         return present(group, s, ff, mode, downX)
+    }
+
+    private var wantF = 0f
+    private var shownF = 0f
+
+    /**
+     * v114: rotation / theme / density change. The new skin replaces the old one in one step, stock stays muted the whole time.
+     * (The old code only removed the skin, and the stock shade showed until the next stock update built a fresh one.)
+     */
+    private fun rebuild(old: SkinView, cfg: Configuration, rotated: Boolean) {
+        if (skin !== old) return
+        val group = old.parent as? ViewGroup ?: return
+        try {
+            val side = old.side
+            // remove first: the old view's detach stops the tile listeners, the new one starts them again
+            group.removeView(old)
+            val v = SkinView(group.context, singleCache)
+            v.born.setTo(cfg)
+            if (!lastOn) v.visibility = View.INVISIBLE
+            group.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            skin = v
+            if (lastOn) {
+                ShadeGlass.drop()
+                QsCfg.read(v.context)
+                ShadeGlass.grab(v)
+                v.setSide(side)
+                v.setExpansion(shownF)
+                applyOn(group, true)
+                if (rotated) v.intro()
+                // stock may inflate its views again a little later: mute the new ones too
+                for (ms in longArrayOf(120L, 450L, 1100L)) handler.postDelayed({ if (lastOn && skin === v) muteStock(group) }, ms)
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "skin rebuild failed", t)
+            if (lastOn) applyOn(group, false)
+        }
     }
 
     private var lastBar = 0
@@ -174,6 +215,7 @@ object ThunderSkin {
             s.setSide(side)
             applyOn(group, true)
         }
+        shownF = ff
         s.setExpansion(ff)
         return true
     }
@@ -388,8 +430,7 @@ object ThunderSkin {
                 singleCache = single
                 // the layout is built once per skin: drop it, the next stock step builds a fresh one
                 handler.post {
-                    skin?.let { v -> (v.parent as? ViewGroup)?.let { g -> if (lastOn) applyOn(g, false); g.removeView(v) } }
-                    skin = null
+                    skin?.let { v -> rebuild(v, Configuration(v.born), false) }
                 }
             }
         }
@@ -4536,6 +4577,9 @@ object ThunderSkin {
         private val header = HeaderView(ctx, pal) { toggleEdit() }
         private val notif = NotifCard(ctx, pal)
         private var curSide = 0
+        val side get() = curSide
+        /** The configuration this instance was built for. */
+        val born = Configuration(ctx.resources.configuration)
         private var editing = false
         private var seenCfg = -1
         private val liveRedraw = Runnable {
@@ -4719,8 +4763,20 @@ object ThunderSkin {
 
         override fun onConfigurationChanged(newConfig: Configuration?) {
             super.onConfigurationChanged(newConfig)
-            // colours are fixed per instance: a theme change drops this skin and the next stock update builds a fresh one
-            (parent as? ViewGroup)?.post { (parent as? ViewGroup)?.removeView(this) }
+            // colours and sizes are fixed per instance: a change swaps in a fresh skin at once
+            val cfg = Configuration(newConfig ?: return)
+            if (born.diff(cfg) == 0) return
+            val rotated = born.orientation != cfg.orientation
+            born.setTo(cfg)
+            post { rebuild(this, cfg, rotated) }
+        }
+
+        /** v114: after a rotation the content settles into the new layout; the sheet stays solid, so nothing shows through. */
+        fun intro() {
+            content.animate().cancel()
+            content.alpha = 0f; content.scaleX = 0.92f; content.scaleY = 0.92f
+            content.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(90L).setDuration(420L)
+                .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).start()
         }
 
         private fun smooth(x: Float): Float { val t = x.coerceIn(0f, 1f); return t * t * (3f - 2f * t) }
