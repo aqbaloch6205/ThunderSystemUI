@@ -285,3 +285,7 @@ Expanded player: progress, play button and volume colour from the album art; hea
 ## v133
 
 Media tile redesigned (cover colour wash, progress with beam, app icon, empty state), stronger beam, cover colour ignores skin tones, player app opens reliably (tile and card). Not compiled locally.
+
+## v134
+
+Softer beam with a small head glow; media tile has its own layout for 1x1, 2x1, 2x2, 4x1, 4x2; empty state on tile and expanded card. Not compiled locally.

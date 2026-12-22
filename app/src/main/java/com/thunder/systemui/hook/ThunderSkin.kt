@@ -1301,15 +1301,15 @@ object ThunderSkin {
                         float back = max(head.x - p.x, 0.0) / unit;
                         float front = max(p.x - head.x, 0.0) / unit;
                         float dy = abs(p.y - head.y) / unit;
-                        float spread = 4.0 + back * 0.20;
+                        float spread = 2.0 + back * 0.13;
                         float a = exp(-(dy * dy) / (spread * spread))
-                                * exp(-(back * back) / 14400.0)
-                                * exp(-(front * front) / 30.0);
-                        a += 0.45 * exp(-(back * back + front * front * 2.0 + dy * dy * 1.6) / 260.0);
-                        a = min(a * 1.1, 1.0);
-                        a *= 1.0 - smoothstep(28.0, 40.0, dy);
+                                * exp(-(back * back) / 8100.0)
+                                * exp(-(front * front) / 8.0);
+                        a += 0.10 * exp(-(back * back + front * front * 3.0 + dy * dy * 3.0) / 110.0);
+                        a = min(a * 0.72, 1.0);
+                        a *= 1.0 - smoothstep(16.0, 24.0, dy);
                         a *= smoothstep(start - 14.0 * unit, start + 14.0 * unit, p.x);
-                        float3 col = mix(tint, float3(1.0), 0.75 * exp(-(back * back) / 700.0));
+                        float3 col = mix(tint, float3(1.0), 0.35 * exp(-(back * back) / 300.0));
                         return half4(half3(col * a), half(a));
                     }
                 """)
@@ -1360,7 +1360,7 @@ object ThunderSkin {
             if (f <= 0f) return
             val tint = accent()
             paint.color = -1 // the paint alpha would dim the gradient
-            paint.shader = LinearGradient(r.left, 0f, maxOf(x, r.left + 1f), 0f, tint, lift(tint, 0.75f), Shader.TileMode.CLAMP)
+            paint.shader = LinearGradient(r.left, 0f, maxOf(x, r.left + 1f), 0f, tint, lift(tint, 0.5f), Shader.TileMode.CLAMP)
             c.drawRoundRect(r.left, r.top, x, r.bottom, h, h, paint)
             val glow = shader
             if (glow != null && c.isHardwareAccelerated) {
@@ -1369,7 +1369,7 @@ object ThunderSkin {
                 glow.setFloatUniform("unit", u)
                 glow.setFloatUniform("tint", ((tint shr 16) and 0xFF) / 255f, ((tint shr 8) and 0xFF) / 255f, (tint and 0xFF) / 255f)
                 paint.shader = glow
-                c.drawRect(r.left - 14f * u, r.centerY() - 40f * u, x + 18f * u, r.centerY() + 40f * u, paint)
+                c.drawRect(r.left - 14f * u, r.centerY() - 26f * u, x + 16f * u, r.centerY() + 26f * u, paint)
             }
             paint.shader = null
         }
@@ -2507,8 +2507,14 @@ object ThunderSkin {
         /** Centres of previous / play / next inside a media cell (same numbers for drawing and touch). */
         private fun mediaButtons(r: RectF, w: Int, h: Int): List<Pair<Float, Float>> {
             val tall = r.height() > 100f * d
-            val y = if (tall) r.bottom - 27f * d else r.centerY() - (if (w >= 4) 0f else 3f * d)
-            val from = if (!tall && w >= 4) r.right - r.width() * 0.45f else r.left
+            val y = when {
+                tall && w >= 4 -> r.bottom - 34f * d
+                tall -> r.bottom - 27f * d
+                w >= 4 -> r.centerY()
+                else -> r.top + r.height() * 0.6f
+            }
+            // wide tiles keep the buttons in the column right of the art
+            val from = if (tall && w >= 4) r.left + r.height() - 12f * d else if (!tall && w >= 4) r.right - r.width() * 0.42f else r.left
             val step = (r.right - from) / 3f
             return List(3) { Pair(from + step * (it + 0.5f), y) }
         }
@@ -2520,7 +2526,9 @@ object ThunderSkin {
             val box = if (plated && p.cell.h == 1) RectF(r.left, r.top, r.right, r.top + plateS) else r
             val x = downX + (if (plated) pageX else 0f)
             val y = downY + scroll
-            val hit = if (p.cell.w < 2) -1 else mediaButtons(box, p.cell.w, p.cell.h).indexOfFirst { Math.hypot((x - it.first).toDouble(), (y - it.second).toDouble()) < 26f * d }
+            // 1x1 and the empty state have no buttons: the whole tile opens the player
+            val hit = if (p.cell.w < 2 || Media.controller == null) -1
+                else mediaButtons(box, p.cell.w, p.cell.h).indexOfFirst { Math.hypot((x - it.first).toDouble(), (y - it.second).toDouble()) < 26f * d }
             if (hit >= 0) Media.press(context, hit) else Media.open(context)
         }
 
@@ -2535,19 +2543,53 @@ object ThunderSkin {
             return mediaApp
         }
 
+        private fun badge(c: Canvas, right: Float, top: Float, size: Float) {
+            val icon = playerIcon() ?: return
+            icon.setBounds((right - size).toInt(), top.toInt(), right.toInt(), (top + size).toInt())
+            icon.draw(c)
+        }
+
+        /** The cover, cropped to fill [box] with round corners. [fadeFrom] / [fadeTo] (fractions of the height) let it run out into the glass. */
+        private fun cover(c: Canvas, art: Bitmap, box: RectF, rad: Float, alpha: Int, fadeFrom: Float = 1f, fadeTo: Float = 1f) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val k = maxOf(box.width() / art.width, box.height() / art.height)
+            val m = Matrix()
+            m.setScale(k, k)
+            m.postTranslate(box.centerX() - art.width * k / 2f, box.centerY() - art.height * k / 2f)
+            p.shader = BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(m) }
+            p.alpha = alpha
+            if (fadeFrom >= 1f) { c.drawRoundRect(box, rad, rad, p); return }
+            val save = c.saveLayer(box, null)
+            c.drawRoundRect(box, rad, rad, p)
+            val mask = Paint()
+            mask.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+            mask.shader = LinearGradient(0f, box.top + box.height() * fadeFrom, 0f, box.top + box.height() * fadeTo, -1, 0, Shader.TileMode.CLAMP)
+            c.drawRect(box, mask)
+            c.restoreToCount(save)
+        }
+
         private fun drawMedia(c: Canvas, r: RectF, w: Int, h: Int, selected: Boolean) {
             val pt = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             val white = pal.onGlass
             val rad = minOf(QsStyles.radiusFrac(QsCfg.style) * minOf(r.width(), r.height()), 36f * d)
             val empty = Media.controller == null
+            val art = if (empty) null else Media.art
             val tint = MediaLook.accent()
+            val tall = r.height() > 100f * d
+            val wide = w >= 4
+            val title = Media.title.ifEmpty { "Unknown" }
+            val artist = Media.artist.ifEmpty { "Media" }
+
             pt.color = pal.glass
             ShadeGlass.under(c, r, rad, d)
             c.drawRoundRect(r, rad, rad, pt)
-            if (!empty) {
-                // a wash of the cover colour from the art corner
+            // the background: the cover itself on the small square and tall tiles, a wash of its colour on the wide ones
+            if (art != null && w < 4 && tall) cover(c, art, r, rad, 255, 0.34f, 0.86f)
+            else if (art != null && w < 2) cover(c, art, r, rad, 255)
+            else if (art != null && w < 4) cover(c, art, r, rad, 0x70)
+            else if (!empty) {
                 pt.color = -1
-                pt.shader = LinearGradient(r.left, r.top, r.right, r.bottom, (tint and 0x00FFFFFF) or 0x4A000000, tint and 0x00FFFFFF, Shader.TileMode.CLAMP)
+                pt.shader = LinearGradient(r.left, r.top, r.right, r.bottom, (tint and 0x00FFFFFF) or 0x4A000000, (tint and 0x00FFFFFF) or 0x10000000, Shader.TileMode.CLAMP)
                 c.drawRoundRect(r, rad, rad, pt)
                 pt.shader = null
             }
@@ -2564,62 +2606,103 @@ object ThunderSkin {
                 c.drawRect(cx - s * 0.07f, cy - s * 0.4f, cx + s * 0.03f, cy + s * 0.25f, pt)
                 c.drawRect(cx - s * 0.07f, cy - s * 0.4f, cx + s * 0.32f, cy - s * 0.24f, pt)
             }
-            if (w < 2) { note(r.centerX(), r.centerY(), r.width() * 0.5f); return }
-
-            val tall = r.height() > 100f * d
-            if (tall || w >= 4) {
-                val s = if (tall) (if (w >= 4) 70f * d else 46f * d) else r.height() - 16f * d
-                val left = r.left + (if (tall) 14f else 8f) * d
-                val top = r.top + (if (tall) 14f else 8f) * d
-                val box = RectF(left, top, left + s, top + s)
-                val art = Media.art
-                if (art != null) {
-                    val clip = Path().apply { addRoundRect(box, 14f * d, 14f * d, Path.Direction.CW) }
-                    val side = minOf(art.width, art.height)
-                    val ax = (art.width - side) / 2
-                    val ay = (art.height - side) / 2
-                    c.save(); c.clipPath(clip)
-                    pt.color = -1
-                    c.drawBitmap(art, Rect(ax, ay, ax + side, ay + side), box, pt)
-                    c.restore()
-                    playerIcon()?.let {
-                        val k = 18f * d
-                        it.setBounds((box.right - k * 0.7f).toInt(), (box.bottom - k * 0.7f).toInt(), (box.right + k * 0.3f).toInt(), (box.bottom + k * 0.3f).toInt())
-                        it.draw(c)
-                    }
-                } else {
-                    pt.color = 0x26FFFFFF
-                    c.drawRoundRect(box, 14f * d, 14f * d, pt)
-                    note(box.centerX(), box.centerY(), s * 0.6f)
-                }
-                val tx = box.right + 11f * d
-                val ty = box.centerY() - 3f * d
-                val maxW = (if (!tall) r.right - r.width() * 0.45f else r.right - 12f * d) - tx
-                pt.color = white; pt.textSize = 14f * sp; pt.typeface = face(true)
-                c.drawText(ellipsize(if (empty) "Nothing playing" else Media.title.ifEmpty { "Unknown" }, pt, maxW), tx, ty, pt)
-                pt.color = pal.onSub; pt.textSize = 12f * sp; pt.typeface = face(false)
-                c.drawText(ellipsize(if (empty) "Tap to open music" else Media.artist.ifEmpty { "Media" }, pt, maxW), tx, ty + 17f * d, pt)
+            fun disc(cx: Float, cy: Float, radius: Float) {
+                pt.color = 0x26FFFFFF
+                c.drawCircle(cx, cy, radius, pt)
+                note(cx, cy, radius * 1.1f)
+            }
+            fun line(s: String, x: Float, y: Float, maxW: Float, size: Float, bold: Boolean, color: Int, center: Boolean) {
+                pt.color = color; pt.textSize = size * sp; pt.typeface = face(bold)
+                pt.textAlign = if (center) Paint.Align.CENTER else Paint.Align.LEFT
+                pt.setShadowLayer(3f * d, 0f, d, 0x59000000)
+                c.drawText(ellipsize(s, pt, maxW), x, y, pt)
+                pt.clearShadowLayer()
+                pt.textAlign = Paint.Align.LEFT
             }
 
-            if (!empty && Media.duration() > 0) {
-                val bar = if (tall) RectF(r.left + 16f * d, r.bottom - 58f * d, r.right - 16f * d, r.bottom - 54f * d)
-                    else if (w >= 4) RectF(r.left + r.height() + 3f * d, r.bottom - 10f * d, r.right - r.width() * 0.47f, r.bottom - 7f * d)
-                    else RectF(r.left + 18f * d, r.bottom - 10f * d, r.right - 18f * d, r.bottom - 7f * d)
+            if (w < 2) {
+                if (art == null) note(r.centerX(), r.centerY(), r.width() * 0.5f)
+                return
+            }
+
+            if (empty) {
+                if (tall) {
+                    val cy = r.centerY() - 24f * d
+                    disc(r.centerX(), cy, 30f * d)
+                    line("Nothing playing", r.centerX(), cy + 56f * d, r.width() - 20f * d, 14f, true, white, true)
+                    line("Tap to open music", r.centerX(), cy + 75f * d, r.width() - 20f * d, 12f, false, pal.onSub, true)
+                } else {
+                    val radius = r.height() / 2f - 12f * d
+                    val cx = r.left + 14f * d + radius
+                    disc(cx, r.centerY(), radius)
+                    val tx = cx + radius + 11f * d
+                    line("Nothing playing", tx, r.centerY() - 2f * d, r.right - tx - 8f * d, 13f, true, white, false)
+                    line("Tap to open", tx, r.centerY() + 15f * d, r.right - tx - 8f * d, 11f, false, pal.onSub, false)
+                }
+                return
+            }
+
+            var bar: RectF? = null
+            var times = false
+            when {
+                tall && !wide -> {
+                    badge(c, r.right - 12f * d, r.top + 12f * d, 24f * d)
+                    line(title, r.centerX(), r.bottom - 82f * d, r.width() - 28f * d, 15f, true, white, true)
+                    line(artist, r.centerX(), r.bottom - 65f * d, r.width() - 28f * d, 12f, false, pal.onSub, true)
+                    bar = RectF(r.left + 18f * d, r.bottom - 54f * d, r.right - 18f * d, r.bottom - 50f * d)
+                }
+                tall -> {
+                    val s = r.height() - 24f * d
+                    val box = RectF(r.left + 12f * d, r.top + 12f * d, r.left + 12f * d + s, r.top + 12f * d + s)
+                    val corner = maxOf(14f * d, rad - 10f * d)
+                    if (art != null) cover(c, art, box, corner, 255) else { pt.color = 0x26FFFFFF; c.drawRoundRect(box, corner, corner, pt); note(box.centerX(), box.centerY(), s * 0.5f) }
+                    badge(c, box.right - 8f * d, box.top + 8f * d, 24f * d)
+                    val tx = box.right + 16f * d
+                    line(title, tx, r.top + 40f * d, r.right - tx - 16f * d, 17f, true, white, false)
+                    line(artist, tx, r.top + 61f * d, r.right - tx - 16f * d, 13f, false, pal.onSub, false)
+                    bar = RectF(tx, r.bottom - 86f * d, r.right - 18f * d, r.bottom - 82f * d)
+                    times = true
+                }
+                wide -> {
+                    val s = r.height() - 16f * d
+                    val box = RectF(r.left + 8f * d, r.top + 8f * d, r.left + 8f * d + s, r.top + 8f * d + s)
+                    val corner = maxOf(10f * d, rad - 8f * d)
+                    if (art != null) cover(c, art, box, corner, 255) else { pt.color = 0x26FFFFFF; c.drawRoundRect(box, corner, corner, pt); note(box.centerX(), box.centerY(), s * 0.6f) }
+                    val tx = box.right + 11f * d
+                    val maxW = r.right - r.width() * 0.42f - tx - 4f * d
+                    line(title, tx, r.centerY() - 8f * d, maxW, 13f, true, white, false)
+                    line(artist, tx, r.centerY() + 8f * d, maxW, 11f, false, pal.onSub, false)
+                    bar = RectF(tx, r.centerY() + 18f * d, tx + maxW, r.centerY() + 21f * d)
+                }
+                else -> {
+                    line(title, r.centerX(), r.top + r.height() * 0.27f, r.width() - 24f * d, 12f, true, white, true)
+                    bar = RectF(r.left + 20f * d, r.bottom - 9f * d, r.right - 20f * d, r.bottom - 6f * d)
+                }
+            }
+
+            val len = Media.duration()
+            if (len > 0) bar?.let {
                 c.save()
                 c.clipPath(Path().apply { addRoundRect(r, rad, rad, Path.Direction.CW) })
-                MediaLook.bar(c, bar, Media.progress(), d * (if (tall) 0.6f else 0.4f))
+                MediaLook.bar(c, it, Media.progress(), d * (if (tall) 0.55f else 0.35f))
                 c.restore()
+                if (times) {
+                    fun time(ms: Long) = String.format(Locale.US, "%02d:%02d", ms / 60000, ms / 1000 % 60)
+                    line(time(Media.position().coerceAtMost(len)), it.left, it.bottom + 15f * d, it.width() / 2f, 11f, false, pal.onSub, false)
+                    pt.textSize = 11f * sp
+                    line(time(len), it.right - pt.measureText(time(len)), it.bottom + 15f * d, it.width() / 2f, 11f, false, pal.onSub, false)
+                }
                 if (Media.playing) postInvalidateDelayed(500L)
             }
 
-            val u = 7f * d
+            val u = (if (tall) 7.5f else 6.5f) * d
             for ((i, b) in mediaButtons(r, w, h).withIndex()) {
                 val (x, y) = b
                 if (i == 1) {
-                    pt.color = if (empty) 0x26FFFFFF else (tint and 0x00FFFFFF) or 0x66000000
-                    c.drawCircle(x, y, minOf(18f * d, r.height() / 2f - 6f * d), pt)
+                    pt.color = (tint and 0x00FFFFFF) or 0x73000000
+                    c.drawCircle(x, y, if (tall) 20f * d else minOf(16f * d, r.height() * 0.27f), pt)
                 }
-                pt.color = if (empty && i != 1) (white and 0x00FFFFFF) or 0x66000000 else white
+                pt.color = white
                 val path = Path()
                 fun tri(left: Float, dir: Float) { path.moveTo(left, y - u); path.lineTo(left + dir * u * 1.35f, y); path.lineTo(left, y + u); path.close() }
                 when (i) {
@@ -3889,6 +3972,7 @@ object ThunderSkin {
             art.set(box.left, box.top, box.right, minOf(box.bottom, box.top + box.width()))
             if (art.width() <= 0f || art.height() <= 0f) return
             val cover = Media.art
+            if (Media.controller == null) return
             if (cover == null) {
                 pt.style = Paint.Style.FILL; pt.color = fade(pal.onSub, a); pt.textAlign = Paint.Align.CENTER; pt.textSize = 110f * u
                 c.drawText("\u266A", art.centerX(), art.centerY(), pt)
@@ -3971,6 +4055,11 @@ object ThunderSkin {
             if (a <= 0f) return
             val save = c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * a).toInt())
 
+            if (Media.controller == null) {
+                drawEmpty(c)
+                c.restoreToCount(save)
+                return
+            }
             badgeIcon()?.let { it.setBounds(badge.left.toInt(), badge.top.toInt(), badge.right.toInt(), badge.bottom.toInt()); it.draw(c) }
 
             pt.setShadowLayer(8f * u, 0f, 2f * u, 0x66000000)
@@ -3984,6 +4073,31 @@ object ThunderSkin {
             drawVolume(c)
             drawOutput(c)
             c.restoreToCount(save)
+        }
+
+        /** Nothing playing: one clear message in the art area, then only what still works (play resumes the last player, volume). */
+        private fun drawEmpty(c: Canvas) {
+            val cx = card.centerX(); val cy = card.top + 170f * u
+            pt.style = Paint.Style.FILL; pt.color = 0x26FFFFFF
+            c.drawCircle(cx, cy, 64f * u, pt)
+            pt.color = pal.onGlass
+            val n = 70f * u
+            c.drawCircle(cx - n * 0.18f, cy + n * 0.25f, n * 0.17f, pt)
+            c.drawRect(cx - n * 0.07f, cy - n * 0.4f, cx + n * 0.03f, cy + n * 0.25f, pt)
+            c.drawRect(cx - n * 0.07f, cy - n * 0.4f, cx + n * 0.32f, cy - n * 0.24f, pt)
+            pt.textAlign = Paint.Align.CENTER; pt.typeface = face(true); pt.textSize = 26f * u
+            c.drawText("Nothing playing", cx, card.top + 290f * u, pt)
+            pt.color = pal.onSub; pt.typeface = face(false); pt.textSize = 16f * u
+            c.drawText("Tap here to open music", cx, card.top + 320f * u, pt)
+            val k = keys[2]
+            pt.color = 0x1FFFFFFF
+            c.drawCircle(k.centerX(), k.centerY(), 36f * u, pt)
+            pt.color = pal.onGlass
+            val s = 13f * u
+            path.reset()
+            path.moveTo(k.centerX() - s * 0.6f, k.centerY() - s); path.lineTo(k.centerX() + s, k.centerY()); path.lineTo(k.centerX() - s * 0.6f, k.centerY() + s); path.close()
+            c.drawPath(path, pt)
+            drawVolume(c)
         }
 
         private fun drawSeek(c: Canvas) {
@@ -4108,12 +4222,12 @@ object ThunderSkin {
                     if (drag == 1) try { Media.controller?.transportControls?.seekTo((seekTo * duration()).toLong()) } catch (t: Throwable) { Log.w(TAG, "seek failed", t) }
                     else if (drag == 0) {
                         val k = keys.indexOfFirst { it.contains(x, y) }
-                        if (k >= 0) {
+                        if (k >= 0 && (Media.controller != null || k == 2)) {
                             if (k == 0 || k == 4) Media.extra(k == 4) else Media.press(context, k - 1)
                             performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                             postDelayed({ invalidate() }, 150L)
                         }
-                        else if (output.contains(x, y)) Media.output(context)
+                        else if (Media.controller != null && output.contains(x, y)) Media.output(context)
                         else if (badge.contains(x, y) || (card.contains(x, y) && y < card.top + card.width() * 0.7f)) Media.open(context)
                         else if (!card.contains(x, y)) close()
                     }
