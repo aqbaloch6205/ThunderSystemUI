@@ -1,0 +1,213 @@
+package com.thunder.systemui.hook
+
+import android.graphics.*
+import android.hardware.HardwareBuffer
+import android.media.Image
+import android.media.ImageReader
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.util.Log
+import android.view.SurfaceControl
+import android.view.View
+import android.view.ViewTreeObserver
+import java.util.WeakHashMap
+import java.util.function.ObjIntConsumer
+
+/**
+ * v98: real glass, the ThunderGlassEngine way. The screen behind the shade is captured (own window excluded), blurred here and drawn
+ * through a lens shader, so it does not need the window blur at all. One capture per shade open.
+ */
+object ShadeGlass {
+    private const val TAG = "ThunderShadeGlass"
+    private const val SCALE = 0.33f
+    private const val TILE_BLUR_DP = 4f
+    private const val SHEET_BLUR_DP = 22f
+
+    private val main = Handler(Looper.getMainLooper())
+    private val worker by lazy { Handler(HandlerThread("ShadeGlass").apply { start() }.looper) }
+    private var tile: Bitmap? = null
+    private var sheet: Bitmap? = null
+    private var generation = 0
+
+    /** The view whose onDraw is running; its screen position maps the capture under each plate. */
+    var host: View? = null
+    private val hosts = WeakHashMap<View, IntArray>()
+    private var watched: View? = null
+    private val tmp = IntArray(2)
+
+    val ready get() = tile != null
+
+    private val follow = ViewTreeObserver.OnPreDrawListener {
+        for ((v, at) in hosts) {
+            if (!v.isAttachedToWindow) continue
+            v.getLocationOnScreen(tmp)
+            if (tmp[0] != at[0] || tmp[1] != at[1]) { at[0] = tmp[0]; at[1] = tmp[1]; v.invalidate() }
+        }
+        true
+    }
+
+    /** Call when the shade starts to open. */
+    fun grab(skin: View) {
+        if (watched !== skin) { skin.viewTreeObserver.addOnPreDrawListener(follow); watched = skin }
+        val gen = ++generation
+        val d = skin.resources.displayMetrics.density
+        val displayId = skin.display?.displayId ?: 0
+        try {
+            val own = View::class.java.getMethod("getViewRootImpl").invoke(skin)
+            val surface = own?.javaClass?.getMethod("getSurfaceControl")?.invoke(own) as? SurfaceControl
+            capture(displayId, surface) { shot ->
+                worker.post {
+                    try {
+                        val a = blur(shot, TILE_BLUR_DP * d * SCALE)
+                        val b = blur(shot, SHEET_BLUR_DP * d * SCALE)
+                        main.post { if (gen == generation) { tile = a; sheet = b; redraw(skin) } }
+                    } catch (t: Throwable) { Log.w(TAG, "blur failed", t) }
+                }
+            }
+        } catch (t: Throwable) { Log.w(TAG, "capture failed", t) }
+    }
+
+    /** Shade closed: drop the picture so the next open never shows a stale one. */
+    fun drop() { generation++; tile = null; sheet = null }
+
+    private fun redraw(v: View) {
+        v.invalidate()
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) redraw(v.getChildAt(i))
+    }
+
+    // ---- capture (hidden API, we run inside SystemUI) ----
+
+    private var pending: Any? = null
+
+    private fun cls(suffix: String): Class<*> =
+        try { Class.forName("android.window.ScreenCaptureInternal$suffix") }
+        catch (_: ClassNotFoundException) { Class.forName("android.window.ScreenCapture$suffix") }
+
+    private fun capture(displayId: Int, exclude: SurfaceControl?, done: (Bitmap) -> Unit) {
+        val consumer = ObjIntConsumer<Any?> { buffer, status ->
+            if (buffer == null) { Log.w(TAG, "no buffer, status $status"); return@ObjIntConsumer }
+            try {
+                val bmp = buffer.javaClass.getMethod("asBitmap").invoke(buffer) as? Bitmap
+                (buffer.javaClass.getMethod("getHardwareBuffer").invoke(buffer) as? HardwareBuffer)?.close()
+                if (bmp != null) done(bmp)
+            } catch (t: Throwable) { Log.w(TAG, "result failed", t) }
+        }
+        val listener = cls("\$ScreenCaptureListener").declaredConstructors
+            .first { it.parameterTypes.singleOrNull() == ObjIntConsumer::class.java }
+            .apply { isAccessible = true }.newInstance(consumer)
+        pending = listener
+        val builder = cls("\$CaptureArgs\$Builder").getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+        fun set(name: String, value: Any) {
+            builder.javaClass.methods.first { it.name == name && it.parameterTypes.size == 1 }.invoke(builder, value)
+        }
+        set("setFrameScale", SCALE)
+        if (exclude != null) set("setExcludeLayers", arrayOf(exclude))
+        val args = builder.javaClass.getMethod("build").invoke(builder)
+        val wm = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null)!!
+        wm.javaClass.methods.first { it.name == "captureDisplay" && it.parameterTypes.size == 3 }.invoke(wm, displayId, args, listener)
+    }
+
+    // ---- blur ----
+
+    private val images = ArrayDeque<Pair<Image, ImageReader>>()
+
+    private fun blur(src: Bitmap, radius: Float): Bitmap {
+        val reader = ImageReader.newInstance(src.width, src.height, PixelFormat.RGBA_8888, 1,
+            HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)
+        val node = RenderNode("shadeBlur")
+        node.setPosition(0, 0, src.width, src.height)
+        node.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP))
+        node.beginRecording().drawBitmap(src, 0f, 0f, null)
+        node.endRecording()
+        val r = HardwareRenderer()
+        try {
+            r.setSurface(reader.surface)
+            r.setContentRoot(node)
+            r.createRenderRequest().setWaitForPresent(true).syncAndDraw()
+            val image = reader.acquireLatestImage()!!
+            val buffer = image.hardwareBuffer!!
+            val out = Bitmap.wrapHardwareBuffer(buffer, ColorSpace.get(ColorSpace.Named.SRGB))!!
+            buffer.close()
+            images.addLast(image to reader)
+            while (images.size > 6) images.removeFirst().let { it.first.close(); it.second.close() }
+            return out
+        } finally { r.destroy() }
+    }
+
+    // ---- draw ----
+
+    private val lens by lazy {
+        RuntimeShader("""
+            uniform shader image;
+            uniform float2 origin;
+            uniform float2 size;
+            uniform float radius;
+            uniform float edge;
+            uniform float rimWidth;
+            float shape(float2 p) {
+                float2 q = abs(p - origin - size * 0.5) - (size * 0.5 - radius);
+                return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+            }
+            half4 main(float2 p) {
+                float2 e = float2(1.0, 0.0);
+                float d = shape(p);
+                float2 n = float2(shape(p + e.xy) - shape(p - e.xy), shape(p + e.yx) - shape(p - e.yx));
+                n = n / max(length(n), 0.0001);
+                float band = clamp(1.0 + d / max(edge, 1.0), 0.0, 1.0);
+                float bend = band * band * band;
+                float2 off = -n * edge * bend;
+                half4 c;
+                c.r = image.eval(p + off * 1.06).r;
+                c.g = image.eval(p + off).g;
+                c.b = image.eval(p + off * 0.94).b;
+                c.a = 1.0;
+                half luma = dot(c.rgb, half3(0.2126, 0.7152, 0.0722));
+                c.rgb = clamp(mix(half3(luma), c.rgb, 1.15), 0.0, 1.0);
+                float light = clamp(dot(n, float2(-0.55, -0.835)), 0.0, 1.0);
+                float lit = smoothstep(-rimWidth, 0.0, d) * (0.18 + 0.5 * light) + bend * 0.12 * light;
+                c.rgb = clamp(c.rgb + half3(lit), 0.0, 1.0);
+                return c;
+            }
+        """)
+    }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val matrix = Matrix()
+
+    private fun source(bmp: Bitmap): BitmapShader? {
+        val v = host ?: return null
+        val at = hosts.getOrPut(v) { IntArray(2) }
+        v.getLocationOnScreen(at)
+        matrix.setScale(1f / SCALE, 1f / SCALE)
+        matrix.postTranslate(-at[0].toFloat(), -at[1].toFloat())
+        return BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(matrix) }
+    }
+
+    /** The lens under a plate. Draw it BEFORE the plate's tint. Returns false = no picture yet. */
+    fun under(c: Canvas, r: RectF, rad: Float, d: Float): Boolean {
+        val bmp = tile ?: return false
+        if (!c.isHardwareAccelerated || r.width() <= 0f || r.height() <= 0f) return false
+        return try {
+            val src = source(bmp) ?: return false
+            val radius = minOf(rad, r.width() / 2f, r.height() / 2f)
+            lens.setInputShader("image", src)
+            lens.setFloatUniform("origin", r.left, r.top)
+            lens.setFloatUniform("size", r.width(), r.height())
+            lens.setFloatUniform("radius", radius)
+            lens.setFloatUniform("edge", minOf(minOf(r.width(), r.height()) * 0.18f, 14f * d).coerceAtLeast(1f))
+            lens.setFloatUniform("rimWidth", 1.2f * d)
+            paint.shader = lens
+            c.drawRoundRect(r, radius, radius, paint)
+            true
+        } catch (t: Throwable) { Log.w(TAG, "lens failed", t); false }
+    }
+
+    /** The blurred screen behind the whole sheet. */
+    fun backdrop(c: Canvas, path: Path): Boolean {
+        val bmp = sheet ?: return false
+        if (!c.isHardwareAccelerated) return false
+        paint.shader = source(bmp) ?: return false
+        c.drawPath(path, paint)
+        return true
+    }
+}

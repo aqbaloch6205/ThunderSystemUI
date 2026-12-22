@@ -84,7 +84,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v85"
+    private const val BUILD = "v98"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -152,7 +152,7 @@ object ThunderSkin {
     private fun present(group: ViewGroup, s: SkinView, ff: Float, mode: Int, downX: Float): Boolean {
         val on = ff > MIN_OPEN
         if (!on) {
-            if (s.visibility != View.INVISIBLE) s.visibility = View.INVISIBLE
+            if (s.visibility != View.INVISIBLE) { s.visibility = View.INVISIBLE; ShadeGlass.drop() }
             if (lastOn) applyOn(group, false)
             return false
         }
@@ -160,6 +160,7 @@ object ThunderSkin {
         if (group.getChildAt(group.childCount - 1) !== s) s.bringToFront()
         if (lastOn) reshove()
         if (!lastOn) {
+            ShadeGlass.grab(s)
             // split shade: the side the pull came from decides (left = notifications only, right = quick settings only);
             // an open by command (launcher swipe, tap) says it itself: mode 0 = notifications, 1 = quick settings
             val side = if (mode >= 0) mode else if (downX > group.resources.displayMetrics.widthPixels / 2f) 1 else 0
@@ -532,6 +533,7 @@ object ThunderSkin {
         fun draw(c: Canvas) {
             fill.color = color
             val r = minOf(rad, rect.width() / 2f, rect.height() / 2f)
+            if (QsCfg.glass) ShadeGlass.under(c, rect, r, dens)
             c.drawRoundRect(rect, r, r, fill)
             c.drawRoundRect(rect, r, r, edge)
             GlassFx.draw(c, rect, r, dens)
@@ -1528,6 +1530,7 @@ object ThunderSkin {
             a.layout(width - s - 10f * d - ew, t, width - s - 10f * d, t + s)
         }
         override fun onDraw(c: Canvas) {
+            ShadeGlass.host = this
             val now = Date()
             if (custom) {
                 c.drawText("Customise", 0f, height / 2f + titleP.textSize * 0.34f, titleP)
@@ -1621,6 +1624,7 @@ object ThunderSkin {
         private class It(val w: Float, val draw: (Canvas, Float, Float) -> Unit)
 
         override fun onDraw(c: Canvas) {
+            ShadeGlass.host = this
             val cy = height / 2f
             val white = pal.text
             val gap = 7f * d
@@ -2148,6 +2152,7 @@ object ThunderSkin {
         // ---- drawing ----
 
         override fun onDraw(c: Canvas) {
+            ShadeGlass.host = this
             if (plated) { drawPaged(c); return }
             c.save()
             val bleed = 12f * d
@@ -2369,6 +2374,7 @@ object ThunderSkin {
             val rad = minOf(QsStyles.radiusFrac(QsCfg.style) * minOf(r.width(), r.height()), 36f * d)
             // a dark base keeps the white text readable on both themes
             pt.color = pal.glass
+            if (QsCfg.glass) ShadeGlass.under(c, r, rad, d)
             c.drawRoundRect(r, rad, rad, pt)
             GlassFx.draw(c, r, rad, d)
             pt.style = Paint.Style.STROKE
@@ -2518,6 +2524,7 @@ object ThunderSkin {
             fun box(b: RectF, rad: Float) {
                 pt.style = Paint.Style.FILL
                 pt.color = if (st == QsStyles.NEON) 0x14FFFFFF else pal.glass
+                if (QsCfg.glass && st != QsStyles.NEON) { ShadeGlass.under(c, b, rad, d); pt.color = pal.glass }
                 c.drawRoundRect(b, rad, rad, pt)
                 if (st == QsStyles.NEON) { pt.style = Paint.Style.STROKE; pt.strokeWidth = 1.4f * d; pt.color = 0x73FFFFFF; c.drawRoundRect(b, rad, rad, pt); pt.style = Paint.Style.FILL }
                 else GlassFx.draw(c, b, rad, d)
@@ -2648,6 +2655,7 @@ object ThunderSkin {
             val b = RectF(r.left + ix, r.top + iy, r.right - ix, r.bottom - iy)
             val rad = minOf(b.width(), b.height()) / 2f
             pt.color = if (pal.night) SliderArt.TRACK else 0x80343D52.toInt()   // frosted glass track, not black
+            if (QsCfg.glass && shine >= 1f) ShadeGlass.under(c, b, rad, d)
             c.drawRoundRect(b, rad, rad, pt)
             c.save()
             ccPath.reset(); ccPath.addRoundRect(b, rad, rad, Path.Direction.CW)
@@ -2730,6 +2738,7 @@ object ThunderSkin {
             val rad = if (h == 1) r.height() * 0.5f else 26f * d
             fill.style = Paint.Style.FILL
             fill.color = if (st == QsStyles.NEON) 0x0DFFFFFF else pal.glass
+            if (QsCfg.glass && st != QsStyles.NEON) ShadeGlass.under(c, r, rad, d)
             c.drawRoundRect(r, rad, rad, fill)
             stroke.color = if (selected) 0xFFFFFFFF.toInt() else if (editing) 0x66FFFFFF else if (st == QsStyles.NEON) (if (on) (accent or (0xFF shl 24)) else 0x73FFFFFF) else 0x33FFFFFF
             stroke.strokeWidth = if (selected) 2f * d else d
@@ -3170,6 +3179,7 @@ object ThunderSkin {
         private fun ringerNormal() = try { (am?.ringerMode ?: 2) == 2 } catch (_: Throwable) { true }
 
         override fun onDraw(c: Canvas) {
+            ShadeGlass.host = this
             val w = width.toFloat(); val h = height.toFloat()
             val r = h / 2f
             val tr = trackR()
@@ -3252,7 +3262,7 @@ object ThunderSkin {
             set(v) { field = v; val p = if (v) (12f * d).toInt() else 0; setPadding(p, p, p, p); invalidate(); requestLayout() }
         init { orientation = VERTICAL; setWillNotDraw(false) }
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); box.layout(0f, 0f, w.toFloat(), h.toFloat()) }
-        override fun onDraw(c: Canvas) { if (styled) box.draw(c); super.onDraw(c) }
+        override fun onDraw(c: Canvas) { ShadeGlass.host = this; if (styled) box.draw(c); super.onDraw(c) }
     }
 
     private class NotifCard(ctx: Context, private val pal: Pal) : View(ctx) {
@@ -3270,6 +3280,7 @@ object ThunderSkin {
             chipBox.layout(w - 96f * d, 14f * d, w - 16f * d, 14f * d + 28f * d)
         }
         override fun onDraw(c: Canvas) {
+            ShadeGlass.host = this
             box.draw(c)
             c.drawText("Notifications", 20f * d, 33f * d, title)
             if (!narrow()) {
@@ -3427,6 +3438,7 @@ object ThunderSkin {
             out.set(a.left + (b.left - a.left) * f, a.top + (b.top - a.top) * f, a.right + (b.right - a.right) * f, a.bottom + (b.bottom - a.bottom) * f)
 
         override fun onDraw(c: Canvas) {
+            ShadeGlass.host = this
             val at = IntArray(2); getLocationOnScreen(at)
             src.set(from); src.offset(-at[0].toFloat(), -at[1].toFloat())
             val f = t.coerceIn(0f, 1f)
@@ -3598,13 +3610,16 @@ object ThunderSkin {
             private val path = Path()
             private val rect = RectF()
             override fun onDraw(c: Canvas) {
+                ShadeGlass.host = this
                 val r = 34f * d
                 // v97: with no blur behind (device without it) nothing frosts what is behind, so the sheet brings its own dense frosted base;
                 // with the real shade blur the tint stays light (lighter still with the liquid glass panel)
-                bg.color = if (!QsCfg.blurShown()) 0xDC262B36.toInt()
+                bg.color = if (!QsCfg.blurShown() && !ShadeGlass.ready) 0xDC262B36.toInt()
                     else if (QsCfg.panelGlass) (pal.sheet and 0x00FFFFFF) or (((pal.sheet ushr 24) * (if (pal.night) 2 else 3) / 4) shl 24) else pal.sheet
                 path.reset(); rect.set(0f, -r, width.toFloat(), height.toFloat())
                 path.addRoundRect(rect, floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r), Path.Direction.CW)
+                ShadeGlass.host = this
+                if (ShadeGlass.backdrop(c, path)) bg.color = 0x3312161F
                 c.drawPath(path, bg)
                 line.shader = LinearGradient(0f, height - r, 0f, height.toFloat(), pal.strokeB, pal.strokeA, Shader.TileMode.CLAMP)
                 rect.set(d / 2, -r, width - d / 2, height - d / 2)
