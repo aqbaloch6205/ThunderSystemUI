@@ -974,6 +974,38 @@ object ThunderSkin {
         }
     }
 
+    /**
+     * v94: the OEM slider colours, one place for every slider (pill, tall, panel): frosted track, pure white level, and an icon that is white on the
+     * glass and dark grey where the level covers it (no orange sun / blue speaker any more).
+     */
+    private object SliderArt {
+        val FILL = 0xFFFFFFFF.toInt()
+        val TRACK = 0x38FFFFFF
+        val INK = 0xFF4B505D.toInt()
+        val ICON_OFF = 0xFFFFFFFF.toInt()
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        /** Draws the icon in white, then again in dark inside [covered] (the part of the track the level fills). */
+        fun dual(c: Canvas, covered: RectF?, icon: (Int) -> Unit) {
+            icon(ICON_OFF)
+            if (covered != null && covered.width() > 0f && covered.height() > 0f) { c.save(); c.clipRect(covered); icon(INK); c.restore() }
+        }
+
+        /** Sun, [s] = box size. */
+        fun sun(c: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
+            val u = s / 24f
+            p.color = color; p.style = Paint.Style.FILL
+            c.drawCircle(cx, cy, 5.2f * u, p)
+            p.style = Paint.Style.STROKE; p.strokeWidth = 2.4f * u; p.strokeCap = Paint.Cap.ROUND
+            for (i in 0 until 8) {
+                val a = i * Math.PI / 4
+                val x = Math.cos(a).toFloat() * u; val y = Math.sin(a).toFloat() * u
+                c.drawLine(cx + x * 8f, cy + y * 8f, cx + x * 10.4f, cy + y * 10.4f, p)
+            }
+            p.style = Paint.Style.FILL
+        }
+    }
+
     /** The glass shine over a tile plate. Neon and Candy have their own light; Leaf and Gem are clipped to their outline. */
     private fun plateGlass(c: Canvas, r: RectF, st: Int, rad: Float, d: Float) {
         if (st == QsStyles.NEON || st == QsStyles.CANDY) return
@@ -2564,45 +2596,53 @@ object ThunderSkin {
 
         private fun autoBright() = Live.autoBright(context)
 
-        /** A tall capsule slider: glass track, white fill, orange sun / blue speaker that move with the level. */
-        fun drawTall(c: Canvas, r: RectF, spec: String, selected: Boolean, v: Float, vertical: Boolean, iconOnly: Boolean, inset: Float = 0.09f) {
+        /** A tall capsule slider: glass track, white fill, icon white on the glass and dark on the level ([SliderArt]). */
+        fun drawTall(c: Canvas, r: RectF, spec: String, selected: Boolean, v: Float, vertical: Boolean, iconOnly: Boolean, inset: Float = 0.09f, shine: Float = 1f) {
             val pt = ccPaint.apply { reset(); isAntiAlias = true }
             val bright = spec == Media.BRIGHT
             val ix = if (vertical) r.width() * inset else 0f
-            val iy = if (!vertical && !iconOnly) r.height() * 0.09f else 0f
+            val iy = if (!vertical && !iconOnly) r.height() * inset else 0f
             val b = RectF(r.left + ix, r.top + iy, r.right - ix, r.bottom - iy)
             val rad = minOf(b.width(), b.height()) / 2f
-            pt.color = if (pal.night) 0x3DFFFFFF else 0x80343D52.toInt()   // frosted glass track, not black
+            pt.color = if (pal.night) SliderArt.TRACK else 0x80343D52.toInt()   // frosted glass track, not black
             c.drawRoundRect(b, rad, rad, pt)
             c.save()
             ccPath.reset(); ccPath.addRoundRect(b, rad, rad, Path.Direction.CW)
             c.clipPath(ccPath)
-            pt.color = 0xF2FFFFFF.toInt()
+            pt.color = SliderArt.FILL
             if (!iconOnly) { if (vertical) c.drawRect(b.left, b.bottom - b.height() * v, b.right, b.bottom, pt) else c.drawRect(b.left, b.top, b.left + b.width() * v, b.bottom, pt) }
             c.restore()
-            GlassFx.draw(c, b, rad, d)
+            if (shine >= 1f) GlassFx.draw(c, b, rad, d)
+            else if (shine > 0f) { val sv = c.saveLayerAlpha(b.left - d, b.top - d, b.right + d, b.bottom + d, (255 * shine).toInt()); GlassFx.draw(c, b, rad, d); c.restoreToCount(sv) }
             if (selected) { pt.style = Paint.Style.STROKE; pt.strokeWidth = 2f * d; pt.color = 0xFFFFFFFF.toInt(); c.drawRoundRect(b, rad, rad, pt); pt.style = Paint.Style.FILL }
-            val cx = if (vertical || iconOnly) b.centerX() else b.left + 28f * d
+            val flatPill = !vertical && !iconOnly
+            val cx = if (vertical || iconOnly) b.centerX() else b.left + b.height() * 0.55f   // same spot as the icon of the pill slider
             val cy = if (vertical) b.bottom - 28f * d else b.centerY()
-            val lifted = !iconOnly && (if (vertical) b.height() else b.width()) * v > 38f * d
-            pt.color = if (bright) 0xFFFF9F0A.toInt() else if (lifted) 0xFF2F6BFF.toInt() else 0xFF6EA8FF.toInt()
-            pt.strokeCap = Paint.Cap.ROUND; pt.strokeWidth = 2f * d
-            if (bright && autoBright()) {
-                // auto brightness: sun with an "A" inside
-                pt.style = Paint.Style.STROKE
-                c.drawCircle(cx, cy, 8f * d, pt)
-                c.save(); c.rotate(v * 90f, cx, cy)
-                for (i in 0 until 8) { c.drawLine(cx, cy - 11.5f * d, cx, cy - (13f + 2f * v) * d, pt); c.rotate(45f, cx, cy) }
-                c.restore()
-                pt.style = Paint.Style.FILL; pt.textAlign = Paint.Align.CENTER; pt.typeface = face(true); pt.textSize = 11f * d
-                c.drawText("A", cx, cy + pt.textSize * 0.36f, pt)
-            } else if (bright) {
-                c.drawCircle(cx, cy, (4f + 2f * v) * d, pt)
-                c.save(); c.rotate(v * 90f, cx, cy)
-                for (i in 0 until 8) { c.drawLine(cx, cy - 9f * d, cx, cy - (10f + 2.5f * v) * d, pt); c.rotate(45f, cx, cy) }
-                c.restore()
-            } else {
-                OemIcons.draw(c, 0, cx, cy, 26f * d, pt.color, v)
+            val covered: RectF? = if (iconOnly) null else if (vertical) RectF(b.left, b.bottom - b.height() * v, b.right, b.bottom) else RectF(b.left, b.top, b.left + b.width() * v, b.bottom)
+            val auto = bright && autoBright()
+            SliderArt.dual(c, covered) { col ->
+                pt.color = col; pt.style = Paint.Style.FILL
+                pt.strokeCap = Paint.Cap.ROUND; pt.strokeWidth = 2f * d
+                if (auto) {
+                    // auto brightness: sun with an "A" inside
+                    pt.style = Paint.Style.STROKE
+                    c.drawCircle(cx, cy, 8f * d, pt)
+                    c.save(); c.rotate(v * 90f, cx, cy)
+                    for (i in 0 until 8) { c.drawLine(cx, cy - 11.5f * d, cx, cy - (13f + 2f * v) * d, pt); c.rotate(45f, cx, cy) }
+                    c.restore()
+                    pt.style = Paint.Style.FILL; pt.textAlign = Paint.Align.CENTER; pt.typeface = face(true); pt.textSize = 11f * d
+                    c.drawText("A", cx, cy + pt.textSize * 0.36f, pt)
+                } else if (bright && flatPill) {
+                    SliderArt.sun(c, cx, cy, 19f * d, col)
+                } else if (bright) {
+                    pt.style = Paint.Style.FILL
+                    c.drawCircle(cx, cy, (4f + 2f * v) * d, pt)
+                    c.save(); c.rotate(v * 90f, cx, cy)
+                    for (i in 0 until 8) { c.drawLine(cx, cy - 9f * d, cx, cy - (10f + 2.5f * v) * d, pt); c.rotate(45f, cx, cy) }
+                    c.restore()
+                } else {
+                    OemIcons.draw(c, 0, cx, cy, if (flatPill) 20f * d else 26f * d, col, v)
+                }
             }
         }
 
@@ -3061,7 +3101,8 @@ object ThunderSkin {
         private var moved = false
         private val hold = Runnable { if (!moved) { held = true; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             val at = IntArray(2); getLocationOnScreen(at)
-            onExpand?.invoke(if (kind == 0) Media.BRIGHT else Media.VOLUME, RectF(at[0].toFloat(), at[1].toFloat(), (at[0] + width).toFloat(), (at[1] + height).toFloat())) } }
+            // v94: the card grows out of the TRACK only (not the side button), so it starts exactly on the pill you pressed
+            onExpand?.invoke(if (kind == 0) Media.BRIGHT else Media.VOLUME, RectF(at[0].toFloat(), at[1].toFloat(), at[0] + trackR(), (at[1] + height).toFloat())) } }
         var flat = false
             set(v) { field = v; requestLayout(); invalidate() }
         init { reload() }
@@ -3075,7 +3116,8 @@ object ThunderSkin {
             } catch (_: Throwable) { 0.5f }
             invalidate()
         }
-        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), ((if (flat) 52f else 56f) * d).toInt())
+        // v94: slimmer pills (was 52 / 56 dp)
+        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), ((if (flat) 40f else 44f) * d).toInt())
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = box.layout(0f, 0f, w.toFloat(), h.toFloat())
         private fun trackR() = if (flat) width - height - 8f * d else width.toFloat()
 
@@ -3086,46 +3128,34 @@ object ThunderSkin {
             val w = width.toFloat(); val h = height.toFloat()
             val r = h / 2f
             val tr = trackR()
-            if (flat) { fill.color = 0x30FFFFFF; rect.set(0f, 0f, tr, h); c.drawRoundRect(rect, r, r, fill) } else box.draw(c)
+            if (flat) { fill.color = SliderArt.TRACK; rect.set(0f, 0f, tr, h); c.drawRoundRect(rect, r, r, fill) } else box.draw(c)
             val fw = r * 2f + (tr - r * 2f) * value
             c.save()
             rect.set(0f, 0f, tr, h); val clip = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
             c.clipPath(clip)
-            fill.color = if (pal.night) 0xFFEAF0FF.toInt() else 0xF2FFFFFF.toInt()
+            fill.color = SliderArt.FILL
             rect.set(0f, 0f, fw, h); c.drawRect(rect, fill) // flat level edge, the track clip rounds the ends
             c.restore()
-            // v89: coloured filled icons (orange sun, blue speaker), readable on the white level and on the glass track
-            val blue = 0xFF2F7BFF.toInt()
-            val orange = 0xFFFFA32B.toInt()
-            if (kind == 0) sun(c, 28f * d, h / 2f, 24f * d, orange)
-            else OemIcons.draw(c, 0, 28f * d, h / 2f, 24f * d, blue, value)
+            // v94: OEM colours: the icon is white on the glass track and dark grey where the white level covers it
+            val ic = h * 0.55f
+            val covered = RectF(0f, 0f, fw, h)
+            if (kind == 0) SliderArt.dual(c, covered) { col -> SliderArt.sun(c, ic, h / 2f, 19f * d, col) }
+            else SliderArt.dual(c, covered) { col -> OemIcons.draw(c, 0, ic, h / 2f, 20f * d, col, value) }
             if (flat) {
                 // side button: white while active (auto brightness / ringer on), glass otherwise
                 val on = if (kind == 0) autoOn() else ringerNormal()
-                fill.color = if (on) 0xFFFFFFFF.toInt() else 0x30FFFFFF
+                val inkCol = if (on) SliderArt.INK else SliderArt.ICON_OFF
+                fill.color = if (on) SliderArt.FILL else SliderArt.TRACK
                 c.drawCircle(w - r, r, r, fill)
                 if (kind == 0) {
-                    ink.color = if (on) blue else 0xFFFFFFFF.toInt(); ink.style = Paint.Style.FILL; ink.textAlign = Paint.Align.CENTER; ink.textSize = 18f * d; ink.typeface = face(true)
-                    c.drawText("A", w - r, r + 6.5f * d, ink)
+                    ink.color = inkCol; ink.style = Paint.Style.FILL; ink.textAlign = Paint.Align.CENTER; ink.textSize = 15f * d; ink.typeface = face(true)
+                    c.drawText("A", w - r, r + 5.4f * d, ink)
                     ink.textAlign = Paint.Align.LEFT
                 } else {
-                    OemIcons.draw(c, 2, w - r, r, 23f * d, if (on) orange else 0xFFFFFFFF.toInt())
-                    if (!on) { ink.color = 0xFFFFFFFF.toInt(); ink.style = Paint.Style.STROKE; ink.strokeWidth = 2.2f * d; ink.strokeCap = Paint.Cap.ROUND; c.drawLine(w - r - 10f * d, r - 10f * d, w - r + 10f * d, r + 10f * d, ink) }
+                    OemIcons.draw(c, 2, w - r, r, 18f * d, inkCol)
+                    if (!on) { ink.color = SliderArt.ICON_OFF; ink.style = Paint.Style.STROKE; ink.strokeWidth = 2f * d; ink.strokeCap = Paint.Cap.ROUND; c.drawLine(w - r - 8f * d, r - 8f * d, w - r + 8f * d, r + 8f * d, ink) }
                 }
             }
-        }
-
-        private fun sun(c: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
-            val u = s / 24f
-            ink.color = color; ink.style = Paint.Style.FILL
-            c.drawCircle(cx, cy, 5.2f * u, ink)
-            ink.style = Paint.Style.STROKE; ink.strokeWidth = 2.4f * u; ink.strokeCap = Paint.Cap.ROUND
-            for (i in 0 until 8) {
-                val a = i * Math.PI / 4
-                val x = Math.cos(a).toFloat() * u; val y = Math.sin(a).toFloat() * u
-                c.drawLine(cx + x * 8f, cy + y * 8f, cx + x * 10.4f, cy + y * 10.4f, ink)
-            }
-            ink.style = Paint.Style.FILL
         }
 
         private fun apply(force: Boolean) {
@@ -3175,7 +3205,7 @@ object ThunderSkin {
         private val d = ctx.resources.displayMetrics.density
         private val box = GlassBox(pal, d, 28f)
         var styled = false
-            set(v) { field = v; val p = if (v) (14f * d).toInt() else 0; setPadding(p, p, p, p); invalidate(); requestLayout() }
+            set(v) { field = v; val p = if (v) (12f * d).toInt() else 0; setPadding(p, p, p, p); invalidate(); requestLayout() }
         init { orientation = VERTICAL; setWillNotDraw(false) }
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); box.layout(0f, 0f, w.toFloat(), h.toFloat()) }
         override fun onDraw(c: Canvas) { if (styled) box.draw(c); super.onDraw(c) }
@@ -3305,27 +3335,45 @@ object ThunderSkin {
             }
         }
 
+        /**
+         * v94: the card is worked out from the slider it grows out of, not a fixed box in the middle of the screen: its width follows the pill (and the
+         * content: columns / buttons), its height follows the content and the room left, and it sits around the pill's own centre, only pushed
+         * back inside the screen where it would stick out. So it opens from the slider and lands back on it.
+         */
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-            val cw = minOf(w - 24f * d, if (bright) 300f * d else 352f * d)
+            val m = 16f * d
+            val at = IntArray(2); getLocationOnScreen(at)
+            val s = RectF(from); s.offset(-at[0].toFloat(), -at[1].toFloat())
+            val n = maxOf(1, specs.size)
+            val pad = 18f * d
+            // a slot as wide as the pill is tall x 1.8 (40 dp pill = 72 dp slot)
+            val pw0 = (s.height() * 1.8f).coerceIn(60f * d, 76f * d)
+            val gap = 12f * d
+            val colsW = if (bright) pw0 else streams.size * (pw0 + gap) - gap
+            val contentW = maxOf(colsW, n * 84f * d) + 2f * pad
+            val cw = minOf(w - 2f * m, maxOf(contentW, minOf(s.width() + 16f * d, 340f * d)))
             val labelH = if (bright) 0f else 26f * d
             val extra = 173f * d + labelH
-            val sh = minOf(if (bright) 190f * d else 170f * d, h * 0.34f, h - extra - 32f * d).coerceAtLeast(96f * d)
+            val sh = minOf(if (bright) 190f * d else 170f * d, h * 0.34f, h - 2f * m - extra).coerceAtLeast(96f * d)
             val ch = sh + extra
-            card.set((w - cw) / 2f, (h - ch) / 2f, (w + cw) / 2f, (h + ch) / 2f)
+            val cxMin = m + cw / 2f; val cyMin = m + ch / 2f
+            val cx = s.centerX().coerceIn(cxMin, maxOf(cxMin, w - m - cw / 2f))
+            val cy = s.centerY().coerceIn(cyMin, maxOf(cyMin, h - m - ch / 2f))
+            card.set(cx - cw / 2f, cy - ch / 2f, cx + cw / 2f, cy + ch / 2f)
             val top = card.top + 62f * d
             cols.clear()
-            if (bright) slot.set(w / 2f - 38f * d, top, w / 2f + 38f * d, top + sh)
+            if (bright) slot.set(card.centerX() - pw0 / 2f, top, card.centerX() + pw0 / 2f, top + sh)
             else {
-                val colW = (cw - 20f * d) / streams.size
-                val pw = minOf(colW - 10f * d, 74f * d)
+                val colW = (cw - 2f * pad) / streams.size
+                val pw = minOf(colW - 10f * d, pw0)
                 for (i in streams.indices) {
-                    val cx = card.left + 10f * d + (i + 0.5f) * colW
-                    if (i == 0) slot.set(cx - pw / 2f, top, cx + pw / 2f, top + sh) else cols.add(RectF(cx - pw / 2f, top, cx + pw / 2f, top + sh))
+                    val cxi = card.left + pad + (i + 0.5f) * colW
+                    if (i == 0) slot.set(cxi - pw / 2f, top, cxi + pw / 2f, top + sh) else cols.add(RectF(cxi - pw / 2f, top, cxi + pw / 2f, top + sh))
                 }
             }
             cols.add(0, slot)
-            val cell = minOf(100f * d, (cw - 24f * d) / maxOf(1, specs.size))
-            val left = w / 2f - cell * specs.size / 2f
+            val cell = minOf(100f * d, (cw - 24f * d) / n)
+            val left = card.centerX() - cell * specs.size / 2f
             keys.clear()
             val k = minOf(28f * d, cell / 2f - 6f * d)
             for ((i, s) in specs.withIndex()) { val cx = left + (i + 0.5f) * cell; keys.add(s to RectF(cx - k, slot.bottom + labelH + 18f * d, cx + k, slot.bottom + labelH + 18f * d + 2f * k)) }
@@ -3344,13 +3392,15 @@ object ThunderSkin {
                 box.left = maxOf(box.left, 4f * d); box.top = maxOf(box.top, 4f * d)
                 box.right = minOf(box.right, width - 4f * d); box.bottom = minOf(box.bottom, height - 4f * d)
             }
-            val rad = 36f * d
+            // the corner radius goes from the pill's own (half its height) to the card's, so at t = 0 the card IS the pill
+            val rad = src.height() / 2f + (36f * d - src.height() / 2f) * f
             pt.style = Paint.Style.FILL
             // same frosted tint as the media player card (pal.glass), not a dark slab
             pt.color = (pal.glass and 0x00FFFFFF) or (((pal.glass ushr 24) * f).toInt() shl 24)
             c.drawRoundRect(box, rad, rad, pt)
             if (f > 0.3f) GlassFx.draw(c, box, rad, d)
-            grid.drawTall(c, cur, spec, false, vals[0], cur.height() > cur.width(), false, 0.09f * (1f - f))
+            // inset and shine start at 0: the first / last frame matches the real slider underneath pixel for pixel
+            grid.drawTall(c, cur, spec, false, vals[0], cur.height() > cur.width(), false, 0.09f * f, f)
             val a = ((f - 0.55f) / 0.45f).coerceIn(0f, 1f)
             if (a <= 0f) return
             val save = c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * a).toInt())
@@ -3398,17 +3448,17 @@ object ThunderSkin {
         /** A vertical glass pill (call / notification / alarm), drawn like the tall media slider. 1 = call, 2 = notification, 3 = alarm. */
         private fun mini(c: Canvas, r: RectF, v: Float, kind: Int) {
             val rad = r.width() / 2f
-            pt.style = Paint.Style.FILL; pt.color = 0x3DFFFFFF
+            pt.style = Paint.Style.FILL; pt.color = SliderArt.TRACK
             c.drawRoundRect(r, rad, rad, pt)
             c.save()
             shape.reset(); shape.addRoundRect(r, rad, rad, Path.Direction.CW)
             c.clipPath(shape)
-            pt.color = 0xF2FFFFFF.toInt()
+            pt.color = SliderArt.FILL
             c.drawRect(r.left, r.bottom - r.height() * v, r.right, r.bottom, pt)
             c.restore()
             GlassFx.draw(c, r, rad, d)
-            val lifted = r.height() * v > 40f * d
-            OemIcons.draw(c, kind, r.centerX(), r.bottom - 32f * d, 26f * d, if (lifted) 0xFF2F6BFF.toInt() else 0xFF6EA8FF.toInt())
+            val covered = RectF(r.left, r.bottom - r.height() * v, r.right, r.bottom)
+            SliderArt.dual(c, covered) { col -> OemIcons.draw(c, kind, r.centerX(), r.bottom - 32f * d, 26f * d, col) }
         }
 
         /** Sun with an "A": auto brightness. */
@@ -3570,7 +3620,7 @@ object ThunderSkin {
             gridCard.addView(grid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             qs.addView(gridCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             sliderCard.addView(slider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            sliderCard.addView(volume, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
+            sliderCard.addView(volume, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (8 * d).toInt() })
             volume.visibility = View.GONE
             qs.addView(sliderCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
             parts.add(qs)
