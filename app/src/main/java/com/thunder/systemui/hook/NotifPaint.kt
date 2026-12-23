@@ -1,5 +1,7 @@
 package com.thunder.systemui.hook
 
+import android.animation.ValueAnimator
+import android.app.KeyguardManager
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -7,9 +9,11 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.provider.Settings
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.animation.PathInterpolator
 import android.widget.ImageView
 import android.widget.TextView
 import java.util.WeakHashMap
@@ -30,6 +34,10 @@ internal object NotifPaint {
     private val icons = WeakHashMap<ImageView, Array<ColorStateList?>>()
     private val pills = WeakHashMap<View, Array<ColorStateList?>>()
     private val headers = WeakHashMap<View, Drawable>()
+    private val states = WeakHashMap<View, String>()
+    // weak values: a running animator holds its row's views
+    private val fades = WeakHashMap<View, ValueAnimator>()
+    private val logged = WeakHashMap<View, Boolean>()
     /** True once the group height hook ran: only then is there room for the stack cards. */
     private var roomy = false
 
@@ -44,13 +52,19 @@ internal object NotifPaint {
     fun stackExtra(container: View): Int {
         roomy = true
         val l = look(container)
-        return if (l.on) (14f * container.resources.displayMetrics.density).toInt() else 0
+        return if (l.on && !locked(container)) (14f * container.resources.displayMetrics.density).toInt() else 0
     }
+
+    /** v152: no stack cards on the lock screen: space is tight there and the extra height squeezed the next row. */
+    private fun locked(v: View) = try {
+        v.context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+    } catch (_: Throwable) { false }
 
     /** true = drawn here, stock must not draw its background. */
     fun draw(bg: View, c: Canvas): Boolean {
         val row = bg.parent as? View ?: return false
-        if (!row.javaClass.name.endsWith("ExpandableNotificationRow")) return false
+        val name = row.javaClass.name
+        if (!name.endsWith("ExpandableNotificationRow") && !name.endsWith("NotificationShelf")) return false
         watch(bg)
         val l = look(bg)
         if (!l.on || field(bg, "mExpandAnimationRunning") == true) return false
@@ -72,7 +86,7 @@ internal object NotifPaint {
 
         var bottom = (height - under).toFloat()
         if (open && l.split) head(bg, kids!!)?.let { bottom = minOf(bottom, it.toFloat()) }
-        val stack = group && !open && roomy
+        val stack = group && !open && roomy && !locked(bg)
         if (stack) bottom -= 14f * d
 
         val pinned = call(row, "isPinned") == true
@@ -133,6 +147,8 @@ internal object NotifPaint {
         if (!row.isShown) return seen
         val l = look(bg)
         paint(row, l.on && l.dark, l.on, 0)
+        flat(bg, row, l.on)
+        unfold(row, l.on)
         val box = field(row, "mChildrenContainer")
         var head = 0
         var open = false
@@ -145,6 +161,40 @@ internal object NotifPaint {
         val now = "${l.on} ${l.dark} ${l.frost} ${l.split} $open $head ${call(row, "isPinned")}"
         if (now != seen) bg.invalidate()
         return now
+    }
+
+    /** v152: no shadow or blur fill behind a glass card (suspected cause of the square corners). Logged once per row. */
+    private fun flat(bg: View, row: View, on: Boolean) {
+        val want = if (on) 0 else Color.BLACK
+        if (row.outlineSpotShadowColor != want) { row.outlineSpotShadowColor = want; row.outlineAmbientShadowColor = want }
+        if (!on) return
+        val blur = field(bg, "mBackgroundBlurDrawable")
+        if (blur != null) try { blur.javaClass.getMethod("setColor", Int::class.javaPrimitiveType).invoke(blur, 0) } catch (_: Throwable) {}
+        if (logged.put(row, true) == null) {
+            val out = StringBuilder("row ${row.width}x${row.height} z=${row.z} blur=${blur != null}")
+            dump(row, out, 0)
+            Log.d("ThunderNotif", out.toString())
+        }
+    }
+
+    private fun dump(v: View, out: StringBuilder, depth: Int) {
+        v.background?.let { out.append(" | ${v.javaClass.simpleName} ${v.width}x${v.height} ${it.javaClass.simpleName}") }
+        if (v is ViewGroup && depth < 4) for (i in 0 until v.childCount) dump(v.getChildAt(i), out, depth + 1)
+    }
+
+    /** v152: content fades in when a notification or group opens or closes, instead of popping. */
+    private fun unfold(row: View, on: Boolean) {
+        val now = "${call(row, "isExpanded")} ${call(row, "isGroupExpanded")}"
+        val before = states.put(row, now)
+        if (!on || before == null || before == now) return
+        val parts = listOfNotNull(field(row, "mPrivateLayout") as? View, field(row, "mChildrenContainer") as? View)
+        fades.remove(row)?.cancel()
+        fades[row] = ValueAnimator.ofFloat(0.15f, 1f).apply {
+            duration = 320L
+            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+            addUpdateListener { a -> for (p in parts) p.transitionAlpha = a.animatedValue as Float }
+            start()
+        }
     }
 
     /** The coloured strip behind an open group's header, and the hairlines between separate cards. */

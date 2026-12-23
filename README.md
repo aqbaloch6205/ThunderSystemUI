@@ -330,3 +330,6 @@ Card plates take the stock background's real height (the fields, `getActualHeigh
 ## v144 (app only, versionCode 149)
 
 Open group: separate glass cards (`thunder_notif_split`, default 1) or one card with hairlines; stock child and header colours hidden. Frosted / glass switch (`thunder_notif_frost`, default 0). Clearer stack. Full page notifications (`thunder_notif_page`, default 1). Switches on the Quick settings page. No smali change. Not compiled with the Android SDK locally.
+
+## v152 (app only, versionCode 152)
+Notification rows no longer clipped at the sides, shelf uses the glass card, no stack cards on the lock screen, empty state is text only, bottom edge fade, rows rise on open, content fades on expand. Row shadow / blur fill turned off (square corners, not confirmed on device; `adb logcat -s ThunderNotif`). Not compiled locally.

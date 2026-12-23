@@ -92,21 +92,27 @@ internal object ShadeNotifs {
         val baseY = at[1] - list.translationY
         list.translationX = 0f
         val y = area.top - (baseY + top)
-        if (list.translationY != y) list.translationY = y
+        // v152: the rows rise into place while the shade opens
+        val rise = (1f - alpha.coerceIn(0f, 1f)) * 28f * card.resources.displayMetrics.density
+        if (list.translationY != y + rise) list.translationY = y + rise
         list.transitionAlpha = alpha.coerceIn(0f, 1f)
         val left = (area.left - baseX).toInt()
         val t = (area.top - (baseY + y)).toInt()
-        list.clipBounds = Rect(left, t, left + area.width(), t + area.height())
-        fade(list, if (scroll > 0) t else -1, 36f * card.resources.displayMetrics.density)
+        // v152: only top and bottom are clipped; stock rows are wider than our card, a side clip cut their corners
+        list.clipBounds = Rect(left - area.width(), t, left + area.width() * 2, t + area.height())
         dress(list)
+        fade(list, t, area.height(), scroll > 0, overflow, 36f * card.resources.displayMetrics.density)
     }
 
-    /** A scrolled list melts away under the header instead of being cut. */
-    private fun fade(list: View, at: Int, length: Float) {
-        if (at == faded) return
-        faded = at
-        if (at < 0) { list.setRenderEffect(null); return }
-        val mask = LinearGradient(0f, at.toFloat(), 0f, at + length, 0, -1, Shader.TileMode.CLAMP)
+    /** Rows melt away at the top (scrolled) and at the bottom (more below) instead of being cut. */
+    private fun fade(list: View, t: Int, h: Int, above: Boolean, below: Boolean, length: Float) {
+        val key = if (!above && !below) -1 else 31 * (31 * t + h) + (if (above) 1 else 0) + (if (below) 2 else 0)
+        if (key == faded) return
+        faded = key
+        if (key == -1 || h <= 0) { list.setRenderEffect(null); return }
+        val part = (length / h).coerceAtMost(0.4f)
+        val mask = LinearGradient(0f, t.toFloat(), 0f, (t + h).toFloat(),
+            intArrayOf(if (above) 0 else -1, -1, -1, if (below) 0 else -1), floatArrayOf(0f, part, 1f - part, 1f), Shader.TileMode.CLAMP)
         list.setRenderEffect(RenderEffect.createBlendModeEffect(RenderEffect.createOffsetEffect(0f, 0f),
             RenderEffect.createShaderEffect(mask), BlendMode.DST_IN))
     }

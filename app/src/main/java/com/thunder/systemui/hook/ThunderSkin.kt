@@ -3836,10 +3836,8 @@ object ThunderSkin {
         override fun onDraw(c: Canvas) {
             ShadeGlass.host = this
             if (!ShadeNotifs.live) {
-                // empty: one quiet glass card
-                box.draw(c)
-                c.drawText("Notifications", 20f * d, 33f * d, title)
-                if (height > 100f * d) c.drawText("No notifications", width / 2f, 52f * d + (height - 52f * d) / 2f, chip)
+                // v152: empty = only the text, no card
+                c.drawText("No notifications", width / 2f, minOf(height / 2f, 96f * d), chip)
                 return
             }
             // v142: no outer box, every notification is its own glass card (ColorOS style)
