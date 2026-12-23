@@ -1,6 +1,5 @@
 package com.thunder.systemui.hook
 
-import android.animation.ValueAnimator
 import android.app.KeyguardManager
 import android.content.res.ColorStateList
 import android.graphics.Canvas
@@ -13,7 +12,6 @@ import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
-import android.view.animation.PathInterpolator
 import android.widget.ImageView
 import android.widget.TextView
 import java.util.WeakHashMap
@@ -34,9 +32,7 @@ internal object NotifPaint {
     private val icons = WeakHashMap<ImageView, Array<ColorStateList?>>()
     private val pills = WeakHashMap<View, Array<ColorStateList?>>()
     private val headers = WeakHashMap<View, Drawable>()
-    private val states = WeakHashMap<View, String>()
-    // weak values: a running animator holds its row's views
-    private val fades = WeakHashMap<View, ValueAnimator>()
+    private val hidden = WeakHashMap<View, Boolean>()
     private val logged = WeakHashMap<View, Boolean>()
     /** True once the group height hook ran: only then is there room for the stack cards. */
     private var roomy = false
@@ -148,7 +144,6 @@ internal object NotifPaint {
         val l = look(bg)
         paint(row, l.on && l.dark, l.on, 0)
         flat(bg, row, l.on)
-        unfold(row, l.on)
         val box = field(row, "mChildrenContainer")
         var head = 0
         var open = false
@@ -167,9 +162,14 @@ internal object NotifPaint {
     private fun flat(bg: View, row: View, on: Boolean) {
         val want = if (on) 0 else Color.BLACK
         if (row.outlineSpotShadowColor != want) { row.outlineSpotShadowColor = want; row.outlineAmbientShadowColor = want }
-        if (!on) return
         val blur = field(bg, "mBackgroundBlurDrawable")
-        if (blur != null) try { blur.javaClass.getMethod("setColor", Int::class.javaPrimitiveType).invoke(blur, 0) } catch (_: Throwable) {}
+        if (blur is Drawable) {
+            // v153: its blur region is square-cornered; alpha 0 removes it, 255 gives it back
+            val alpha = if (on) 0 else 255
+            if (on || hidden.containsKey(bg)) blur.alpha = alpha
+            if (on) hidden[bg] = true else hidden.remove(bg)
+        }
+        if (!on) return
         if (logged.put(row, true) == null) {
             val out = StringBuilder("row ${row.width}x${row.height} z=${row.z} blur=${blur != null}")
             dump(row, out, 0)
@@ -180,21 +180,6 @@ internal object NotifPaint {
     private fun dump(v: View, out: StringBuilder, depth: Int) {
         v.background?.let { out.append(" | ${v.javaClass.simpleName} ${v.width}x${v.height} ${it.javaClass.simpleName}") }
         if (v is ViewGroup && depth < 4) for (i in 0 until v.childCount) dump(v.getChildAt(i), out, depth + 1)
-    }
-
-    /** v152: content fades in when a notification or group opens or closes, instead of popping. */
-    private fun unfold(row: View, on: Boolean) {
-        val now = "${call(row, "isExpanded")} ${call(row, "isGroupExpanded")}"
-        val before = states.put(row, now)
-        if (!on || before == null || before == now) return
-        val parts = listOfNotNull(field(row, "mPrivateLayout") as? View, field(row, "mChildrenContainer") as? View)
-        fades.remove(row)?.cancel()
-        fades[row] = ValueAnimator.ofFloat(0.15f, 1f).apply {
-            duration = 320L
-            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
-            addUpdateListener { a -> for (p in parts) p.transitionAlpha = a.animatedValue as Float }
-            start()
-        }
     }
 
     /** The coloured strip behind an open group's header, and the hairlines between separate cards. */

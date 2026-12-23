@@ -78,7 +78,7 @@ internal object ShadeNotifs {
         val anchor = rows + scroll
         calm = if (kotlin.math.abs(anchor - last) < 0.5f) calm + 1 else 0
         last = anchor
-        if (top.isNaN() || (scroll == 0 && !touching && (!touched || calm > 8))) top = anchor
+        if (top.isNaN() || (scroll == 0 && !touched)) top = anchor
         atTop = scroll <= 0
 
         card.getLocationOnScreen(at)
@@ -100,8 +100,46 @@ internal object ShadeNotifs {
         val t = (area.top - (baseY + y)).toInt()
         // v152: only top and bottom are clipped; stock rows are wider than our card, a side clip cut their corners
         list.clipBounds = Rect(left - area.width(), t, left + area.width() * 2, t + area.height())
+        fit(list, t + area.height())
+        slow(list)
         dress(list)
-        fade(list, t, area.height(), scroll > 0, overflow, 36f * card.resources.displayMetrics.density)
+        fade(list, t, area.height(), scroll > 0, false, 12f * card.resources.displayMetrics.density)
+    }
+
+    private var oldHeight = 0
+    private var fitted = 0
+    private var oldVelocity = 0
+
+    /** v153: the list is moved up by us, so stock ended its stack (shelf, scroll, touch) too high. Make it end at the card bottom. */
+    private fun fit(list: View, end: Int) {
+        val margin = try {
+            list.javaClass.getDeclaredMethod("getEmptyBottomMargin").apply { isAccessible = true }.invoke(list) as Number
+        } catch (_: Throwable) { 0 }
+        val want = end + margin.toInt()
+        if (want <= 0 || list.height == want) return
+        if (list.height != fitted) oldHeight = list.height
+        fitted = want
+        list.layout(list.left, list.top, list.right, list.top + want)
+        Log.d(TAG, "list height $oldHeight -> $want")
+    }
+
+    /** v153: a calmer fling. */
+    private fun slow(list: View) {
+        if (oldVelocity != 0) return
+        try {
+            val f = list.javaClass.getDeclaredField("mMaximumVelocity").apply { isAccessible = true }
+            oldVelocity = f.getInt(list)
+            f.setInt(list, (oldVelocity * 0.35f).toInt())
+        } catch (t: Throwable) { Log.w(TAG, "fling speed not changed", t) }
+    }
+
+    private fun restore(list: View) {
+        if (fitted != 0) list.layout(list.left, list.top, list.right, list.top + oldHeight)
+        fitted = 0
+        if (oldVelocity != 0) try {
+            list.javaClass.getDeclaredField("mMaximumVelocity").apply { isAccessible = true }.setInt(list, oldVelocity)
+        } catch (_: Throwable) {}
+        oldVelocity = 0
     }
 
     /** Rows melt away at the top (scrolled) and at the bottom (more below) instead of being cut. */
@@ -155,6 +193,7 @@ internal object ShadeNotifs {
         val list = held ?: return
         held = null
         undress()
+        restore(list)
         area.setEmpty()
         list.translationY = oldY
         list.clipBounds = oldClip
