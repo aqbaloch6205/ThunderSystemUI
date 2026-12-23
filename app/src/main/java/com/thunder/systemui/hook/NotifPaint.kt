@@ -4,6 +4,8 @@ import android.app.KeyguardManager
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Path
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
@@ -11,6 +13,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.widget.ImageView
 import android.widget.TextView
@@ -34,6 +37,9 @@ internal object NotifPaint {
     private val headers = WeakHashMap<View, Drawable>()
     private val hidden = WeakHashMap<View, Boolean>()
     private val logged = WeakHashMap<View, Boolean>()
+    /** v155: what the card covers: left, top, right, bottom, radius, stack (1/0), density. */
+    private val shapes = WeakHashMap<View, List<Float>>()
+    private val clipped = WeakHashMap<View, List<Float>>()
     /** True once the group height hook ran: only then is there room for the stack cards. */
     private var roomy = false
 
@@ -62,6 +68,7 @@ internal object NotifPaint {
         val name = row.javaClass.name
         if (!name.endsWith("ExpandableNotificationRow") && !name.endsWith("NotificationShelf")) return false
         watch(bg)
+        shapes.remove(bg)
         val l = look(bg)
         if (!l.on || field(bg, "mExpandAnimationRunning") == true) return false
         val d = bg.resources.displayMetrics.density
@@ -92,6 +99,7 @@ internal object NotifPaint {
 
         r.set(d / 2f, 3f * d, bg.width - d / 2f, bottom - 3f * d)
         if (r.height() <= 0f) return true
+        shapes[bg] = listOf(r.left, r.top, r.right, r.bottom, minOf(24f * d, r.height() / 2f), if (stack) 1f else 0f, d)
         val save = c.save()
         c.clipRect(0f, cut.toFloat(), bg.width.toFloat(), (height - under).toFloat())
         val radius = minOf(24f * d, r.height() / 2f)
@@ -144,6 +152,7 @@ internal object NotifPaint {
         val l = look(bg)
         paint(row, l.on && l.dark, l.on, 0)
         flat(bg, row, l.on)
+        clip(bg)
         val box = field(row, "mChildrenContainer")
         var head = 0
         var open = false
@@ -156,6 +165,39 @@ internal object NotifPaint {
         val now = "${l.on} ${l.dark} ${l.frost} ${l.split} $open $head ${call(row, "isPinned")}"
         if (now != seen) bg.invalidate()
         return now
+    }
+
+    /**
+     * v155: cut the whole background view to the card shape, so anything else painted in it (the square bottom corners)
+     * cannot show outside the rounded card.
+     */
+    private fun clip(bg: View) {
+        val now = shapes[bg]
+        if (now == clipped[bg]) return
+        if (now == null) {
+            clipped.remove(bg)
+            bg.clipToOutline = false
+            bg.outlineProvider = ViewOutlineProvider.BACKGROUND
+            return
+        }
+        clipped[bg] = now
+        bg.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, o: Outline) {
+                val (left, top, right, bottom, radius) = now
+                val d = now[6]
+                val path = Path()
+                path.addRoundRect(left, top, right, bottom, radius, radius, Path.Direction.CW)
+                if (now[5] == 1f) for (k in 1..2) {
+                    val part = Path()
+                    val inset = k * 14f * d
+                    part.addRoundRect(left + inset, top, right - inset, bottom + k * 6f * d, radius, radius, Path.Direction.CW)
+                    path.op(part, Path.Op.UNION)
+                }
+                o.setPath(path)
+            }
+        }
+        bg.clipToOutline = true
+        bg.invalidateOutline()
     }
 
     /** v152: no shadow or blur fill behind a glass card (suspected cause of the square corners). Logged once per row. */
@@ -171,6 +213,11 @@ internal object NotifPaint {
             val out = StringBuilder("row ${row.width}x${row.height} z=${row.z} blur=${blur != null}")
             dump(row, out, 0)
             Log.d("ThunderNotif", out.toString())
+            // v155: who else paints behind the card
+            val stock = field(bg, "mBackground") as? Drawable
+            Log.d("ThunderNotif", "bg ${bg.javaClass.name} ${bg.width}x${bg.height} stock=${stock?.javaClass?.name} ${stock?.bounds} " +
+                "blurNow=${field(bg, "mBackgroundBlurDrawable")?.javaClass?.name} fg=${row.foreground?.javaClass?.name} " +
+                "kids=" + (row as? ViewGroup)?.let { g -> (0 until g.childCount).joinToString { i -> g.getChildAt(i).let { "${it.javaClass.simpleName} ${it.width}x${it.height} v=${it.visibility}" } } })
         }
     }
 
