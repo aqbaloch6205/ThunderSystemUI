@@ -2143,6 +2143,7 @@ object ThunderSkin {
         private var mode = 0 // 0 idle, 1 pressing, 2 scrolling, 3 dragging, 4 resizing
         private var downX = 0f
         private var downY = 0f
+        private var downX = 0f
         private var lastY = 0f
         private var hitP = -1
         private var hitTray = -1
@@ -3779,11 +3780,7 @@ object ThunderSkin {
         private val history = GlassBox(pal, d, 18f)
         /** The notification settings, read on every open. */
         fun reload() {
-            fun flag(key: String, def: Int) = try { Settings.System.getInt(context.contentResolver, key, def) != 0 } catch (_: Throwable) { def != 0 }
             on = ShadeNotifs.enabled(this)
-            ShadeNotifs.frost = flag("thunder_notif_frost", 0)
-            ShadeNotifs.dark = flag("thunder_notif_dark", 1)
-            ShadeNotifs.split = flag("thunder_notif_split", 1)
             invalidate()
         }
         private var on = true
@@ -4840,8 +4837,10 @@ object ThunderSkin {
 
         /** Watches (never takes) a gesture on the notification rows: up = the list gets the whole page, down at its start = back. */
         fun watch(e: MotionEvent) {
+            ShadeNotifs.touch(e.actionMasked)
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX
                     tracking = single && !editing && ShadeNotifs.hits(e.rawX, e.rawY)
                     downY = e.rawY
                     downTop = ShadeNotifs.atTop
@@ -4850,7 +4849,8 @@ object ThunderSkin {
                     if (!tracking) return
                     tracking = false
                     val dy = e.rawY - downY
-                    if (!focus && dy < -40f * d && ShadeNotifs.overflow && pageOn()) setFocus(true)
+                    val up = dy < -28f * d && -dy > kotlin.math.abs(e.rawX - downX)
+                    if (!focus && up && ShadeNotifs.live && pageOn()) setFocus(true)
                     else if (focus && dy > 56f * d && downTop) setFocus(false)
                 }
             }

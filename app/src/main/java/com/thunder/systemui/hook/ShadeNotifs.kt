@@ -1,18 +1,18 @@
 package com.thunder.systemui.hook
 
-import android.graphics.Color
-import android.graphics.Outline
+import android.graphics.BlendMode
+import android.graphics.LinearGradient
 import android.graphics.Rect
-import android.graphics.drawable.Drawable
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.provider.Settings
 import android.util.Log
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
 import android.widget.TextView
 import android.content.res.ColorStateList
 import java.lang.ref.WeakReference
-import java.util.WeakHashMap
 
 /**
  * v141: the REAL stock notification list inside the Thunder notification card. No smali: the stock
@@ -35,31 +35,22 @@ internal object ShadeNotifs {
 
     /** Section titles ("Silent") turned white by us, with their stock colour. */
     private val titles = ArrayList<Pair<WeakReference<TextView>, ColorStateList>>()
-    private val headers = ArrayList<Pair<WeakReference<View>, Drawable>>()
-    /** v144: an open group = one card per notification (else one card with hairlines). Set by the card from the settings. */
-    var split = true
-    /** v150: dark glass cards with white text / light cards, and dense or clear. */
-    var dark = true
-    var frost = false
     /** v144: the rows do not fit in the card / the list is at its start. */
     var overflow = false
         private set
     var atTop = true
         private set
-    /** Dividers hidden by us, and the stock footer moved away. */
-    private val bare = ArrayList<WeakReference<View>>()
     private val footers = ArrayList<Pair<WeakReference<View>, Float>>()
-    /** Background views wearing our skin, with their stock drawables (background, blur). */
-    private val skinned = WeakHashMap<View, Pair<Drawable?, Any?>>()
-    private val inks = WeakHashMap<TextView, ColorStateList>()
-    private val tucked = WeakHashMap<View, Boolean>()
-    private var oldOutline: ViewOutlineProvider? = null
-    private var oldOutlineClip = false
-    private var round: Rounded? = null
+    private var touching = false
+    private var touched = false
+    private var calm = 0
+    private var last = 0f
+    private var faded = -1
 
-    private class Rounded(private val radius: Float) : ViewOutlineProvider() {
-        val rect = Rect()
-        override fun getOutline(view: View, outline: Outline) { outline.setRoundRect(rect, radius) }
+    /** The finger on the shade: while it (or the list) moves, the anchor is left alone. */
+    fun touch(action: Int) {
+        if (action == MotionEvent.ACTION_DOWN) { touching = true; touched = true; calm = 0 }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) { touching = false; calm = 0 }
     }
 
     /** True while stock rows are shown in the card. */
@@ -80,13 +71,14 @@ internal object ShadeNotifs {
             held = list
             oldY = list.translationY
             oldClip = list.clipBounds
-            oldOutline = list.outlineProvider
-            oldOutlineClip = list.clipToOutline
-            round = Rounded(24f * card.resources.displayMetrics.density).also { list.outlineProvider = it }
-            list.clipToOutline = true
             top = Float.NaN
         }
-        if (scroll == 0 || top.isNaN()) top = rows + scroll
+        // v151: the anchor follows the rows only while the shade opens or after they rest; following them while they
+        // overscroll or animate moved the list against the finger (the jitter)
+        val anchor = rows + scroll
+        calm = if (kotlin.math.abs(anchor - last) < 0.5f) calm + 1 else 0
+        last = anchor
+        if (top.isNaN() || (scroll == 0 && !touching && (!touched || calm > 8))) top = anchor
         atTop = scroll <= 0
 
         card.getLocationOnScreen(at)
@@ -104,16 +96,24 @@ internal object ShadeNotifs {
         list.transitionAlpha = alpha.coerceIn(0f, 1f)
         val left = (area.left - baseX).toInt()
         val t = (area.top - (baseY + y)).toInt()
-        val clip = Rect(left, t, left + area.width(), t + area.height())
-        list.clipBounds = clip
-        round?.let { if (it.rect != clip) { it.rect.set(clip); list.invalidateOutline() } }
+        list.clipBounds = Rect(left, t, left + area.width(), t + area.height())
+        fade(list, if (scroll > 0) t else -1, 36f * card.resources.displayMetrics.density)
         dress(list)
     }
 
-    /** v150: the stock row background wears our skin; the stock footer is replaced by the card header. */
+    /** A scrolled list melts away under the header instead of being cut. */
+    private fun fade(list: View, at: Int, length: Float) {
+        if (at == faded) return
+        faded = at
+        if (at < 0) { list.setRenderEffect(null); return }
+        val mask = LinearGradient(0f, at.toFloat(), 0f, at + length, 0, -1, Shader.TileMode.CLAMP)
+        list.setRenderEffect(RenderEffect.createBlendModeEffect(RenderEffect.createOffsetEffect(0f, 0f),
+            RenderEffect.createShaderEffect(mask), BlendMode.DST_IN))
+    }
+
+    /** The stock footer is replaced by the card header; the rows themselves are skinned by [NotifPaint]. */
     private fun dress(list: ViewGroup) {
         var over = false
-        val d = list.resources.displayMetrics.density
         list.getLocationOnScreen(at)
         val listY = at[1]
         for (i in 0 until list.childCount) {
@@ -125,148 +125,9 @@ internal object ShadeNotifs {
                 continue
             }
             if (name.endsWith("SectionHeaderView")) { whiten(c, 0); continue }
-            if (c.visibility != View.VISIBLE || !name.endsWith("ExpandableNotificationRow")) continue
-            if (c.y + listY + c.height > area.bottom) over = true
-            ink(c, 0)
-            val kids = children(c)
-            val open = kids.isNotEmpty() && expanded(c)
-            if (kids.isEmpty()) {
-                skin(c, d, -1)
-                tuck(c, listY + c.y, d)
-                continue
-            }
-            unheader(c)
-            // the stock dividers are the hairlines of the combined card; separate cards need none
-            dividers(c, !(open && split))
-            var limit = -1
-            if (open && split) {
-                // the group's own card only sits behind its header
-                val bg = field(c, "mBackgroundNormal") as? View
-                if (bg != null) {
-                    bg.getLocationOnScreen(at)
-                    val base = at[1]
-                    var head = Int.MAX_VALUE
-                    for (kid in kids) if (kid.visibility == View.VISIBLE) { kid.getLocationOnScreen(at); head = minOf(head, at[1] - base) }
-                    if (head != Int.MAX_VALUE) limit = maxOf(0, head)
-                }
-            }
-            skin(c, d, limit)
-            for (kid in kids) skin(kid, d, if (open && split) -1 else 0)
-            if (open) for (kid in kids) { kid.getLocationOnScreen(at); tuck(kid, at[1].toFloat(), d) }
-            else tuck(c, listY + c.y, d)
+            if (c.visibility == View.VISIBLE && name.endsWith("ExpandableNotificationRow") && c.y + listY + c.height > area.bottom) over = true
         }
         overflow = over
-    }
-
-    /** Puts our drawable into the background view of [row]; stock swaps it back on a theme change, so this runs every frame. */
-    private fun skin(row: View, d: Float, limit: Int) {
-        val bg = field(row, "mBackgroundNormal") as? View ?: return
-        val now = field(bg, "mBackground") as? Drawable
-        val blur = field(bg, "mBackgroundBlurDrawable")
-        val mine = if (now is NotifSkin) now else {
-            NotifSkin(d).also {
-                skinned[bg] = Pair(now, blur)
-                it.callback = bg
-                set(bg, "mBackground", it)
-                bg.invalidate()
-            }
-        }
-        // a blur drawable would be drawn instead of ours
-        if (blur != null) { set(bg, "mBackgroundBlurDrawable", null); bg.invalidate() }
-        if (mine.style(dark, frost, limit)) bg.invalidate()
-    }
-
-    /** A card leaving the top or bottom edge shrinks and fades instead of being cut. */
-    private fun tuck(v: View, top: Float, d: Float) {
-        val h = v.height.toFloat()
-        var alpha = 1f
-        var scale = 1f
-        if (h > 0f && h < 220f * d) {
-            val above = ((area.top - top) / h).coerceIn(0f, 1f)
-            val below = ((top + h - area.bottom) / h).coerceIn(0f, 1f)
-            alpha = 1f - maxOf(above, below * 0.7f)
-            scale = 1f - 0.08f * maxOf(above, below)
-        }
-        if (alpha >= 1f && scale >= 1f && !tucked.containsKey(v)) return
-        tucked[v] = true
-        v.transitionAlpha = alpha
-        v.scaleX = scale
-        v.scaleY = scale
-        if (alpha >= 1f && scale >= 1f) tucked.remove(v)
-    }
-
-    /** White text on dark cards (the light system theme inflates the rows with dark text). */
-    private fun ink(v: View, depth: Int) {
-        if (v.javaClass.name.endsWith("NotificationExpandButton")) return
-        if (v is TextView) {
-            val color = v.currentTextColor
-            if (dark && Color.luminance(color) < 0.45f) {
-                if (!inks.containsKey(v)) inks[v] = v.textColors
-                v.setTextColor(if (Color.luminance(color) < 0.05f) 0xF2FFFFFF.toInt() else 0xBFFFFFFF.toInt())
-            } else if (!dark) inks.remove(v)?.let { v.setTextColor(it) }
-        } else if (v is ViewGroup && depth < 12) for (i in 0 until v.childCount) ink(v.getChildAt(i), depth + 1)
-    }
-
-    private fun set(o: Any, name: String, value: Any?) {
-        var cls: Class<*>? = o.javaClass
-        while (cls != null) {
-            try { cls.getDeclaredField(name).apply { isAccessible = true }.set(o, value); return }
-            catch (_: NoSuchFieldException) { cls = cls.superclass }
-            catch (_: Throwable) { return }
-        }
-    }
-
-    private fun hide(v: View) {
-        if (v.transitionAlpha != 0f) { v.transitionAlpha = 0f; bare.add(WeakReference(v)) }
-    }
-
-    /** The coloured strip behind the header of an open group. */
-    private fun unheader(row: View) {
-        val box = field(row, "mChildrenContainer") ?: return
-        val header = field(box, "mGroupHeader") as? View ?: return
-        val old = field(header, "mBackground") as? Drawable ?: return
-        if (setHeader(header, old, null)) headers.add(Pair(WeakReference(header), old))
-    }
-
-    private fun setHeader(header: View, old: Drawable, value: Drawable?): Boolean = try {
-        header.javaClass.getMethod("setHeaderBackgroundDrawable", Drawable::class.java).invoke(header, value)
-        true
-    } catch (t: Throwable) {
-        false
-    }
-
-    private fun dividers(row: View, shown: Boolean) {
-        val box = field(row, "mChildrenContainer") ?: return
-        val list = field(box, "mDividers") as? List<*> ?: return
-        for (d in list) if (d is View) {
-            if (!shown) hide(d) else if (d.transitionAlpha == 0f) d.transitionAlpha = 1f
-        }
-    }
-
-    private fun children(row: View): List<View> {
-        return try {
-            val kids: Any? = row.javaClass.getMethod("getAttachedChildren").invoke(row)
-            if (kids is List<*>) kids.filterIsInstance<View>() else emptyList()
-        } catch (t: Throwable) {
-            emptyList()
-        }
-    }
-
-    private fun expanded(row: View): Boolean {
-        return try {
-            row.javaClass.getMethod("isGroupExpanded").invoke(row) == true
-        } catch (t: Throwable) {
-            field(row, "mChildrenExpanded") == true
-        }
-    }
-
-    /** A field of [o] or of one of its parent classes, null = not there. */
-    private fun field(o: Any, name: String): Any? {
-        var cls: Class<*>? = o.javaClass
-        while (cls != null) {
-            try { return cls.getDeclaredField(name).apply { isAccessible = true }.get(o) } catch (_: NoSuchFieldException) { cls = cls.superclass } catch (_: Throwable) { return null }
-        }
-        return null
     }
 
     private fun whiten(v: View, depth: Int) {
@@ -277,20 +138,6 @@ internal object ShadeNotifs {
     }
 
     private fun undress() {
-        for ((bg, stock) in skinned) {
-            set(bg, "mBackground", stock.first)
-            set(bg, "mBackgroundBlurDrawable", stock.second)
-            bg.invalidate()
-        }
-        skinned.clear()
-        for ((v, color) in inks) v.setTextColor(color)
-        inks.clear()
-        for (v in tucked.keys) { v.transitionAlpha = 1f; v.scaleX = 1f; v.scaleY = 1f }
-        tucked.clear()
-        for (r in bare) r.get()?.transitionAlpha = 1f
-        bare.clear()
-        for ((v, old) in headers) v.get()?.let { setHeader(it, old, old) }
-        headers.clear()
         overflow = false
         for ((r, x) in footers) r.get()?.translationX = x
         footers.clear()
@@ -305,9 +152,10 @@ internal object ShadeNotifs {
         area.setEmpty()
         list.translationY = oldY
         list.clipBounds = oldClip
-        list.outlineProvider = oldOutline
-        list.clipToOutline = oldOutlineClip
-        round = null
+        list.setRenderEffect(null)
+        faded = -1
+        touched = false
+        touching = false
         // muted again; if the skin is turning off, unmuteStock restores it right after
         list.transitionAlpha = 0f
         list.translationX = 100000f
