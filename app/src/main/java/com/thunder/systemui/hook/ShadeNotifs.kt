@@ -128,10 +128,15 @@ internal object ShadeNotifs {
         return null
     }
 
-    private fun collapsedGroup(row: View): Boolean = try {
-        val kids = row.javaClass.getMethod("getAttachedChildren").invoke(row) as? List<*>
-        !kids.isNullOrEmpty() && field(row, "mChildrenExpanded") != true
-    } catch (_: Throwable) { false }
+    private fun collapsedGroup(row: View): Boolean {
+        return try {
+            val kids: Any? = row.javaClass.getMethod("getAttachedChildren").invoke(row)
+            val count = if (kids is List<*>) kids.size else 0
+            count > 0 && field(row, "mChildrenExpanded") != true
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
     private fun whiten(v: View, depth: Int) {
         if (v is TextView) {
