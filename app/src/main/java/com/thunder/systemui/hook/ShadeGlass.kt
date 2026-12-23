@@ -61,15 +61,26 @@ object ShadeGlass {
 
     /** The sheet (blurred backdrop, cheap) follows every frame. */
     private var live: View? = null
-    private val settle = Runnable { for (v in hosts.keys) if (v !== live) v.invalidate() }
+    /** The sheet is sampled where it is now; every other view where its layout puts it, whatever animation is moving it. */
+    private fun place(v: View, out: IntArray) {
+        if (v === live) { v.getLocationOnScreen(out); return }
+        var x = 0
+        var y = 0
+        var cur: View = v
+        while (true) {
+            val p = cur.parent as? View ?: break
+            x += cur.left - p.scrollX; y += cur.top - p.scrollY
+            cur = p
+        }
+        cur.getLocationOnScreen(out)
+        out[0] += x; out[1] += y
+    }
 
     private val follow = ViewTreeObserver.OnPreDrawListener {
-        if (!frozen && enabled) for ((v, at) in hosts) {
+        if (enabled) for ((v, at) in hosts) {
             if (!v.isAttachedToWindow) continue
-            v.getLocationOnScreen(tmp)
-            if (tmp[0] != at[0] || tmp[1] != at[1]) { at[0] = tmp[0]; at[1] = tmp[1]
-                if (v === live) v.invalidate() else { main.removeCallbacks(settle); main.postDelayed(settle, 80L) }
-            }
+            place(v, tmp)
+            if (tmp[0] != at[0] || tmp[1] != at[1]) { at[0] = tmp[0]; at[1] = tmp[1]; v.invalidate() }
         }
         true
     }
@@ -105,7 +116,7 @@ object ShadeGlass {
                         main.post {
                             if (gen == generation) {
                                 old = sheet; fadeStart = SystemClock.uptimeMillis()
-                                shaders.clear(); tile = a; sheet = b; redraw(skin)
+                                shaders.clear(); tile = a; sheet = b; picture++; redraw(skin)
                             }
                         }
                     } catch (t: Throwable) { Log.w(TAG, "blur failed", t) }
@@ -114,7 +125,13 @@ object ShadeGlass {
         } catch (t: Throwable) { Log.w(TAG, "capture failed", t) }
     }
 
-    /** Shade closed: drop the picture so the next open never shows a stale one. */
+    /** Changes with every new picture. */
+    var picture = 0
+        private set
+
+    /** Shade closed: cancel a running capture, keep the last picture (the next open swaps in the new one). */
+    fun closed() { generation++; old = null }
+
     fun drop() { generation++; tile = null; sheet = null; old = null; shaders.clear() }
 
     private fun redraw(v: View) {
@@ -242,7 +259,7 @@ object ShadeGlass {
     private fun source(bmp: Bitmap): BitmapShader? {
         val v = host ?: return null
         val at = hosts.getOrPut(v) { IntArray(2) }
-        v.getLocationOnScreen(at)
+        place(v, at)
         val m = v.resources.displayMetrics
         if ((bmp.width > bmp.height) == (m.widthPixels > m.heightPixels)) {
             matrix.setScale(1f / SCALE, 1f / SCALE)
