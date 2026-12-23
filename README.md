@@ -318,3 +318,7 @@ Single shade in two stages: opens with one row of five tiles (eight in landscape
 ## v141 (app only, versionCode 146)
 
 The notification card shows the real stock notification list (`hook/ShadeNotifs.kt`): swipe, expand and reply stay stock, "Clear all" in the card header. `thunder_skin_notif` = 0 turns it off. No smali change. Restart SystemUI after installing. Not compiled locally.
+
+## v142 (app only, versionCode 147)
+
+ColorOS style notifications: no outer card while there are notifications, one glass plate per row (the stock row background is hidden, not replaced), header with round History and Clear all buttons, stock footer hidden. No smali change. Not compiled locally.

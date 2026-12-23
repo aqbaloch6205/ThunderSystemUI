@@ -89,7 +89,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v141"
+    private const val BUILD = "v142"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -3770,10 +3770,17 @@ object ThunderSkin {
         private val box = GlassBox(pal, d, 28f)
         private val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.text; textSize = 17f * sp; typeface = face(true) }
         private val chip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.sub; textSize = 12f * sp; typeface = face(true); textAlign = Paint.Align.CENTER }
-        private val chipBox = GlassBox(pal, d, 14f)
         /** True while something covers the card (an expanded slider / media card). */
         var covered: () -> Boolean = { false }
         private var wasLive = false
+        private var seen = 0
+        private val plates = ArrayList<GlassBox>()
+        private val places = ArrayList<RectF>()
+        private val tint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val cross = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.text; strokeWidth = 1.8f * d; strokeCap = Paint.Cap.ROUND }
+        private val round = GlassBox(pal, d, 18f)
+        private val history = GlassBox(pal, d, 18f)
+        private val here = IntArray(2)
         private var on = true
         private val before = android.view.ViewTreeObserver.OnPreDrawListener { follow(); true }
 
@@ -3786,7 +3793,7 @@ object ThunderSkin {
                 on = false
                 ShadeNotifs.release()
             }
-            if (wasLive != ShadeNotifs.live) { wasLive = ShadeNotifs.live; invalidate() }
+            if (wasLive != ShadeNotifs.live || seen != ShadeNotifs.stamp) { wasLive = ShadeNotifs.live; seen = ShadeNotifs.stamp; invalidate() }
         }
 
         override fun onAttachedToWindow() {
@@ -3801,31 +3808,81 @@ object ThunderSkin {
             super.onDetachedFromWindow()
         }
 
-        private fun narrow() = width < 260f * d
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
             box.layout(0f, 0f, w.toFloat(), h.toFloat())
-            chipBox.layout(w - 96f * d, 14f * d, w - 16f * d, 14f * d + 28f * d)
+            round.layout(w - 40f * d, 8f * d, w - 4f * d, 44f * d)
+            history.layout(w - 86f * d, 8f * d, w - 50f * d, 44f * d)
+        }
+
+        /** 1 = clear all, 2 = notification history, 0 = neither. */
+        private fun button(x: Float, y: Float) = when {
+            !ShadeNotifs.live || y > 50f * d -> 0
+            x >= width - 45f * d -> 1
+            x >= width - 91f * d -> 2
+            else -> 0
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
-            val inChip = ShadeNotifs.live && !narrow() && e.x >= width - 96f * d && e.y <= 48f * d
-            if (e.actionMasked == MotionEvent.ACTION_DOWN) return inChip
-            if (e.actionMasked == MotionEvent.ACTION_UP && inChip) ShadeNotifs.clearAll()
+            val b = button(e.x, e.y)
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) return b != 0
+            if (e.actionMasked == MotionEvent.ACTION_UP) {
+                if (b == 1) ShadeNotifs.clearAll()
+                if (b == 2) Live.openAction("android.settings.NOTIFICATION_HISTORY")
+            }
             return true
         }
 
         override fun onDraw(c: Canvas) {
             ShadeGlass.host = this
-            box.draw(c)
-            c.drawText("Notifications", 20f * d, 33f * d, title)
-            if (ShadeNotifs.live) {
-                if (!narrow()) {
-                    chipBox.draw(c)
-                    c.drawText("Clear all", width - 56f * d, 33f * d, chip)
-                }
-            } else if (height > 100f * d) {
-                c.drawText("No notifications", width / 2f, 52f * d + (height - 52f * d) / 2f, chip)
+            if (!ShadeNotifs.live) {
+                // empty: one quiet glass card
+                box.draw(c)
+                c.drawText("Notifications", 20f * d, 33f * d, title)
+                if (height > 100f * d) c.drawText("No notifications", width / 2f, 52f * d + (height - 52f * d) / 2f, chip)
+                return
             }
+            // v142: no outer box, every notification is its own glass card (ColorOS style)
+            c.drawText("Notifications", 6f * d, 33f * d, title)
+            round.draw(c)
+            history.draw(c)
+            val x = width - 22f * d
+            val y = 26f * d
+            val k = 5f * d
+            c.drawLine(x - k, y - k, x + k, y + k, cross)
+            c.drawLine(x - k, y + k, x + k, y - k, cross)
+            // clock hands for history
+            val hx = width - 68f * d
+            cross.style = Paint.Style.STROKE
+            c.drawCircle(hx, y, 8f * d, cross)
+            c.drawLine(hx, y - 4f * d, hx, y, cross)
+            c.drawLine(hx, y, hx + 3f * d, y + 2f * d, cross)
+            cross.style = Paint.Style.FILL
+            drawPlates(c)
+        }
+
+        private fun drawPlates(c: Canvas) {
+            getLocationOnScreen(here)
+            val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            val save = c.save()
+            c.clipRect(-8f * d, 52f * d, width + 8f * d, height.toFloat())
+            for ((i, r) in ShadeNotifs.plates.withIndex()) {
+                if (i == plates.size) { plates.add(GlassBox(pal, d, 26f)); places.add(RectF()) }
+                val l = r.left - here[0]
+                val t = r.top - here[1]
+                val p = places[i]
+                if (p.left != l || p.top != t || p.right != l + r.width() || p.bottom != t + r.height()) {
+                    p.set(l, t, l + r.width(), t + r.height())
+                    plates[i].layout(p.left, p.top, p.right, p.bottom)
+                }
+                val a = (ShadeNotifs.alphas[i] * 255).toInt()
+                val layer = if (a < 255) c.saveLayerAlpha(p.left, p.top, p.right, p.bottom, a) else c.save()
+                plates[i].draw(c)
+                // the stock texts follow the system theme: a light plate in the light theme keeps them readable
+                tint.color = if (night) 0x33101420 else 0xA6FFFFFF.toInt()
+                c.drawRoundRect(p, 26f * d, 26f * d, tint)
+                c.restoreToCount(layer)
+            }
+            c.restoreToCount(save)
         }
     }
 
