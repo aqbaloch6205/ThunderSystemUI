@@ -1,15 +1,18 @@
 package com.thunder.systemui.hook
 
+import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Rect
-import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.TextView
 import android.content.res.ColorStateList
 import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
 /**
  * v141: the REAL stock notification list inside the Thunder notification card. No smali: the stock
@@ -30,30 +33,34 @@ internal object ShadeNotifs {
     private val area = Rect()
     private val at = IntArray(2)
 
-    /** v142: the visible rows in screen pixels and their alpha; the card draws one glass plate under each. */
-    val plates = ArrayList<RectF>()
-    val alphas = ArrayList<Float>()
-    /** v143: true = a collapsed group, the card draws it as a stack. */
-    val stacks = ArrayList<Boolean>()
     /** Section titles ("Silent") turned white by us, with their stock colour. */
     private val titles = ArrayList<Pair<WeakReference<TextView>, ColorStateList>>()
-    /** Changes whenever a plate moves, so the card knows when to redraw. */
-    var stamp = 0
-        private set
-    private var sum = 0
-    private var sum2 = 0
-    private var count = 0
     private val headers = ArrayList<Pair<WeakReference<View>, Drawable>>()
     /** v144: an open group = one card per notification (else one card with hairlines). Set by the card from the settings. */
     var split = true
+    /** v150: dark glass cards with white text / light cards, and dense or clear. */
+    var dark = true
+    var frost = false
     /** v144: the rows do not fit in the card / the list is at its start. */
     var overflow = false
         private set
     var atTop = true
         private set
-    /** Stock row backgrounds hidden by us, and the stock footer moved away. */
+    /** Dividers hidden by us, and the stock footer moved away. */
     private val bare = ArrayList<WeakReference<View>>()
     private val footers = ArrayList<Pair<WeakReference<View>, Float>>()
+    /** Background views wearing our skin, with their stock drawables (background, blur). */
+    private val skinned = WeakHashMap<View, Pair<Drawable?, Any?>>()
+    private val inks = WeakHashMap<TextView, ColorStateList>()
+    private val tucked = WeakHashMap<View, Boolean>()
+    private var oldOutline: ViewOutlineProvider? = null
+    private var oldOutlineClip = false
+    private var round: Rounded? = null
+
+    private class Rounded(private val radius: Float) : ViewOutlineProvider() {
+        val rect = Rect()
+        override fun getOutline(view: View, outline: Outline) { outline.setRoundRect(rect, radius) }
+    }
 
     /** True while stock rows are shown in the card. */
     val live get() = held != null
@@ -73,6 +80,10 @@ internal object ShadeNotifs {
             held = list
             oldY = list.translationY
             oldClip = list.clipBounds
+            oldOutline = list.outlineProvider
+            oldOutlineClip = list.clipToOutline
+            round = Rounded(24f * card.resources.displayMetrics.density).also { list.outlineProvider = it }
+            list.clipToOutline = true
             top = Float.NaN
         }
         if (scroll == 0 || top.isNaN()) top = rows + scroll
@@ -93,15 +104,18 @@ internal object ShadeNotifs {
         list.transitionAlpha = alpha.coerceIn(0f, 1f)
         val left = (area.left - baseX).toInt()
         val t = (area.top - (baseY + y)).toInt()
-        list.clipBounds = Rect(left, t, left + area.width(), t + area.height())
+        val clip = Rect(left, t, left + area.width(), t + area.height())
+        list.clipBounds = clip
+        round?.let { if (it.rect != clip) { it.rect.set(clip); list.invalidateOutline() } }
         dress(list)
     }
 
-    /** v142: our glass instead of the stock row background; the stock footer (Clear all, history, settings) is replaced by the card header. */
+    /** v150: the stock row background wears our skin; the stock footer is replaced by the card header. */
     private fun dress(list: ViewGroup) {
-        count = 0
-        sum2 = 17
         var over = false
+        val d = list.resources.displayMetrics.density
+        list.getLocationOnScreen(at)
+        val listY = at[1]
         for (i in 0 until list.childCount) {
             val c = list.getChildAt(i)
             val name = c.javaClass.name
@@ -112,57 +126,94 @@ internal object ShadeNotifs {
             }
             if (name.endsWith("SectionHeaderView")) { whiten(c, 0); continue }
             if (c.visibility != View.VISIBLE || !name.endsWith("ExpandableNotificationRow")) continue
-            val row = strip(c) ?: continue
-            if (row.bottom - row.top <= 0f || c.alpha <= 0.01f) continue
-            if (row.bottom > area.bottom) over = true
-            val alpha = (c.alpha * list.transitionAlpha).coerceIn(0f, 1f)
+            if (c.y + listY + c.height > area.bottom) over = true
+            ink(c, 0)
             val kids = children(c)
-            if (kids.isEmpty()) { plate(row, alpha, false); continue }
-            val open = expanded(c)
+            val open = kids.isNotEmpty() && expanded(c)
+            if (kids.isEmpty()) {
+                skin(c, d, -1)
+                tuck(c, listY + c.y, d)
+                continue
+            }
             unheader(c)
             // the stock dividers are the hairlines of the combined card; separate cards need none
             dividers(c, !(open && split))
-            var head = row.bottom
-            val cards = ArrayList<RectF>()
-            for (kid in kids) {
-                val r = strip(kid) ?: continue
-                if (!open || kid.visibility != View.VISIBLE) continue
-                if (r.bottom > row.bottom) r.bottom = row.bottom
-                if (r.bottom - r.top <= 0f) continue
-                head = minOf(head, r.top)
-                cards.add(r)
+            var limit = -1
+            if (open && split) {
+                // the group's own card only sits behind its header
+                val bg = field(c, "mBackgroundNormal") as? View
+                if (bg != null) {
+                    bg.getLocationOnScreen(at)
+                    val base = at[1]
+                    var head = Int.MAX_VALUE
+                    for (kid in kids) if (kid.visibility == View.VISIBLE) { kid.getLocationOnScreen(at); head = minOf(head, at[1] - base) }
+                    if (head != Int.MAX_VALUE) limit = maxOf(0, head)
+                }
             }
-            if (!open) { plate(row, alpha, true); continue }
-            if (!split) { plate(row, alpha, false); continue }
-            if (head - row.top > 0f) plate(RectF(row.left, row.top, row.right, head), alpha, false)
-            for (r in cards) plate(r, alpha, false)
+            skin(c, d, limit)
+            for (kid in kids) skin(kid, d, if (open && split) -1 else 0)
+            if (open) for (kid in kids) { kid.getLocationOnScreen(at); tuck(kid, at[1].toFloat(), d) }
+            else tuck(c, listY + c.y, d)
         }
-        while (plates.size > count) { plates.removeAt(plates.size - 1); alphas.removeAt(alphas.size - 1); stacks.removeAt(stacks.size - 1) }
         overflow = over
-        val h = 31 * sum2 + area.hashCode()
-        if (h != sum) { sum = h; stamp++ }
     }
 
-    private fun plate(r: RectF, alpha: Float, stack: Boolean) {
-        if (count == plates.size) { plates.add(RectF()); alphas.add(0f); stacks.add(false) }
-        plates[count].set(r.left, r.top, r.right, r.bottom)
-        alphas[count] = alpha
-        stacks[count] = stack
-        sum2 = 31 * (31 * (31 * sum2 + plates[count].hashCode()) + alpha.hashCode()) + stack.hashCode()
-        count++
+    /** Puts our drawable into the background view of [row]; stock swaps it back on a theme change, so this runs every frame. */
+    private fun skin(row: View, d: Float, limit: Int) {
+        val bg = field(row, "mBackgroundNormal") as? View ?: return
+        val now = field(bg, "mBackground") as? Drawable
+        val blur = field(bg, "mBackgroundBlurDrawable")
+        val mine = if (now is NotifSkin) now else {
+            NotifSkin(d).also {
+                skinned[bg] = Pair(now, blur)
+                it.callback = bg
+                set(bg, "mBackground", it)
+                bg.invalidate()
+            }
+        }
+        // a blur drawable would be drawn instead of ours
+        if (blur != null) { set(bg, "mBackgroundBlurDrawable", null); bg.invalidate() }
+        if (mine.style(dark, frost, limit)) bg.invalidate()
     }
 
-    /** Hides the stock background of [row] and returns where it would have been drawn (screen pixels). */
-    private fun strip(row: View): RectF? {
-        val bg = field(row, "mBackgroundNormal") as? View ?: return null
-        hide(bg)
-        // the same numbers the stock background draws with (NotificationBackgroundView.onDraw); view.height is the expanded size
-        val actual = field(bg, "mActualHeight") as? Int
-        val height = if (actual != null && actual >= 0) actual else bg.height
-        val cut = maxOf((field(bg, "mClipTopAmount") as? Int) ?: 0, (field(bg, "mTopOverlap") as? Int) ?: 0)
-        val under = maxOf((field(bg, "mClipBottomAmount") as? Int) ?: 0, (field(bg, "mBottomOverlap") as? Int) ?: 0)
-        bg.getLocationOnScreen(at)
-        return RectF(at[0].toFloat(), (at[1] + cut).toFloat(), (at[0] + bg.width).toFloat(), (at[1] + height - under).toFloat())
+    /** A card leaving the top or bottom edge shrinks and fades instead of being cut. */
+    private fun tuck(v: View, top: Float, d: Float) {
+        val h = v.height.toFloat()
+        var alpha = 1f
+        var scale = 1f
+        if (h > 0f && h < 220f * d) {
+            val above = ((area.top - top) / h).coerceIn(0f, 1f)
+            val below = ((top + h - area.bottom) / h).coerceIn(0f, 1f)
+            alpha = 1f - maxOf(above, below * 0.7f)
+            scale = 1f - 0.08f * maxOf(above, below)
+        }
+        if (alpha >= 1f && scale >= 1f && !tucked.containsKey(v)) return
+        tucked[v] = true
+        v.transitionAlpha = alpha
+        v.scaleX = scale
+        v.scaleY = scale
+        if (alpha >= 1f && scale >= 1f) tucked.remove(v)
+    }
+
+    /** White text on dark cards (the light system theme inflates the rows with dark text). */
+    private fun ink(v: View, depth: Int) {
+        if (v.javaClass.name.endsWith("NotificationExpandButton")) return
+        if (v is TextView) {
+            val color = v.currentTextColor
+            if (dark && Color.luminance(color) < 0.45f) {
+                if (!inks.containsKey(v)) inks[v] = v.textColors
+                v.setTextColor(if (Color.luminance(color) < 0.05f) 0xF2FFFFFF.toInt() else 0xBFFFFFFF.toInt())
+            } else if (!dark) inks.remove(v)?.let { v.setTextColor(it) }
+        } else if (v is ViewGroup && depth < 12) for (i in 0 until v.childCount) ink(v.getChildAt(i), depth + 1)
+    }
+
+    private fun set(o: Any, name: String, value: Any?) {
+        var cls: Class<*>? = o.javaClass
+        while (cls != null) {
+            try { cls.getDeclaredField(name).apply { isAccessible = true }.set(o, value); return }
+            catch (_: NoSuchFieldException) { cls = cls.superclass }
+            catch (_: Throwable) { return }
+        }
     }
 
     private fun hide(v: View) {
@@ -226,6 +277,16 @@ internal object ShadeNotifs {
     }
 
     private fun undress() {
+        for ((bg, stock) in skinned) {
+            set(bg, "mBackground", stock.first)
+            set(bg, "mBackgroundBlurDrawable", stock.second)
+            bg.invalidate()
+        }
+        skinned.clear()
+        for ((v, color) in inks) v.setTextColor(color)
+        inks.clear()
+        for (v in tucked.keys) { v.transitionAlpha = 1f; v.scaleX = 1f; v.scaleY = 1f }
+        tucked.clear()
         for (r in bare) r.get()?.transitionAlpha = 1f
         bare.clear()
         for ((v, old) in headers) v.get()?.let { setHeader(it, old, old) }
@@ -235,11 +296,6 @@ internal object ShadeNotifs {
         footers.clear()
         for ((r, color) in titles) r.get()?.setTextColor(color)
         titles.clear()
-        stacks.clear()
-        plates.clear()
-        alphas.clear()
-        sum = 0
-        stamp++
     }
 
     fun release() {
@@ -249,6 +305,9 @@ internal object ShadeNotifs {
         area.setEmpty()
         list.translationY = oldY
         list.clipBounds = oldClip
+        list.outlineProvider = oldOutline
+        list.clipToOutline = oldOutlineClip
+        round = null
         // muted again; if the skin is turning off, unmuteStock restores it right after
         list.transitionAlpha = 0f
         list.translationX = 100000f

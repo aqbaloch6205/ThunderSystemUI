@@ -3774,23 +3774,15 @@ object ThunderSkin {
         /** True while something covers the card (an expanded slider / media card). */
         var covered: () -> Boolean = { false }
         private var wasLive = false
-        private var seen = 0
-        private val plates = ArrayList<GlassBox>()
-        private val places = ArrayList<RectF>()
-        private val tint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val cross = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.text; strokeWidth = 1.8f * d; strokeCap = Paint.Cap.ROUND }
         private val round = GlassBox(pal, d, 18f)
         private val history = GlassBox(pal, d, 18f)
-        private val here = IntArray(2)
-        private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d; color = 0x66FFFFFF }
-        /** v144: false = glass, true = frosted. */
-        private var frost = false
-
         /** The notification settings, read on every open. */
         fun reload() {
             fun flag(key: String, def: Int) = try { Settings.System.getInt(context.contentResolver, key, def) != 0 } catch (_: Throwable) { def != 0 }
             on = ShadeNotifs.enabled(this)
-            frost = flag("thunder_notif_frost", 0)
+            ShadeNotifs.frost = flag("thunder_notif_frost", 0)
+            ShadeNotifs.dark = flag("thunder_notif_dark", 1)
             ShadeNotifs.split = flag("thunder_notif_split", 1)
             invalidate()
         }
@@ -3806,7 +3798,7 @@ object ThunderSkin {
                 on = false
                 ShadeNotifs.release()
             }
-            if (wasLive != ShadeNotifs.live || seen != ShadeNotifs.stamp) { wasLive = ShadeNotifs.live; seen = ShadeNotifs.stamp; invalidate() }
+            if (wasLive != ShadeNotifs.live) { wasLive = ShadeNotifs.live; invalidate() }
         }
 
         override fun onAttachedToWindow() {
@@ -3870,59 +3862,6 @@ object ThunderSkin {
             c.drawLine(hx, y - 4f * d, hx, y, cross)
             c.drawLine(hx, y, hx + 3f * d, y + 2f * d, cross)
             cross.style = Paint.Style.FILL
-            drawPlates(c)
-        }
-
-        private fun drawPlates(c: Canvas) {
-            getLocationOnScreen(here)
-            val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-            val save = c.save()
-            c.clipRect(-8f * d, 52f * d, width + 8f * d, height.toFloat())
-            for ((i, r) in ShadeNotifs.plates.withIndex()) {
-                if (i == plates.size) { plates.add(GlassBox(pal, d, 26f)); places.add(RectF()) }
-                val l = r.left - here[0]
-                val t = r.top - here[1]
-                val p = places[i]
-                // v143: a gap between cards; a collapsed group keeps room under its card for the two cards behind it
-                val stacked = ShadeNotifs.stacks[i] && r.height() > 60f * d
-                val tall = maxOf(1f, r.height() - (if (stacked) 20f else 6f) * d)
-                if (p.left != l || p.top != t || p.right != l + r.width() || p.bottom != t + tall) {
-                    p.set(l, t, l + r.width(), t + tall)
-                    plates[i].layout(p.left, p.top, p.right, p.bottom)
-                }
-                val a = (ShadeNotifs.alphas[i] * 255).toInt()
-                val layer = if (a < 255) c.saveLayerAlpha(p.left, p.top, p.right, p.bottom + 18f * d, a) else c.save()
-                if (!frost) plates[i].draw(c)
-                // the stock texts follow the system theme: a light plate in the light theme keeps them readable
-                tint.color = if (frost) (if (night) 0xD9262B36.toInt() else 0xEBF2F4F8.toInt()) else (if (night) 0x26101420 else 0x8CFFFFFF.toInt())
-                c.drawRoundRect(p, 26f * d, 26f * d, tint)
-                if (frost) c.drawRoundRect(p, 26f * d, 26f * d, rim)
-                if (stacked) drawStack(c, p, night)
-                c.restoreToCount(layer)
-            }
-            c.restoreToCount(save)
-        }
-
-        private val behind = RectF()
-        private val cutout = Path()
-
-        /** Two narrower cards peeking out under [p]; only what shows below the card in front is painted. */
-        private fun drawStack(c: Canvas, p: RectF, night: Boolean) {
-            val r = 26f * d
-            for (k in 1..2) {
-                val save = c.save()
-                for (j in 0 until k) {
-                    cutout.reset()
-                    behind.set(p.left + j * 14f * d, p.top, p.right - j * 14f * d, p.bottom + j * 8f * d)
-                    cutout.addRoundRect(behind, r, r, Path.Direction.CW)
-                    c.clipOutPath(cutout)
-                }
-                behind.set(p.left + k * 14f * d, p.bottom - 2f * r, p.right - k * 14f * d, p.bottom + k * 8f * d)
-                tint.color = if (night) (if (k == 1) 0x4DFFFFFF else 0x2EFFFFFF) else (if (k == 1) 0xA6FFFFFF.toInt() else 0x66FFFFFF)
-                c.drawRoundRect(behind, r, r, tint)
-                c.drawRoundRect(behind, r, r, rim)
-                c.restoreToCount(save)
-            }
         }
     }
 
@@ -4919,12 +4858,50 @@ object ThunderSkin {
 
         private fun pageOn() = try { Settings.System.getInt(context.contentResolver, "thunder_notif_page", 1) != 0 } catch (_: Throwable) { true }
 
+        private var turning = false
+
+        /** v150: tiles slide away, then the list glides up; on the way back they drop in one after another. */
         private fun setFocus(value: Boolean) {
+            if (turning || value == focus) return
+            val parts = (0 until content.childCount).map { content.getChildAt(it) }
+            val shown = parts.map { it.visibility == View.VISIBLE }
+            // a dry run in the same frame tells which parts will leave and which will come back
             focus = value
-            android.transition.TransitionManager.beginDelayedTransition(content, android.transition.AutoTransition().setDuration(260L))
-            setStage(0f)
             applyLayout()
-            requestLayout()
+            val next = parts.map { it.visibility == View.VISIBLE }
+            focus = !value
+            applyLayout()
+            val leaving = parts.filterIndexed { i, _ -> shown[i] && !next[i] }
+            val coming = parts.filterIndexed { i, _ -> !shown[i] && next[i] }
+            val d = resources.displayMetrics.density
+            val ease = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+            val swap = Runnable {
+                turning = false
+                val from = notif.top
+                focus = value
+                setStage(0f)
+                applyLayout()
+                requestLayout()
+                for (v in leaving) { v.animate().cancel(); v.alpha = 1f; v.translationY = 0f; v.scaleX = 1f; v.scaleY = 1f }
+                for ((i, v) in coming.withIndex()) {
+                    v.alpha = 0f; v.translationY = -28f * d; v.scaleX = 0.96f; v.scaleY = 0.96f
+                    v.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(60L + 35L * i)
+                        .setDuration(360L).setInterpolator(ease).withEndAction { v.animate().startDelay = 0L }.start()
+                }
+                notif.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                    override fun onPreDraw(): Boolean {
+                        notif.viewTreeObserver.removeOnPreDrawListener(this)
+                        notif.translationY = (from - notif.top).toFloat()
+                        notif.animate().translationY(0f).setStartDelay(0L).setDuration(420L).setInterpolator(ease).start()
+                        return false
+                    }
+                })
+            }
+            if (leaving.isEmpty()) { swap.run(); return }
+            turning = true
+            for (v in leaving) v.animate().alpha(0f).translationY(-36f * d).scaleX(0.95f).scaleY(0.95f)
+                .setStartDelay(0L).setDuration(140L).setInterpolator(ease).start()
+            postDelayed(swap, 140L)
         }
 
         private var panel: View? = null
