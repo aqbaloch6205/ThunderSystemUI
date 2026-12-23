@@ -70,16 +70,36 @@ internal object NotifPaint {
         watch(bg)
         shapes.remove(bg)
         val l = look(bg)
-        if (!l.on || field(bg, "mExpandAnimationRunning") == true) return false
+        if (!l.on) return false
+        // v156: with the Thunder card on, stock never paints: not during the expand animation, not after an error here
+        val saved = c.saveCount
+        return try { card(bg, row, c, l) } catch (t: Throwable) {
+            c.restoreToCount(saved)
+            Log.w("ThunderNotif", "card failed", t)
+            true
+        }
+    }
+
+    /** Stock wants its blur behind a row: the answer is no while the Thunder card is on. */
+    fun blur(bg: View, wanted: Boolean): Boolean {
+        if (!wanted || !look(bg).on) return wanted
+        hidden[bg] = true // give it back when the card is turned off
+        return false
+    }
+
+    private fun card(bg: View, row: View, c: Canvas, l: Look): Boolean {
+        val growing = field(bg, "mExpandAnimationRunning") == true
         val d = bg.resources.displayMetrics.density
         val cut = maxOf(int(bg, "mClipTopAmount"), int(bg, "mTopOverlap"))
         val under = maxOf(int(bg, "mClipBottomAmount"), int(bg, "mBottomOverlap"))
         val actual = int(bg, "mActualHeight", -1)
-        val height = if (actual > -1) actual else bg.height
-        if (cut + under >= height) return true
+        val height = if (growing) int(bg, "mExpandAnimationHeight", bg.height) else if (actual > -1) actual else bg.height
+        val width = if (growing) int(bg, "mExpandAnimationWidth", bg.width) else bg.width
+        val x = (bg.width - width) / 2f
+        if (!growing && cut + under >= height) return true
 
         // a child of a group that shows as one card draws nothing of its own
-        if (call(row, "isChildInGroup") == true) {
+        if (!growing && call(row, "isChildInGroup") == true) {
             val parent = field(row, "mNotificationParent")
             if (!l.split || parent == null || call(parent, "isGroupExpanded") != true) return true
         }
@@ -87,9 +107,9 @@ internal object NotifPaint {
         val group = !kids.isNullOrEmpty()
         val open = group && call(row, "isGroupExpanded") == true
 
-        var bottom = (height - under).toFloat()
-        if (open && l.split) head(bg, kids!!)?.let { bottom = minOf(bottom, it.toFloat()) }
-        val stack = group && !open && roomy && !locked(bg)
+        var bottom = (height - if (growing) 0 else under).toFloat()
+        if (!growing && open && l.split) head(bg, kids!!)?.let { bottom = minOf(bottom, it.toFloat()) }
+        val stack = !growing && group && !open && roomy && !locked(bg)
         if (stack) bottom -= 14f * d
 
         val pinned = call(row, "isPinned") == true
@@ -97,11 +117,11 @@ internal object NotifPaint {
         val color = if (l.dark) (if (pinned) 0xF21C1F27.toInt() else if (l.frost) 0xE01C1F27.toInt() else 0x8014161E.toInt())
         else (if (pinned) 0xF5F2F4F8.toInt() else if (l.frost) 0xD9F2F4F8.toInt() else 0x73FFFFFF)
 
-        r.set(d / 2f, 3f * d, bg.width - d / 2f, bottom - 3f * d)
+        r.set(x + d / 2f, 3f * d, x + width - d / 2f, bottom - 3f * d)
         if (r.height() <= 0f) return true
-        shapes[bg] = listOf(r.left, r.top, r.right, r.bottom, minOf(24f * d, r.height() / 2f), if (stack) 1f else 0f, d)
+        if (!growing) shapes[bg] = listOf(r.left, r.top, r.right, r.bottom, minOf(24f * d, r.height() / 2f), if (stack) 1f else 0f, d)
         val save = c.save()
-        c.clipRect(0f, cut.toFloat(), bg.width.toFloat(), (height - under).toFloat())
+        if (!growing) c.clipRect(0f, cut.toFloat(), bg.width.toFloat(), (height - under).toFloat())
         val radius = minOf(24f * d, r.height() / 2f)
         if (stack) for (k in 2 downTo 1) {
             // only the slice that peeks out under the card in front

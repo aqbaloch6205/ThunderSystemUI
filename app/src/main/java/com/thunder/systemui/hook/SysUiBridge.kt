@@ -58,6 +58,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             "skinState" -> ThunderSkin.state(a[1] as Int)
             "skinRoute" -> ThunderSkin.route(a[1] as android.view.View, a[2] as android.view.MotionEvent)
             "notifBg" -> NotifPaint.draw(a[1] as android.view.View, a[2] as android.graphics.Canvas)
+            "notifBlur" -> NotifPaint.blur(a[1] as android.view.View, a[2] as Boolean)
             "notifStack" -> NotifPaint.stackExtra(a[1] as android.view.View)
             "stacked" -> { StackedIconView.install(a[1] as android.view.View); null }
             else -> null
