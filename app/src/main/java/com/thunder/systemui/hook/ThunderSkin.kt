@@ -2143,7 +2143,6 @@ object ThunderSkin {
         private var mode = 0 // 0 idle, 1 pressing, 2 scrolling, 3 dragging, 4 resizing
         private var downX = 0f
         private var downY = 0f
-        private var downX = 0f
         private var lastY = 0f
         private var hitP = -1
         private var hitTray = -1
@@ -4832,6 +4831,7 @@ object ThunderSkin {
         /** v144: the notifications own the page (tiles and sliders folded away). */
         private var focus = false
         private var downY = 0f
+        private var downX = 0f
         private var downTop = false
         private var tracking = false
 
