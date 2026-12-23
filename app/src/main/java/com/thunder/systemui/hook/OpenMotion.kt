@@ -26,9 +26,6 @@ class OpenMotion(private val density: Float, private val screenWidth: () -> Floa
     private var now = 0L
 
     var running = false
-        private set(v) { field = v; ShadeGlass.frozen = v }
-    /** Goes up with every new run: recorded pictures of an older run are stale. */
-    var run = 0
         private set
 
     private val frame = object : Choreographer.FrameCallback {
@@ -51,7 +48,6 @@ class OpenMotion(private val density: Float, private val screenWidth: () -> Floa
         target = f.coerceIn(0f, 1f)
         if (running || abs(value - target) <= 0.001f) return
         running = true
-        run++
         lastNanos = 0L
         settledAt = 0L
         count = 0
@@ -108,19 +104,19 @@ class OpenMotion(private val density: Float, private val screenWidth: () -> Floa
     fun offsetX(cx: Float, cy: Float, p: Float): Float {
         val half = screenWidth() / 2f
         val side = ((anchor() - half) / half).coerceIn(-1f, 1f)
-        return ((anchor() - cx) * 0.07f + side * abs(cy) * 0.02f) * (1f - p)
+        return ((anchor() - cx) * 0.35f + side * abs(cy) * 0.14f) * (1f - p)
     }
 
-    fun offsetY(cy: Float, p: Float): Float = (-cy * 0.025f - 10f * density) * (1f - p)
+    fun offsetY(cy: Float, p: Float): Float = (-cy * 0.07f - 18f * density) * (1f - p)
 
-    fun scale(p: Float): Float = 1f - 0.07f * (1f - p)
+    fun scale(p: Float): Float = 1f - 0.16f * (1f - p)
 
-    fun alpha(p: Float): Float = ((p - 0.15f) / 0.75f).coerceIn(0f, 1f)
+    fun alpha(p: Float): Float = ((p - 0.05f) / 0.5f).coerceIn(0f, 1f)
 
     private companion object {
         const val SAMPLES = 128
         const val STIFFNESS = 1300f
-        val DAMPING = 2f * 0.92f * sqrt(STIFFNESS)
+        val DAMPING = 2f * 0.8f * sqrt(STIFFNESS)
         const val MAX_DELAY_MS = 90L
     }
 }

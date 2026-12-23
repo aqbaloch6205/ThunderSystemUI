@@ -21,7 +21,7 @@ import java.util.function.ObjIntConsumer
  */
 object ShadeGlass {
     private const val TAG = "ThunderShadeGlass"
-    private const val SCALE = 0.25f
+    private const val SCALE = 0.33f
     private const val TILE_BLUR_DP = 8f
     private const val SHEET_BLUR_DP = 18f
 
@@ -56,30 +56,10 @@ object ShadeGlass {
     val ready get() = enabled && tile != null
     val hasPicture get() = sheet != null
 
-    /** The open motion is running: views only move, their pictures are not recorded again. */
-    var frozen = false
-
-    /** The sheet (blurred backdrop, cheap) follows every frame. */
-    private var live: View? = null
-    /** The sheet is sampled where it is now; every other view where its layout puts it, whatever animation is moving it. */
-    private fun place(v: View, out: IntArray) {
-        if (v === live) { v.getLocationOnScreen(out); return }
-        var x = 0
-        var y = 0
-        var cur: View = v
-        while (true) {
-            val p = cur.parent as? View ?: break
-            x += cur.left - p.scrollX; y += cur.top - p.scrollY
-            cur = p
-        }
-        cur.getLocationOnScreen(out)
-        out[0] += x; out[1] += y
-    }
-
     private val follow = ViewTreeObserver.OnPreDrawListener {
-        if (enabled) for ((v, at) in hosts) {
+        for ((v, at) in hosts) {
             if (!v.isAttachedToWindow) continue
-            place(v, tmp)
+            v.getLocationOnScreen(tmp)
             if (tmp[0] != at[0] || tmp[1] != at[1]) { at[0] = tmp[0]; at[1] = tmp[1]; v.invalidate() }
         }
         true
@@ -87,8 +67,6 @@ object ShadeGlass {
 
     /** Call when the shade starts to open. */
     fun grab(skin: View) {
-        // v119: with the switch off nothing is captured or blurred (it ran on every open and cost frames)
-        if (!enabled) { drop(); return }
         if (watched !== skin) { skin.viewTreeObserver.addOnPreDrawListener(follow); watched = skin }
         attempt(skin, ++generation, 0)
     }
@@ -116,7 +94,7 @@ object ShadeGlass {
                         main.post {
                             if (gen == generation) {
                                 old = sheet; fadeStart = SystemClock.uptimeMillis()
-                                shaders.clear(); tile = a; sheet = b; picture++; redraw(skin)
+                                shaders.clear(); tile = a; sheet = b; redraw(skin)
                             }
                         }
                     } catch (t: Throwable) { Log.w(TAG, "blur failed", t) }
@@ -125,13 +103,7 @@ object ShadeGlass {
         } catch (t: Throwable) { Log.w(TAG, "capture failed", t) }
     }
 
-    /** Changes with every new picture. */
-    var picture = 0
-        private set
-
-    /** Shade closed: cancel a running capture, keep the last picture (the next open swaps in the new one). */
-    fun closed() { generation++; old = null }
-
+    /** Shade closed: drop the picture so the next open never shows a stale one. */
     fun drop() { generation++; tile = null; sheet = null; old = null; shaders.clear() }
 
     private fun redraw(v: View) {
@@ -175,9 +147,6 @@ object ShadeGlass {
 
     private val images = ArrayDeque<Pair<Image, ImageReader>>()
 
-    /** Creating a renderer is expensive: one is kept (worker thread only). */
-    private val renderer by lazy { HardwareRenderer() }
-
     private fun blur(src: Bitmap, radius: Float): Bitmap {
         val reader = ImageReader.newInstance(src.width, src.height, PixelFormat.RGBA_8888, 1,
             HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)
@@ -186,18 +155,19 @@ object ShadeGlass {
         node.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP))
         node.beginRecording().drawBitmap(src, 0f, 0f, null)
         node.endRecording()
-        val r = renderer
+        val r = HardwareRenderer()
+        try {
             r.setSurface(reader.surface)
             r.setContentRoot(node)
             r.createRenderRequest().setWaitForPresent(true).syncAndDraw()
-            val image = reader.acquireNextImage()!!
+            val image = reader.acquireLatestImage()!!
             val buffer = image.hardwareBuffer!!
             val out = Bitmap.wrapHardwareBuffer(buffer, ColorSpace.get(ColorSpace.Named.SRGB))!!
             buffer.close()
             images.addLast(image to reader)
             while (images.size > 6) images.removeFirst().let { it.first.close(); it.second.close() }
-        node.discardDisplayList()
-        return out
+            return out
+        } finally { r.destroy() }
     }
 
     // ---- draw ----
@@ -259,7 +229,7 @@ object ShadeGlass {
     private fun source(bmp: Bitmap): BitmapShader? {
         val v = host ?: return null
         val at = hosts.getOrPut(v) { IntArray(2) }
-        place(v, at)
+        v.getLocationOnScreen(at)
         val m = v.resources.displayMetrics
         if ((bmp.width > bmp.height) == (m.widthPixels > m.heightPixels)) {
             matrix.setScale(1f / SCALE, 1f / SCALE)
@@ -299,7 +269,6 @@ object ShadeGlass {
     fun backdrop(c: Canvas, path: Path): Boolean {
         val bmp = sheet ?: return false
         if (!c.isHardwareAccelerated) return false
-        live = host
         val t = ((SystemClock.uptimeMillis() - fadeStart) / FADE_MS).coerceIn(0f, 1f)
         val prev = old?.takeIf { t < 1f }
         if (prev != null) {

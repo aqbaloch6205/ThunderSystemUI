@@ -314,3 +314,7 @@ Control centre scrolls as one page (header moves with the tiles), soft fade at t
 ## v140
 
 Single shade in two stages: opens with one row of five tiles (eight in landscape) above the notifications, a second swipe down grows it into the three paged rows, a swipe up on the tiles folds it. Not compiled locally.
+
+## v141 (app only, versionCode 146)
+
+The notification card shows the real stock notification list (`hook/ShadeNotifs.kt`): swipe, expand and reply stay stock, "Clear all" in the card header. `thunder_skin_notif` = 0 turns it off. No smali change. Restart SystemUI after installing. Not compiled locally.
