@@ -89,7 +89,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v142"
+    private const val BUILD = "v143"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -3870,19 +3870,45 @@ object ThunderSkin {
                 val l = r.left - here[0]
                 val t = r.top - here[1]
                 val p = places[i]
-                if (p.left != l || p.top != t || p.right != l + r.width() || p.bottom != t + r.height()) {
-                    p.set(l, t, l + r.width(), t + r.height())
+                // v143: a gap between cards; a collapsed group keeps room under its card for the two cards behind it
+                val stacked = ShadeNotifs.stacks[i] && r.height() > 60f * d
+                val tall = maxOf(1f, r.height() - (if (stacked) 18f else 5f) * d)
+                if (p.left != l || p.top != t || p.right != l + r.width() || p.bottom != t + tall) {
+                    p.set(l, t, l + r.width(), t + tall)
                     plates[i].layout(p.left, p.top, p.right, p.bottom)
                 }
                 val a = (ShadeNotifs.alphas[i] * 255).toInt()
-                val layer = if (a < 255) c.saveLayerAlpha(p.left, p.top, p.right, p.bottom, a) else c.save()
+                val layer = if (a < 255) c.saveLayerAlpha(p.left, p.top, p.right, p.bottom + 14f * d, a) else c.save()
                 plates[i].draw(c)
                 // the stock texts follow the system theme: a light plate in the light theme keeps them readable
                 tint.color = if (night) 0x33101420 else 0xA6FFFFFF.toInt()
                 c.drawRoundRect(p, 26f * d, 26f * d, tint)
+                if (stacked) drawStack(c, p, night)
                 c.restoreToCount(layer)
             }
             c.restoreToCount(save)
+        }
+
+        private val behind = RectF()
+        private val cutout = Path()
+
+        /** Two narrower card edges peeking out under [p]. Only the part below the card above is painted. */
+        private fun drawStack(c: Canvas, p: RectF, night: Boolean) {
+            val r = 26f * d
+            for (k in 1..2) {
+                val save = c.save()
+                // clip away the card in front (and the first edge for the second one)
+                val inFront = (k - 1) * 6f * d
+                val side = (k - 1) * 16f * d
+                cutout.reset()
+                behind.set(p.left + side, p.top, p.right - side, p.bottom + inFront)
+                cutout.addRoundRect(behind, r, r, Path.Direction.CW)
+                c.clipOutPath(cutout)
+                behind.set(p.left + k * 16f * d, p.bottom - 2f * r, p.right - k * 16f * d, p.bottom + k * 6f * d)
+                tint.color = if (night) (if (k == 1) 0x52FFFFFF else 0x2EFFFFFF) else (if (k == 1) 0x80FFFFFF.toInt() else 0x4DFFFFFF)
+                c.drawRoundRect(behind, r, r, tint)
+                c.restoreToCount(save)
+            }
         }
     }
 
@@ -4631,6 +4657,9 @@ object ThunderSkin {
                 path.addRoundRect(rect, floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r), Path.Direction.CW)
                 ShadeGlass.host = this
                 if (ShadeGlass.backdrop(c, path)) bg.color = if (ShadeGlass.enabled) 0x2612161F else pal.sheet
+                c.drawPath(path, bg)
+                // v143: over a white app the blur turns the sheet almost white and the white texts vanish: a fixed dim keeps them readable
+                bg.color = 0x47000000
                 c.drawPath(path, bg)
                 line.shader = LinearGradient(0f, height - r, 0f, height.toFloat(), pal.strokeB, pal.strokeA, Shader.TileMode.CLAMP)
                 rect.set(d / 2 - gapL, -r, width + gapR - d / 2, height - d / 2)

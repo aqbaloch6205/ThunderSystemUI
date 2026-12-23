@@ -322,3 +322,7 @@ The notification card shows the real stock notification list (`hook/ShadeNotifs.
 ## v142 (app only, versionCode 147)
 
 ColorOS style notifications: no outer card while there are notifications, one glass plate per row (the stock row background is hidden, not replaced), header with round History and Clear all buttons, stock footer hidden. No smali change. Not compiled locally.
+
+## v143 (app only, versionCode 148)
+
+Card plates take the stock background's real height (the fields, `getActualHeight` does not exist in this ROM, so v142 used the expanded height). Gap between cards, collapsed groups drawn as a stack, white section titles, darker sheet so it stays readable over white apps. No smali change. Not compiled locally.

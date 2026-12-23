@@ -6,6 +6,8 @@ import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
+import android.content.res.ColorStateList
 import java.lang.ref.WeakReference
 
 /**
@@ -30,6 +32,10 @@ internal object ShadeNotifs {
     /** v142: the visible rows in screen pixels and their alpha; the card draws one glass plate under each. */
     val plates = ArrayList<RectF>()
     val alphas = ArrayList<Float>()
+    /** v143: true = a collapsed group, the card draws it as a stack. */
+    val stacks = ArrayList<Boolean>()
+    /** Section titles ("Silent") turned white by us, with their stock colour. */
+    private val titles = ArrayList<Pair<WeakReference<TextView>, ColorStateList>>()
     /** Changes whenever a plate moves, so the card knows when to redraw. */
     var stamp = 0
         private set
@@ -91,41 +97,57 @@ internal object ShadeNotifs {
                 c.translationX = 100000f
                 continue
             }
+            if (name.endsWith("SectionHeaderView")) { whiten(c, 0); continue }
             if (c.visibility != View.VISIBLE || !name.endsWith("ExpandableNotificationRow")) continue
-            val bg = background(c) ?: continue
+            val bg = field(c, "mBackgroundNormal") as? View ?: continue
             if (bg.transitionAlpha != 0f) { bg.transitionAlpha = 0f; bare.add(WeakReference(bg)) }
-            val height = int(c, "getActualHeight", c.height) - int(c, "getClipBottomAmount", 0)
-            val cut = int(c, "getClipTopAmount", 0)
-            if (height - cut <= 0 || c.alpha <= 0.01f) continue
+            // the same numbers the stock background draws with (NotificationBackgroundView.onDraw); view.height is the expanded size
+            val height = (field(bg, "mActualHeight") as? Int)?.takeIf { it >= 0 } ?: bg.height
+            val cut = maxOf((field(bg, "mClipTopAmount") as? Int) ?: 0, (field(bg, "mTopOverlap") as? Int) ?: 0)
+            val under = maxOf((field(bg, "mClipBottomAmount") as? Int) ?: 0, (field(bg, "mBottomOverlap") as? Int) ?: 0)
+            if (height - under - cut <= 0 || c.alpha <= 0.01f) continue
             bg.getLocationOnScreen(at)
-            if (n == plates.size) { plates.add(RectF()); alphas.add(0f) }
-            plates[n].set(at[0].toFloat(), (at[1] + cut).toFloat(), (at[0] + bg.width).toFloat(), (at[1] + height).toFloat())
+            if (n == plates.size) { plates.add(RectF()); alphas.add(0f); stacks.add(false) }
+            plates[n].set(at[0].toFloat(), (at[1] + cut).toFloat(), (at[0] + bg.width).toFloat(), (at[1] + height - under).toFloat())
             alphas[n] = (c.alpha * list.transitionAlpha).coerceIn(0f, 1f)
-            h = 31 * (31 * h + plates[n].hashCode()) + alphas[n].hashCode()
+            stacks[n] = collapsedGroup(c)
+            h = 31 * (31 * (31 * h + plates[n].hashCode()) + alphas[n].hashCode()) + stacks[n].hashCode()
             n++
         }
-        while (plates.size > n) { plates.removeAt(plates.size - 1); alphas.removeAt(alphas.size - 1) }
+        while (plates.size > n) { plates.removeAt(plates.size - 1); alphas.removeAt(alphas.size - 1); stacks.removeAt(stacks.size - 1) }
         h = 31 * h + area.hashCode()
         if (h != sum) { sum = h; stamp++ }
     }
 
-    private fun background(row: View): View? = try {
-        var cls: Class<*>? = row.javaClass
-        var out: View? = null
-        while (cls != null && out == null) {
-            out = try { cls.getDeclaredField("mBackgroundNormal").apply { isAccessible = true }.get(row) as? View } catch (_: NoSuchFieldException) { null }
-            cls = cls.superclass
+    /** A field of [o] or of one of its parent classes, null = not there. */
+    private fun field(o: Any, name: String): Any? {
+        var cls: Class<*>? = o.javaClass
+        while (cls != null) {
+            try { return cls.getDeclaredField(name).apply { isAccessible = true }.get(o) } catch (_: NoSuchFieldException) { cls = cls.superclass } catch (_: Throwable) { return null }
         }
-        out
-    } catch (_: Throwable) { null }
+        return null
+    }
 
-    private fun int(v: View, method: String, other: Int) = try { v.javaClass.getMethod(method).invoke(v) as Int } catch (_: Throwable) { other }
+    private fun collapsedGroup(row: View): Boolean = try {
+        val kids = row.javaClass.getMethod("getAttachedChildren").invoke(row) as? List<*>
+        !kids.isNullOrEmpty() && field(row, "mChildrenExpanded") != true
+    } catch (_: Throwable) { false }
+
+    private fun whiten(v: View, depth: Int) {
+        if (v is TextView) {
+            if (titles.none { it.first.get() === v }) titles.add(Pair(WeakReference(v), v.textColors))
+            if (v.currentTextColor != -1) v.setTextColor(-1)
+        } else if (v is ViewGroup && depth < 4) for (i in 0 until v.childCount) whiten(v.getChildAt(i), depth + 1)
+    }
 
     private fun undress() {
         for (r in bare) r.get()?.transitionAlpha = 1f
         bare.clear()
         for ((r, x) in footers) r.get()?.translationX = x
         footers.clear()
+        for ((r, color) in titles) r.get()?.setTextColor(color)
+        titles.clear()
+        stacks.clear()
         plates.clear()
         alphas.clear()
         sum = 0
