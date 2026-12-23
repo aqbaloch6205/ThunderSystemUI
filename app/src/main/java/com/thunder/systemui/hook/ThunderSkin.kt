@@ -89,7 +89,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v143"
+    private const val BUILD = "v144"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -304,6 +304,7 @@ object ThunderSkin {
     fun route(root: View, e: MotionEvent): Int {
         val s = skin
         val a = e.actionMasked
+        if (s != null && lastOn) try { s.watch(e) } catch (t: Throwable) { Log.w(TAG, "watch failed", t) }
         if (a == MotionEvent.ACTION_DOWN) { lastDownX = e.rawX; holdUntil = 0L }
         if (a == MotionEvent.ACTION_DOWN) {
             gated = lastOn && s != null && s.visibility == View.VISIBLE && s.isAttachedToWindow
@@ -3781,6 +3782,18 @@ object ThunderSkin {
         private val round = GlassBox(pal, d, 18f)
         private val history = GlassBox(pal, d, 18f)
         private val here = IntArray(2)
+        private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d; color = 0x66FFFFFF }
+        /** v144: false = glass, true = frosted. */
+        private var frost = false
+
+        /** The notification settings, read on every open. */
+        fun reload() {
+            fun flag(key: String, def: Int) = try { Settings.System.getInt(context.contentResolver, key, def) != 0 } catch (_: Throwable) { def != 0 }
+            on = ShadeNotifs.enabled(this)
+            frost = flag("thunder_notif_frost", 0)
+            ShadeNotifs.split = flag("thunder_notif_split", 1)
+            invalidate()
+        }
         private var on = true
         private val before = android.view.ViewTreeObserver.OnPreDrawListener { follow(); true }
 
@@ -3798,7 +3811,7 @@ object ThunderSkin {
 
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
-            on = ShadeNotifs.enabled(this)
+            reload()
             viewTreeObserver.addOnPreDrawListener(before)
         }
 
@@ -3872,17 +3885,18 @@ object ThunderSkin {
                 val p = places[i]
                 // v143: a gap between cards; a collapsed group keeps room under its card for the two cards behind it
                 val stacked = ShadeNotifs.stacks[i] && r.height() > 60f * d
-                val tall = maxOf(1f, r.height() - (if (stacked) 18f else 5f) * d)
+                val tall = maxOf(1f, r.height() - (if (stacked) 20f else 6f) * d)
                 if (p.left != l || p.top != t || p.right != l + r.width() || p.bottom != t + tall) {
                     p.set(l, t, l + r.width(), t + tall)
                     plates[i].layout(p.left, p.top, p.right, p.bottom)
                 }
                 val a = (ShadeNotifs.alphas[i] * 255).toInt()
-                val layer = if (a < 255) c.saveLayerAlpha(p.left, p.top, p.right, p.bottom + 14f * d, a) else c.save()
-                plates[i].draw(c)
+                val layer = if (a < 255) c.saveLayerAlpha(p.left, p.top, p.right, p.bottom + 18f * d, a) else c.save()
+                if (!frost) plates[i].draw(c)
                 // the stock texts follow the system theme: a light plate in the light theme keeps them readable
-                tint.color = if (night) 0x33101420 else 0xA6FFFFFF.toInt()
+                tint.color = if (frost) (if (night) 0xD9262B36.toInt() else 0xEBF2F4F8.toInt()) else (if (night) 0x26101420 else 0x8CFFFFFF.toInt())
                 c.drawRoundRect(p, 26f * d, 26f * d, tint)
+                if (frost) c.drawRoundRect(p, 26f * d, 26f * d, rim)
                 if (stacked) drawStack(c, p, night)
                 c.restoreToCount(layer)
             }
@@ -3892,21 +3906,21 @@ object ThunderSkin {
         private val behind = RectF()
         private val cutout = Path()
 
-        /** Two narrower card edges peeking out under [p]. Only the part below the card above is painted. */
+        /** Two narrower cards peeking out under [p]; only what shows below the card in front is painted. */
         private fun drawStack(c: Canvas, p: RectF, night: Boolean) {
             val r = 26f * d
             for (k in 1..2) {
                 val save = c.save()
-                // clip away the card in front (and the first edge for the second one)
-                val inFront = (k - 1) * 6f * d
-                val side = (k - 1) * 16f * d
-                cutout.reset()
-                behind.set(p.left + side, p.top, p.right - side, p.bottom + inFront)
-                cutout.addRoundRect(behind, r, r, Path.Direction.CW)
-                c.clipOutPath(cutout)
-                behind.set(p.left + k * 16f * d, p.bottom - 2f * r, p.right - k * 16f * d, p.bottom + k * 6f * d)
-                tint.color = if (night) (if (k == 1) 0x52FFFFFF else 0x2EFFFFFF) else (if (k == 1) 0x80FFFFFF.toInt() else 0x4DFFFFFF)
+                for (j in 0 until k) {
+                    cutout.reset()
+                    behind.set(p.left + j * 14f * d, p.top, p.right - j * 14f * d, p.bottom + j * 8f * d)
+                    cutout.addRoundRect(behind, r, r, Path.Direction.CW)
+                    c.clipOutPath(cutout)
+                }
+                behind.set(p.left + k * 14f * d, p.bottom - 2f * r, p.right - k * 14f * d, p.bottom + k * 8f * d)
+                tint.color = if (night) (if (k == 1) 0x4DFFFFFF else 0x2EFFFFFF) else (if (k == 1) 0xA6FFFFFF.toInt() else 0x66FFFFFF)
                 c.drawRoundRect(behind, r, r, tint)
+                c.drawRoundRect(behind, r, r, rim)
                 c.restoreToCount(save)
             }
         }
@@ -4814,6 +4828,8 @@ object ThunderSkin {
          */
         fun setSide(side: Int) {
             curSide = side
+            focus = false
+            notif.reload()
             openAnim?.cancel(); setStage(0f)
             QsCfg.read(context)
             seenCfg = QsCfg.stamp
@@ -4834,7 +4850,7 @@ object ThunderSkin {
             // v75q: every plate style (Vivo, Round, iOS ...) gives the vivo control centre layout: big clock header, glass cards, brightness +
             // volume card. It is for the single shade, the quick settings side of the split shade and the editor ("Customise"). Thunder = the old box look.
             val styled = QsCfg.plate() && !notifOnly && !qsOnly
-            qs.visibility = if (notifOnly) View.GONE else View.VISIBLE
+            qs.visibility = if (notifOnly || (focus && !big)) View.GONE else View.VISIBLE
             notif.visibility = if (big) View.GONE else View.VISIBLE
             sliderCard.visibility = if (editing || qsOnly) View.GONE else View.VISIBLE
             volume.visibility = if (!notifOnly && !editing) View.VISIBLE else View.GONE
@@ -4875,6 +4891,40 @@ object ThunderSkin {
             }
             header.canEdit = !notifOnly
             header.editing = editing
+        }
+
+        /** v144: the notifications own the page (tiles and sliders folded away). */
+        private var focus = false
+        private var downY = 0f
+        private var downTop = false
+        private var tracking = false
+
+        /** Watches (never takes) a gesture on the notification rows: up = the list gets the whole page, down at its start = back. */
+        fun watch(e: MotionEvent) {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    tracking = single && !editing && ShadeNotifs.hits(e.rawX, e.rawY)
+                    downY = e.rawY
+                    downTop = ShadeNotifs.atTop
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!tracking) return
+                    tracking = false
+                    val dy = e.rawY - downY
+                    if (!focus && dy < -40f * d && ShadeNotifs.overflow && pageOn()) setFocus(true)
+                    else if (focus && dy > 56f * d && downTop) setFocus(false)
+                }
+            }
+        }
+
+        private fun pageOn() = try { Settings.System.getInt(context.contentResolver, "thunder_notif_page", 1) != 0 } catch (_: Throwable) { true }
+
+        private fun setFocus(value: Boolean) {
+            focus = value
+            android.transition.TransitionManager.beginDelayedTransition(content, android.transition.AutoTransition().setDuration(260L))
+            setStage(0f)
+            applyLayout()
+            requestLayout()
         }
 
         private var panel: View? = null

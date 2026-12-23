@@ -2,6 +2,7 @@ package com.thunder.systemui.hook
 
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.provider.Settings
 import android.util.Log
 import android.view.View
@@ -40,6 +41,16 @@ internal object ShadeNotifs {
     var stamp = 0
         private set
     private var sum = 0
+    private var sum2 = 0
+    private var count = 0
+    private val headers = ArrayList<Pair<WeakReference<View>, Drawable>>()
+    /** v144: an open group = one card per notification (else one card with hairlines). Set by the card from the settings. */
+    var split = true
+    /** v144: the rows do not fit in the card / the list is at its start. */
+    var overflow = false
+        private set
+    var atTop = true
+        private set
     /** Stock row backgrounds hidden by us, and the stock footer moved away. */
     private val bare = ArrayList<WeakReference<View>>()
     private val footers = ArrayList<Pair<WeakReference<View>, Float>>()
@@ -65,6 +76,7 @@ internal object ShadeNotifs {
             top = Float.NaN
         }
         if (scroll == 0 || top.isNaN()) top = rows + scroll
+        atTop = scroll <= 0
 
         card.getLocationOnScreen(at)
         val cardX = at[0]
@@ -87,8 +99,9 @@ internal object ShadeNotifs {
 
     /** v142: our glass instead of the stock row background; the stock footer (Clear all, history, settings) is replaced by the card header. */
     private fun dress(list: ViewGroup) {
-        var n = 0
-        var h = 17
+        count = 0
+        sum2 = 17
+        var over = false
         for (i in 0 until list.childCount) {
             val c = list.getChildAt(i)
             val name = c.javaClass.name
@@ -99,24 +112,101 @@ internal object ShadeNotifs {
             }
             if (name.endsWith("SectionHeaderView")) { whiten(c, 0); continue }
             if (c.visibility != View.VISIBLE || !name.endsWith("ExpandableNotificationRow")) continue
-            val bg = field(c, "mBackgroundNormal") as? View ?: continue
-            if (bg.transitionAlpha != 0f) { bg.transitionAlpha = 0f; bare.add(WeakReference(bg)) }
-            // the same numbers the stock background draws with (NotificationBackgroundView.onDraw); view.height is the expanded size
-            val height = (field(bg, "mActualHeight") as? Int)?.takeIf { it >= 0 } ?: bg.height
-            val cut = maxOf((field(bg, "mClipTopAmount") as? Int) ?: 0, (field(bg, "mTopOverlap") as? Int) ?: 0)
-            val under = maxOf((field(bg, "mClipBottomAmount") as? Int) ?: 0, (field(bg, "mBottomOverlap") as? Int) ?: 0)
-            if (height - under - cut <= 0 || c.alpha <= 0.01f) continue
-            bg.getLocationOnScreen(at)
-            if (n == plates.size) { plates.add(RectF()); alphas.add(0f); stacks.add(false) }
-            plates[n].set(at[0].toFloat(), (at[1] + cut).toFloat(), (at[0] + bg.width).toFloat(), (at[1] + height - under).toFloat())
-            alphas[n] = (c.alpha * list.transitionAlpha).coerceIn(0f, 1f)
-            stacks[n] = collapsedGroup(c)
-            h = 31 * (31 * (31 * h + plates[n].hashCode()) + alphas[n].hashCode()) + stacks[n].hashCode()
-            n++
+            val row = strip(c) ?: continue
+            if (row.bottom - row.top <= 0f || c.alpha <= 0.01f) continue
+            if (row.bottom > area.bottom) over = true
+            val alpha = (c.alpha * list.transitionAlpha).coerceIn(0f, 1f)
+            val kids = children(c)
+            if (kids.isEmpty()) { plate(row, alpha, false); continue }
+            val open = expanded(c)
+            unheader(c)
+            // the stock dividers are the hairlines of the combined card; separate cards need none
+            dividers(c, !(open && split))
+            var head = row.bottom
+            val cards = ArrayList<RectF>()
+            for (kid in kids) {
+                val r = strip(kid) ?: continue
+                if (!open || kid.visibility != View.VISIBLE) continue
+                if (r.bottom > row.bottom) r.bottom = row.bottom
+                if (r.bottom - r.top <= 0f) continue
+                head = minOf(head, r.top)
+                cards.add(r)
+            }
+            if (!open) { plate(row, alpha, true); continue }
+            if (!split) { plate(row, alpha, false); continue }
+            if (head - row.top > 0f) plate(RectF(row.left, row.top, row.right, head), alpha, false)
+            for (r in cards) plate(r, alpha, false)
         }
-        while (plates.size > n) { plates.removeAt(plates.size - 1); alphas.removeAt(alphas.size - 1); stacks.removeAt(stacks.size - 1) }
-        h = 31 * h + area.hashCode()
+        while (plates.size > count) { plates.removeAt(plates.size - 1); alphas.removeAt(alphas.size - 1); stacks.removeAt(stacks.size - 1) }
+        overflow = over
+        val h = 31 * sum2 + area.hashCode()
         if (h != sum) { sum = h; stamp++ }
+    }
+
+    private fun plate(r: RectF, alpha: Float, stack: Boolean) {
+        if (count == plates.size) { plates.add(RectF()); alphas.add(0f); stacks.add(false) }
+        plates[count].set(r.left, r.top, r.right, r.bottom)
+        alphas[count] = alpha
+        stacks[count] = stack
+        sum2 = 31 * (31 * (31 * sum2 + plates[count].hashCode()) + alpha.hashCode()) + stack.hashCode()
+        count++
+    }
+
+    /** Hides the stock background of [row] and returns where it would have been drawn (screen pixels). */
+    private fun strip(row: View): RectF? {
+        val bg = field(row, "mBackgroundNormal") as? View ?: return null
+        hide(bg)
+        // the same numbers the stock background draws with (NotificationBackgroundView.onDraw); view.height is the expanded size
+        val actual = field(bg, "mActualHeight") as? Int
+        val height = if (actual != null && actual >= 0) actual else bg.height
+        val cut = maxOf((field(bg, "mClipTopAmount") as? Int) ?: 0, (field(bg, "mTopOverlap") as? Int) ?: 0)
+        val under = maxOf((field(bg, "mClipBottomAmount") as? Int) ?: 0, (field(bg, "mBottomOverlap") as? Int) ?: 0)
+        bg.getLocationOnScreen(at)
+        return RectF(at[0].toFloat(), (at[1] + cut).toFloat(), (at[0] + bg.width).toFloat(), (at[1] + height - under).toFloat())
+    }
+
+    private fun hide(v: View) {
+        if (v.transitionAlpha != 0f) { v.transitionAlpha = 0f; bare.add(WeakReference(v)) }
+    }
+
+    /** The coloured strip behind the header of an open group. */
+    private fun unheader(row: View) {
+        val box = field(row, "mChildrenContainer") ?: return
+        val header = field(box, "mGroupHeader") as? View ?: return
+        val old = field(header, "mBackground") as? Drawable ?: return
+        if (setHeader(header, old, null)) headers.add(Pair(WeakReference(header), old))
+    }
+
+    private fun setHeader(header: View, old: Drawable, value: Drawable?): Boolean = try {
+        header.javaClass.getMethod("setHeaderBackgroundDrawable", Drawable::class.java).invoke(header, value)
+        true
+    } catch (t: Throwable) {
+        false
+    }
+
+    private fun dividers(row: View, shown: Boolean) {
+        val box = field(row, "mChildrenContainer") ?: return
+        val list = field(box, "mDividers") as? List<*> ?: return
+        for (d in list) if (d is View) {
+            if (!shown) hide(d) else if (d.transitionAlpha == 0f) d.transitionAlpha = 1f
+        }
+    }
+
+    private fun children(row: View): List<View> {
+        return try {
+            val kids: Any? = row.javaClass.getMethod("getAttachedChildren").invoke(row)
+            if (kids is List<*>) kids.filterIsInstance<View>() else emptyList()
+        } catch (t: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun expanded(row: View): Boolean {
+        return try {
+            row.javaClass.getMethod("isGroupExpanded").invoke(row) == true
+        } catch (t: Throwable) {
+            field(row, "mChildrenExpanded") == true
+        }
     }
 
     /** A field of [o] or of one of its parent classes, null = not there. */
@@ -126,16 +216,6 @@ internal object ShadeNotifs {
             try { return cls.getDeclaredField(name).apply { isAccessible = true }.get(o) } catch (_: NoSuchFieldException) { cls = cls.superclass } catch (_: Throwable) { return null }
         }
         return null
-    }
-
-    private fun collapsedGroup(row: View): Boolean {
-        return try {
-            val kids: Any? = row.javaClass.getMethod("getAttachedChildren").invoke(row)
-            val count = if (kids is List<*>) kids.size else 0
-            count > 0 && field(row, "mChildrenExpanded") != true
-        } catch (_: Throwable) {
-            false
-        }
     }
 
     private fun whiten(v: View, depth: Int) {
@@ -148,6 +228,9 @@ internal object ShadeNotifs {
     private fun undress() {
         for (r in bare) r.get()?.transitionAlpha = 1f
         bare.clear()
+        for ((v, old) in headers) v.get()?.let { setHeader(it, old, old) }
+        headers.clear()
+        overflow = false
         for ((r, x) in footers) r.get()?.translationX = x
         footers.clear()
         for ((r, color) in titles) r.get()?.setTextColor(color)

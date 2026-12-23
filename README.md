@@ -326,3 +326,7 @@ ColorOS style notifications: no outer card while there are notifications, one gl
 ## v143 (app only, versionCode 148)
 
 Card plates take the stock background's real height (the fields, `getActualHeight` does not exist in this ROM, so v142 used the expanded height). Gap between cards, collapsed groups drawn as a stack, white section titles, darker sheet so it stays readable over white apps. No smali change. Not compiled locally.
+
+## v144 (app only, versionCode 149)
+
+Open group: separate glass cards (`thunder_notif_split`, default 1) or one card with hairlines; stock child and header colours hidden. Frosted / glass switch (`thunder_notif_frost`, default 0). Clearer stack. Full page notifications (`thunder_notif_page`, default 1). Switches on the Quick settings page. No smali change. Not compiled with the Android SDK locally.
