@@ -163,12 +163,9 @@ internal object NotifPaint {
         val want = if (on) 0 else Color.BLACK
         if (row.outlineSpotShadowColor != want) { row.outlineSpotShadowColor = want; row.outlineAmbientShadowColor = want }
         val blur = field(bg, "mBackgroundBlurDrawable")
-        if (blur is Drawable) {
-            // v153: its blur region is square-cornered; alpha 0 removes it, 255 gives it back
-            val alpha = if (on) 0 else 255
-            if (on || hidden.containsKey(bg)) blur.alpha = alpha
-            if (on) hidden[bg] = true else hidden.remove(bg)
-        }
+        // v154: destroy the stock blur (its bottom corners stay square), create it again when the card is off
+        if (on && blur != null) { if (setBlur(bg, false)) hidden[bg] = true }
+        else if (!on && hidden.remove(bg) != null) setBlur(bg, true)
         if (!on) return
         if (logged.put(row, true) == null) {
             val out = StringBuilder("row ${row.width}x${row.height} z=${row.z} blur=${blur != null}")
@@ -176,6 +173,12 @@ internal object NotifPaint {
             Log.d("ThunderNotif", out.toString())
         }
     }
+
+    private fun setBlur(bg: View, value: Boolean) = try {
+        bg.javaClass.getMethod("setBlurBackgroundEnabled", Boolean::class.javaPrimitiveType).invoke(bg, value)
+        bg.invalidate()
+        true
+    } catch (t: Throwable) { Log.w("ThunderNotif", "blur switch failed", t); false }
 
     private fun dump(v: View, out: StringBuilder, depth: Int) {
         v.background?.let { out.append(" | ${v.javaClass.simpleName} ${v.width}x${v.height} ${it.javaClass.simpleName}") }
