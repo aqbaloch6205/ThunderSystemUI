@@ -56,8 +56,11 @@ object ShadeGlass {
     val ready get() = enabled && tile != null
     val hasPicture get() = sheet != null
 
+    /** The open motion is running: views only move, their pictures are not recorded again. */
+    var frozen = false
+
     private val follow = ViewTreeObserver.OnPreDrawListener {
-        for ((v, at) in hosts) {
+        if (!frozen && enabled) for ((v, at) in hosts) {
             if (!v.isAttachedToWindow) continue
             v.getLocationOnScreen(tmp)
             if (tmp[0] != at[0] || tmp[1] != at[1]) { at[0] = tmp[0]; at[1] = tmp[1]; v.invalidate() }
@@ -67,6 +70,8 @@ object ShadeGlass {
 
     /** Call when the shade starts to open. */
     fun grab(skin: View) {
+        // v119: with the switch off nothing is captured or blurred (it ran on every open and cost frames)
+        if (!enabled) { drop(); return }
         if (watched !== skin) { skin.viewTreeObserver.addOnPreDrawListener(follow); watched = skin }
         attempt(skin, ++generation, 0)
     }

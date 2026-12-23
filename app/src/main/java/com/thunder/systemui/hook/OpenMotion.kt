@@ -26,6 +26,9 @@ class OpenMotion(private val density: Float, private val screenWidth: () -> Floa
     private var now = 0L
 
     var running = false
+        private set(v) { field = v; ShadeGlass.frozen = v }
+    /** Goes up with every new run: recorded pictures of an older run are stale. */
+    var run = 0
         private set
 
     private val frame = object : Choreographer.FrameCallback {
@@ -48,6 +51,7 @@ class OpenMotion(private val density: Float, private val screenWidth: () -> Floa
         target = f.coerceIn(0f, 1f)
         if (running || abs(value - target) <= 0.001f) return
         running = true
+        run++
         lastNanos = 0L
         settledAt = 0L
         count = 0

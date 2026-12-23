@@ -26,6 +26,7 @@ import com.thunder.systemui.SignalArt
 import com.thunder.systemui.StatusKeys
 import android.database.ContentObserver
 import android.graphics.Canvas
+import android.graphics.RenderNode
 import android.graphics.BitmapShader
 import android.graphics.Matrix
 import android.graphics.PorterDuff
@@ -89,7 +90,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v117"
+    private const val BUILD = "v119"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -2082,23 +2083,40 @@ object ThunderSkin {
         var originX = 0f
         var originY = 0f
 
-        /** Draws what rests at [r] (grid coordinates, shown shifted by [sx] / [sy]) where the open motion has it right now. */
-        private inline fun moved(c: Canvas, r: RectF, sx: Float, sy: Float, draw: () -> Unit) {
+        private val nodes = HashMap<String, RenderNode>()
+        private var nodeRun = -1
+
+        /** Draws what rests at [r] (grid coordinates, shown shifted by [sx] / [sy]) where the open motion has it right now.
+         *  While it runs each picture is recorded once; a frame only moves it: no redraw, no offscreen layer. */
+        private inline fun moved(c: Canvas, key: String, r: RectF, sx: Float, sy: Float, draw: (Canvas) -> Unit) {
             val m = motion
-            if (m == null || editing) { draw(); return }
+            if (m == null || editing || !c.isHardwareAccelerated) { draw(c); return }
             val cx = originX + r.centerX() - sx
             val cy = originY + r.centerY() - sy
             val p = m.progress(cx, cy)
-            if (p == 1f) { draw(); return }
-            val a = (255 * m.alpha(p)).toInt()
-            if (a == 0) return
-            val n = c.save()
-            c.translate(m.offsetX(cx, cy, p), m.offsetY(cy, p))
-            c.scale(m.scale(p), m.scale(p), r.centerX(), r.centerY())
-            // room for the tile's glow and name
-            if (a < 255) c.saveLayerAlpha(r.left - 16f * d, r.top - 16f * d, r.right + 16f * d, r.bottom + 32f * d, a)
-            draw()
-            c.restoreToCount(n)
+            if (!m.running && p == 1f) { draw(c); return }
+            if (nodeRun != m.run) { nodes.clear(); nodeRun = m.run }
+            val node = nodes.getOrPut(key) { RenderNode(key).apply { clipToBounds = false; setHasOverlappingRendering(false) } }
+            val left = r.left.toInt()
+            val top = r.top.toInt()
+            val w = r.width().toInt() + 1
+            val h = r.height().toInt() + 1
+            val fresh = !node.hasDisplayList() || node.width != w || node.height != h
+            node.setPosition(left, top, left + w, top + h)
+            if (fresh) {
+                val rc = node.beginRecording()
+                rc.translate(-left.toFloat(), -top.toFloat())
+                draw(rc)
+                node.endRecording()
+            }
+            node.pivotX = r.centerX() - left
+            node.pivotY = r.centerY() - top
+            node.translationX = m.offsetX(cx, cy, p)
+            node.translationY = m.offsetY(cy, p)
+            node.scaleX = m.scale(p)
+            node.scaleY = node.scaleX
+            node.alpha = m.alpha(p)
+            c.drawRenderNode(node)
         }
         var onScrolled: ((Float) -> Unit)? = null
         private val edgeFade = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
@@ -2591,7 +2609,7 @@ object ThunderSkin {
         private fun drawPaged(c: Canvas) {
             for (i in head.indices) drawTile(c, headRects[i], 2, 1, st(head[i].spec), false, false, head[i] === pressed)
             if (placed.isEmpty()) return
-            moved(c, cardR, 0f, 0f) { cardBox.draw(c) }
+            moved(c, "#card", cardR, 0f, 0f) { cv -> cardBox.draw(cv) }
             c.save()
             // flying tiles start outside the card: no clip until they have landed
             if (motion?.let { !it.running && it.progress(0f, 0f) == 1f } != false) c.clipRect(cardR)
@@ -3320,11 +3338,11 @@ object ThunderSkin {
                 sc *= 0.84f + 0.16f * (1f + t * t * (2.4f * t + 1.4f))
                 moving = true
             }
-            moved(c, r, if (plated) pageX * inPager else 0f, if (plated) 0f else scroll) {
-                c.save()
-                c.scale(sc, sc, r.centerX(), r.centerY())
-                drawTileNow(c, r, w, h, ts, selected, ghost, isPressed)
-                c.restore()
+            moved(c, key, r, if (plated) pageX * inPager else 0f, if (plated) 0f else scroll) { cv ->
+                cv.save()
+                cv.scale(sc, sc, r.centerX(), r.centerY())
+                drawTileNow(cv, r, w, h, ts, selected, ghost, isPressed)
+                cv.restore()
             }
             if (moving) postInvalidateOnAnimation()
         }
@@ -4520,11 +4538,14 @@ object ThunderSkin {
             private val rect = RectF()
             override fun onDraw(c: Canvas) {
                 if (fade >= 255) { drawSheet(c); return }
-                val r = 34f * d
-                val n = c.saveLayerAlpha(-width.toFloat(), -r, 2f * width, height.toFloat(), fade)
-                drawSheet(c)
-                c.restoreToCount(n)
+                if (!c.isHardwareAccelerated) { drawSheet(c); return }
+                faded.setPosition(0, 0, width, height)
+                drawSheet(faded.beginRecording())
+                faded.endRecording()
+                faded.alpha = fade / 255f
+                c.drawRenderNode(faded)
             }
+            private val faded = RenderNode("sheet").apply { clipToBounds = false; setHasOverlappingRendering(false) }
             private fun drawSheet(c: Canvas) {
                 ShadeGlass.host = this
                 val r = 34f * d
@@ -4686,6 +4707,7 @@ object ThunderSkin {
             content.addView(qs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
             parts.add(notif)
             content.addView(notif, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = (16 * d).toInt() })
+            for (v in listOf<View>(statusRow, header, qs, sliderCard, notif)) v.forceHasOverlappingRendering(false)
             setExpansion(0f)
         }
 
