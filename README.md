@@ -333,3 +333,9 @@ Open group: separate glass cards (`thunder_notif_split`, default 1) or one card 
 
 ## v152 (app only, versionCode 152)
 Notification rows no longer clipped at the sides, shelf uses the glass card, no stack cards on the lock screen, empty state is text only, bottom edge fade, rows rise on open, content fades on expand. Row shadow / blur fill turned off (square corners, not confirmed on device; `adb logcat -s ThunderNotif`). Not compiled locally.
+
+## v158 (app only, versionCode 158)
+Notification list: a spring brings it back under the header after a pull down (it could stay low before), rubber band while the finger is down, fling 0.6 of stock (was 0.35).
+Quick settings grid (split side): new fling with spring bounce at both ends, progressive rubber band.
+Single shade: stage runs on a velocity spring; pulling down on the rows at the top of the list opens quick settings with the finger, a swipe up folds them, the next swipe up gives the list the page.
+Restart SystemUI after installing. Not compiled or tested on a device.

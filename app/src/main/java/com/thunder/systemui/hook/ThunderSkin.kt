@@ -89,7 +89,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v144"
+    private const val BUILD = "v158"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -2235,22 +2235,38 @@ object ThunderSkin {
         }
 
         // ---- scrolling: fling, rubber band, spring back ----
-        private val scroller = android.widget.OverScroller(ctx)
         private var tracker: android.view.VelocityTracker? = null
         private fun maxScroll() = maxOf(0f, contentH - height)
+        // v158: our own physics: the fling slows down smoothly, past an end a spring takes over with the speed it arrived with
+        private var flinging = false
+        private var speed = 0f
+        private var flingAt = 0L
         private val flinger = object : Runnable {
             override fun run() {
-                if (!scroller.computeScrollOffset()) return
-                scroll = scroller.currY.toFloat()
+                if (!flinging) return
+                val now = System.nanoTime()
+                var left = if (flingAt == 0L) 1f / 120f else ((now - flingAt) / 1e9f).coerceIn(0f, 0.032f)
+                flingAt = now
+                val max = maxScroll()
+                while (left > 0f) {
+                    val h = minOf(left, 0.004f)
+                    val past = if (scroll < 0f) scroll else if (scroll > max) scroll - max else 0f
+                    speed += if (past != 0f) (-320f * past - 33f * speed) * h else -2.2f * speed * h
+                    scroll += speed * h
+                    left -= h
+                }
+                val inside = scroll > -0.5f && scroll < max + 0.5f
+                if (inside && Math.abs(speed) < 14f * d) { flinging = false; scroll = scroll.coerceIn(0f, max) }
                 invalidate()
-                postOnAnimation(this)
+                if (flinging) postOnAnimation(this)
             }
         }
-        private fun stopFling() { removeCallbacks(flinger); scroller.forceFinished(true) }
+        private fun stopFling() { removeCallbacks(flinger); flinging = false }
         private fun release(vy: Float) {
-            val max = maxScroll().toInt()
-            if (scroll < 0f || scroll > max) scroller.springBack(0, scroll.toInt(), 0, 0, 0, max)
-            else scroller.fling(0, scroll.toInt(), 0, -vy.toInt(), 0, 0, 0, max, 0, (36f * d).toInt())
+            removeCallbacks(flinger)
+            speed = -vy
+            flingAt = 0L
+            flinging = true
             postOnAnimation(flinger)
         }
 
@@ -2459,7 +2475,7 @@ object ThunderSkin {
             val old = contentH
             contentH = h
             if (kotlin.math.abs(old - h) > 1f) requestLayout()
-            if (mode != 2 && scroller.isFinished) clampScroll()
+            if (mode != 2 && !flinging) clampScroll()
         }
 
         private fun clampScroll() { scroll = scroll.coerceIn(0f, maxOf(0f, contentH - height)) }
@@ -3443,7 +3459,7 @@ object ThunderSkin {
                     if (compact && open > 0f && open < 1f) return false
                     downX = e.x; downY = e.y; lastY = e.y; lastX = e.x; changed = false
                     anim?.cancel()
-                    val caught = !scroller.isFinished
+                    val caught = flinging
                     stopFling()
                     tracker?.recycle()
                     tracker = android.view.VelocityTracker.obtain().also { it.addMovement(e) }
@@ -3482,7 +3498,12 @@ object ThunderSkin {
                             else if ((contentH > height + 1f && !plated) || editing) { mode = 2; parent?.requestDisallowInterceptTouchEvent(true) } else mode = 0
                             invalidate()
                         }
-                        2 -> { scroll -= if (scroll < 0f || scroll > maxScroll()) dy * 0.4f else dy; invalidate() }
+                        2 -> {
+                            // the further past an end, the harder the pull
+                            val past = if (scroll < 0f) -scroll else maxOf(0f, scroll - maxScroll())
+                            scroll -= if (past > 0f) dy * 0.55f * (1f - past / maxOf(1f, height * 0.5f)).coerceIn(0.1f, 1f) else dy
+                            invalidate()
+                        }
                         3 -> { dragX = e.x; dragY = e.y; reorder(); invalidate() }
                         4 -> { resize(e.x, e.y); invalidate() }
                     }
@@ -4635,7 +4656,7 @@ object ThunderSkin {
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         startX = e.x; startY = e.y; startOpen = grid.open; pulling = false
-                        openAnim?.cancel()
+                        stopStage()
                         onQs = e.y >= qs.top && e.y <= qs.bottom
                         vt?.recycle(); vt = android.view.VelocityTracker.obtain()
                         vt?.addMovement(e)
@@ -4662,7 +4683,7 @@ object ThunderSkin {
                         if (pulling || (grid.open > 0f && grid.open < 1f)) {
                             vt?.addMovement(e); vt?.computeCurrentVelocity(1000)
                             val v = vt?.yVelocity ?: 0f
-                            settle(if (v > 300f * d) 1f else if (v < -300f * d) 0f else if (grid.open > 0.45f) 1f else 0f)
+                            settle(stageTarget(startOpen, v), v)
                         }
                         vt?.recycle(); vt = null
                         if (pulling) { pulling = false; return true }
@@ -4763,7 +4784,7 @@ object ThunderSkin {
             curSide = side
             focus = false
             notif.reload()
-            openAnim?.cancel(); setStage(0f)
+            stopStage(); setStage(0f)
             QsCfg.read(context)
             seenCfg = QsCfg.stamp
             applyLayout()
@@ -4833,7 +4854,15 @@ object ThunderSkin {
         private var downTop = false
         private var tracking = false
 
-        /** Watches (never takes) a gesture on the notification rows: up = the list gets the whole page, down at its start = back. */
+        private var rowsFrom = 0f
+        private var rowsStage = false
+        private var rowsAnchor = 0f
+        private var rowsTracker: android.view.VelocityTracker? = null
+
+        /**
+         * Watches (never takes) a gesture on the notification rows. v158, like ColorOS: down at the list's start pulls the quick
+         * settings open with the finger, up folds them first, the next up gives the list the whole page, down brings it back.
+         */
         fun watch(e: MotionEvent) {
             ShadeNotifs.touch(e.actionMasked)
             when (e.actionMasked) {
@@ -4842,14 +4871,42 @@ object ThunderSkin {
                     tracking = single && !editing && ShadeNotifs.hits(e.rawX, e.rawY)
                     downY = e.rawY
                     downTop = ShadeNotifs.atTop
+                    rowsStage = false
+                    rowsFrom = grid.open
+                    rowsTracker?.recycle(); rowsTracker = null
+                    if (tracking) {
+                        stopStage()
+                        rowsTracker = android.view.VelocityTracker.obtain().also { it.addMovement(e) }
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!tracking) return
+                    rowsTracker?.addMovement(e)
+                    val dy = e.rawY - downY
+                    if (!rowsStage && !focus && grid.compact && Math.abs(dy) > ViewConfiguration.get(context).scaledTouchSlop &&
+                        Math.abs(dy) > Math.abs(e.rawX - downX) * 1.3f &&
+                        ((dy > 0f && downTop && rowsFrom < 1f) || (dy < 0f && rowsFrom > 0f))) {
+                        rowsStage = true
+                        rowsAnchor = e.rawY
+                        ShadeNotifs.pinned = true
+                    }
+                    if (rowsStage) setStage(rowsFrom + (e.rawY - rowsAnchor) / maxOf(120f * d, grid.travel))
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (!tracking) return
                     tracking = false
+                    rowsTracker?.addMovement(e); rowsTracker?.computeCurrentVelocity(1000)
+                    val vy = rowsTracker?.yVelocity ?: 0f
+                    rowsTracker?.recycle(); rowsTracker = null
+                    if (rowsStage) { rowsStage = false; settle(stageTarget(rowsFrom, vy), vy); ShadeNotifs.pinned = true; return }
+                    if (e.actionMasked == MotionEvent.ACTION_CANCEL) return
                     val dy = e.rawY - downY
-                    val up = dy < -28f * d && -dy > kotlin.math.abs(e.rawX - downX)
+                    val vertical = Math.abs(dy) > Math.abs(e.rawX - downX)
+                    // a short quick flick counts as much as a longer drag
+                    val up = vertical && (dy < -28f * d || (dy < -12f * d && vy < -600f * d))
+                    val down = vertical && (dy > 56f * d || (dy > 16f * d && vy > 600f * d))
                     if (!focus && up && ShadeNotifs.live && pageOn()) setFocus(true)
-                    else if (focus && dy > 56f * d && downTop) setFocus(false)
+                    else if (focus && down && downTop) setFocus(false)
                 }
             }
         }
@@ -4954,7 +5011,7 @@ object ThunderSkin {
             if (changedView !== this) return
             try {
                 val on = visibility == View.VISIBLE
-                if (!on) { dropPanel(); openAnim?.cancel(); setStage(0f) }
+                if (!on) { dropPanel(); stopStage(); setStage(0f) }
                 Live.setShown(on)
                 grid.setActive(on)
                 if (!on && editing) { editing = false; grid.setEditing(false); applyLayout() }
@@ -4988,21 +5045,52 @@ object ThunderSkin {
 
         private fun smooth(x: Float): Float { val t = x.coerceIn(0f, 1f); return t * t * (3f - 2f * t) }
 
-        private var openAnim: android.animation.ValueAnimator? = null
+        // v158: the stage runs on a spring that starts with the finger's speed and can be caught at any time
+        private var stageOn = false
+        private var stageTo = 0f
+        private var stageValue = 0f
+        private var stageSpeed = 0f
+        private var stageAt = 0L
+        private val stageFrame = object : Runnable {
+            override fun run() {
+                if (!stageOn) return
+                val now = System.nanoTime()
+                var left = if (stageAt == 0L) 1f / 120f else ((now - stageAt) / 1e9f).coerceIn(0f, 0.032f)
+                stageAt = now
+                while (left > 0f) {
+                    val h = minOf(left, 0.004f)
+                    stageSpeed += (-380f * (stageValue - stageTo) - 37f * stageSpeed) * h
+                    stageValue += stageSpeed * h
+                    left -= h
+                }
+                if (Math.abs(stageValue - stageTo) < 0.002f && Math.abs(stageSpeed) < 0.05f) { stageOn = false; stageValue = stageTo; ShadeNotifs.pinned = false }
+                setStage(stageValue)
+                if (stageOn) postOnAnimation(this)
+            }
+        }
+        private fun stopStage() { removeCallbacks(stageFrame); stageOn = false; ShadeNotifs.pinned = false }
         private val land get() = resources.displayMetrics.let { it.widthPixels > it.heightPixels }
         private fun setStage(v: Float) {
             grid.setOpen(v)
             // landscape has no height for both the full rows and the sliders
             if (land && grid.compact) sliderCard.visibility = if (grid.open > 0.5f) View.GONE else View.VISIBLE
         }
-        private fun settle(to: Float) {
-            openAnim?.cancel()
-            openAnim = android.animation.ValueAnimator.ofFloat(grid.open, to).apply {
-                duration = 220L
-                interpolator = android.view.animation.DecelerateInterpolator(2.2f)
-                addUpdateListener { setStage(it.animatedValue as Float) }
-                start()
-            }
+        /** [vy] = finger speed in px per second, down is positive. */
+        private fun settle(to: Float, vy: Float = 0f) {
+            stopStage()
+            stageTo = to
+            stageValue = grid.open
+            stageSpeed = (vy / maxOf(120f * d, grid.travel)).coerceIn(-12f, 12f)
+            stageAt = 0L
+            stageOn = true
+            postOnAnimation(stageFrame)
+        }
+        /** A flick decides by its direction, a slow drag by where it would coast to (a third of the way is enough). */
+        private fun stageTarget(from: Float, vy: Float): Float {
+            if (vy > 450f * d) return 1f
+            if (vy < -450f * d) return 0f
+            val at = grid.open + vy * 0.15f / maxOf(120f * d, grid.travel)
+            return if (from < 0.5f) (if (at > 0.35f) 1f else 0f) else (if (at < 0.65f) 0f else 1f)
         }
 
         /** How far the header has scrolled up with the tiles. */

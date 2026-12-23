@@ -23,13 +23,25 @@ import java.lang.ref.WeakReference
 internal object ShadeNotifs {
     private const val TAG = "ThunderSkin"
     const val KEY = "thunder_skin_notif"
+    private const val PULL = 0.75f
+    private const val STIFFNESS = 320f
+    private val DAMPING = 2f * 0.78f * kotlin.math.sqrt(STIFFNESS)
 
     private var found: WeakReference<ViewGroup>? = null
     private var held: ViewGroup? = null
     private var oldY = 0f
     private var oldClip: Rect? = null
-    /** Where the first row sits inside the list when it is not scrolled. Only measured at scroll 0. */
-    private var top = Float.NaN
+    /** v158: where stock has the first row at scroll 0 (updated every frame at the top of the list). */
+    private var home = Float.NaN
+    /** v158: how far we show the rows away from their rest place; a spring always brings it back to 0. */
+    private var offset = 0f
+    private var velocity = 0f
+    /** The unresisted pull behind [offset] while the finger is down. */
+    private var raw = 0f
+    private var frameAt = 0L
+    private var reach = 600f
+    /** v158: the finger is dragging the quick settings stage: the rows stick to the card. */
+    var pinned = false
     private val area = Rect()
     private val at = IntArray(2)
 
@@ -43,14 +55,39 @@ internal object ShadeNotifs {
     private val footers = ArrayList<Pair<WeakReference<View>, Float>>()
     private var touching = false
     private var touched = false
-    private var calm = 0
-    private var last = 0f
     private var faded = -1
 
-    /** The finger on the shade: while it (or the list) moves, the anchor is left alone. */
+    /** The finger on the shade: it pulls the rows with resistance, letting go hands them to the spring. */
     fun touch(action: Int) {
-        if (action == MotionEvent.ACTION_DOWN) { touching = true; touched = true; calm = 0 }
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) { touching = false; calm = 0 }
+        if (action == MotionEvent.ACTION_DOWN) {
+            touching = true; touched = true; pinned = false
+            velocity = 0f; raw = unrubber(offset) // catching a running spring does not jump
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            touching = false; raw = 0f; frameAt = 0L
+            held?.postInvalidateOnAnimation()
+        }
+    }
+
+    private fun rubber(x: Float): Float { val a = kotlin.math.abs(x) * PULL; return Math.copySign(reach * a / (reach + a), x) }
+
+    private fun unrubber(o: Float): Float {
+        val a = kotlin.math.abs(o).coerceAtMost(reach * 0.9f)
+        return Math.copySign(reach * a / ((reach - a) * PULL), o)
+    }
+
+    /** One frame of the spring back to rest. */
+    private fun settle() {
+        val now = System.nanoTime()
+        var left = if (frameAt == 0L) 1f / 120f else ((now - frameAt) / 1e9f).coerceIn(0f, 0.032f)
+        frameAt = now
+        while (left > 0f) {
+            val h = kotlin.math.min(left, 0.004f)
+            velocity += (-STIFFNESS * offset - DAMPING * velocity) * h
+            offset += velocity * h
+            left -= h
+        }
+        if (kotlin.math.abs(offset) < 0.5f && kotlin.math.abs(velocity) < 12f) { offset = 0f; velocity = 0f; frameAt = 0L }
     }
 
     /** True while stock rows are shown in the card. */
@@ -71,14 +108,23 @@ internal object ShadeNotifs {
             held = list
             oldY = list.translationY
             oldClip = list.clipBounds
-            top = Float.NaN
+            home = Float.NaN
+            offset = 0f; velocity = 0f; raw = 0f; frameAt = 0L
         }
-        // v151: the anchor follows the rows only while the shade opens or after they rest; following them while they
-        // overscroll or animate moved the list against the finger (the jitter)
-        val anchor = rows + scroll
-        calm = if (kotlin.math.abs(anchor - last) < 0.5f) calm + 1 else 0
-        last = anchor
-        if (top.isNaN() || (scroll == 0 && !touching && (!touched || calm > 8))) top = anchor
+        // v158: at the top of the list every move stock makes on its own (overscroll, the hidden quick settings pushing the
+        // rows down, a removed first row) is taken out of the list position and goes into our spring instead. So the list
+        // always comes back to start right under the header. Scrolled, the anchor is held.
+        if (scroll <= 0 || home.isNaN()) {
+            val anchor = rows + scroll
+            val moved = if (home.isNaN()) 0f else anchor - home
+            home = anchor
+            if (!touched || pinned) { offset = 0f; velocity = 0f; raw = 0f }
+            else if (moved != 0f) {
+                if (touching) { raw += moved; offset = rubber(raw) } else offset += moved
+            }
+        }
+        reach = 220f * card.resources.displayMetrics.density
+        if (!touching && (offset != 0f || velocity != 0f)) settle()
         atTop = scroll <= 0
 
         card.getLocationOnScreen(at)
@@ -91,7 +137,7 @@ internal object ShadeNotifs {
         val baseX = at[0] - list.translationX
         val baseY = at[1] - list.translationY
         list.translationX = 0f
-        val y = area.top - (baseY + top)
+        val y = area.top - (baseY + home) + offset
         // v152: the rows rise into place while the shade opens
         val rise = (1f - alpha.coerceIn(0f, 1f)) * 28f * card.resources.displayMetrics.density
         if (list.translationY != y + rise) list.translationY = y + rise
@@ -103,17 +149,19 @@ internal object ShadeNotifs {
         slow(list)
         dress(list)
         fade(list, t, area.height(), scroll > 0, false, 12f * card.resources.displayMetrics.density)
+        // keep the frames coming until the spring rests
+        if (!touching && offset != 0f) { list.postInvalidateOnAnimation(); card.postInvalidateOnAnimation() }
     }
 
     private var oldVelocity = 0
 
-    /** v153: a calmer fling. */
+    /** v153: a calmer fling; v158: less damped, so a flick glides further. */
     private fun slow(list: View) {
         if (oldVelocity != 0) return
         try {
             val f = list.javaClass.getDeclaredField("mMaximumVelocity").apply { isAccessible = true }
             oldVelocity = f.getInt(list)
-            f.setInt(list, (oldVelocity * 0.35f).toInt())
+            f.setInt(list, (oldVelocity * 0.6f).toInt())
         } catch (t: Throwable) { Log.w(TAG, "fling speed not changed", t) }
     }
 
@@ -183,6 +231,8 @@ internal object ShadeNotifs {
         faded = -1
         touched = false
         touching = false
+        pinned = false
+        offset = 0f; velocity = 0f; raw = 0f; frameAt = 0L
         // muted again; if the skin is turning off, unmuteStock restores it right after
         list.transitionAlpha = 0f
         list.translationX = 100000f
