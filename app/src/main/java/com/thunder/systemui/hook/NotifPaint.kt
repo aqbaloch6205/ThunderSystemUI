@@ -161,6 +161,18 @@ internal object NotifPaint {
                 if (night) 0x66FFFFFF else 0x99FFFFFF.toInt(), if (night) 0x0DFFFFFF else 0x26FFFFFF, Shader.TileMode.CLAMP)
             c.drawRoundRect(r, radius, radius, rim)
             if (!pinned) ThunderSkin.shine(c, r, radius, d)
+            // v165: the line on the strip that peeks out from behind the card in front
+            tuck?.label?.let {
+                fill.shader = null
+                fill.color = if (night) -1 else 0xFF171B24.toInt()
+                fill.alpha = tuck.ink
+                fill.textSize = 13f * d
+                fill.textAlign = Paint.Align.CENTER
+                val room = r.width() - 40f * d
+                val cutAt = fill.breakText(it, true, room, null)
+                val text = if (cutAt < it.length) it.take((cutAt - 1).coerceAtLeast(0)) + "…" else it
+                c.drawText(text, r.centerX(), r.bottom - 7f * d, fill)
+            }
             c.restore()
         }
 

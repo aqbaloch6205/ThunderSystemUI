@@ -27,7 +27,7 @@ internal object ShadeNotifs {
     const val KEY = "thunder_skin_notif"
     private const val PULL = 0.75f
     /** v164: how much of each card behind shows (dp), and the height a tall card has while it waits in the stack. */
-    private const val PEEK = 10f
+    private const val PEEK = 28f
     private const val FACE = 100f
     private const val NO_IME = -100000
     private const val FADE_TOP = 40f
@@ -294,7 +294,9 @@ internal object ShadeNotifs {
     private val matrix = Matrix()
 
     /** A card we cut or tucked: [bottom] = where it ends, [front] = the card lying over it, both in the row's pixels. */
-    class Tuck(val bottom: Int, val front: RectF?)
+    class Tuck(val bottom: Int, val front: RectF?, val label: String?, val ink: Int)
+    /** v165: rows whose content we faded out while they wait behind another card. */
+    private val blanked = WeakHashMap<View, Float>()
     private val tucks = WeakHashMap<View, Tuck>()
     fun tuck(row: View): Tuck? = tucks[row]
 
@@ -323,27 +325,33 @@ internal object ShadeNotifs {
             if (c.visibility != View.VISIBLE || c.width <= 0 || c.height <= 0) continue
             items.add(c)
         }
-        items.sortBy { natural(it) }
+        // v165: child order is the shown order. Stock's y is useless past the card's end (it piles those rows up on one
+        // spot), so only the first row's y is taken from stock and every next row is placed under the one before
         val line = areaH - (2f * PEEK + 4f) * d
         var above = 0f
         var index = 0
         var taken = 0f
-        var title = false
-        var end = Float.NaN        // stock's bottom of the row before
+        var next = Float.NaN       // where the next row starts
         var depth = 0f
         var frontBottom = 0f       // the shown bottom and size of the row before
         var frontScale = 1f
+        // the rows that end up in the last strip, for its "n more, from ..." line
+        var rest = 0
+        val from = LinkedHashSet<String>()
+        var third: Pair<View, Tuck>? = null
         for (c in items) {
-            if (!c.javaClass.name.endsWith("ExpandableNotificationRow")) { title = true; continue }
+            if (!c.javaClass.name.endsWith("ExpandableNotificationRow")) {
+                // the space of a section title is closed, so silent cards follow the others like any card
+                if (!next.isNaN()) taken += c.height + 2f * d
+                continue
+            }
             if (pinned(c)) { still(c); continue }
+            noCut(c)
             val h = (actualHeight(c) ?: c.height).toFloat()
             val y = natural(c)
-            // the space of a section title is closed, so silent cards follow the others like any card
-            if (title && !end.isNaN()) taken += maxOf(0f, y - end - 2f * d)
-            title = false
-            end = y + h
-            val target = y - taken
-            if (taken > 0f) { lifted[c] = floatArrayOf(target, y); if (c.translationY != target) c.translationY = target }
+            val target = if (next.isNaN()) y else next
+            next = target + h + 2f * d
+            if (kotlin.math.abs(target - y) > 0.5f) { lifted[c] = floatArrayOf(target, y); if (c.translationY != target) c.translationY = target }
             else lifted.remove(c)?.let { if (c.translationY == it[0]) c.translationY = it[1] }
 
             val top = shift + target
@@ -360,10 +368,19 @@ internal object ShadeNotifs {
 
             val seen = ((top + h) / short.coerceAtLeast(1f)).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
             val swipe = (kotlin.math.abs(swiped(c)) / c.width).coerceIn(0f, 1f)
-            val scale = (0.9f + 0.1f * seen) * (1f - 0.06f * deep) * (1f - 0.04f * swipe)
+            val scale = (0.9f + 0.1f * seen) * (1f - 0.08f * deep) * (1f - 0.04f * swipe)
             val rise = (1f - open) * kotlin.math.min(index, 6) * 16f * d
             val alpha = (0.15f + 0.85f * seen) * (1f - 0.45f * swipe) * (3f - depth).coerceIn(0f, 1f)
             index++
+            if (depth > 1.5f) { rest += count(c); appName(c)?.let { from.add(it) } }
+            // only the card's plate shows behind another card, never its icon or text
+            blank(c, (1f - depth * 2f).coerceIn(0f, 1f))
+            if (depth > 0f && c.visibility != View.VISIBLE && depth < 3f) c.visibility = View.VISIBLE
+            val text = if (depth > 0.5f && depth <= 1.5f) count(c).let { n ->
+                val what = if (n == 1) "1 notification" else "$n notifications"
+                appName(c)?.let { "$what, from $it" } ?: what
+            } else null
+            val ink = (((depth - 0.5f) * 2f).coerceIn(0f, 1f) * 255).toInt()
 
             val pivot = if (-top > top + bottom - areaH) h else bottom
             val shownBottom = top + bottom - up
@@ -385,11 +402,8 @@ internal object ShadeNotifs {
             if (cutting) {
                 val want = Rect(-c.width, clipTop, c.width * 2, bottom.toInt().coerceAtLeast(clipTop))
                 if (c.clipBounds != want) c.clipBounds = want
-                val old = tucks[c]
-                if (old == null || old.bottom != bottom.toInt() || old.front != front) {
-                    tucks[c] = Tuck(bottom.toInt(), front)
-                    c.invalidate()
-                }
+                if (depth > 1.5f && third == null) third = c to Tuck(bottom.toInt(), front, null, 0)
+                else keep(c, bottom.toInt(), front, text, ink)
             } else unclip(c)
 
             val now = intArrayOf((scale * 1000).toInt(), (rise - up).toInt(), (alpha * 255).toInt(), pivot.toInt(), c.width)
@@ -401,8 +415,48 @@ internal object ShadeNotifs {
             c.transitionAlpha = now[2] / 255f
         }
         overTop = above
+        // one line for the last strip and everything hidden under it
+        third?.let { (row, t) ->
+            val names = from.take(3).joinToString(", ")
+            keep(row, t.bottom, t.front, if (names.isEmpty()) "$rest more" else "$rest more, from $names", 255)
+        }
         if (kotlin.math.abs(closed - taken) > 1f) { closed = taken; list.postInvalidateOnAnimation() }
     }
+
+    private fun keep(c: View, bottom: Int, front: RectF?, label: String?, ink: Int) {
+        val old = tucks[c]
+        if (old != null && old.bottom == bottom && old.front == front && old.label == label && old.ink == ink) return
+        tucks[c] = Tuck(bottom, front, label, ink)
+        c.invalidate()
+    }
+
+    /** Stock cuts rows it thinks overlap; we place them ourselves, so nothing overlaps. */
+    private fun noCut(c: View) {
+        for ((field, setter) in arrayOf("mClipTopAmount" to "setClipTopAmount", "mClipBottomAmount" to "setClipBottomAmount")) try {
+            var cls: Class<*>? = c.javaClass
+            while (cls != null && cls.declaredFields.none { it.name == field }) cls = cls.superclass
+            val f = cls?.getDeclaredField(field)?.apply { isAccessible = true } ?: continue
+            if (f.getInt(c) != 0) c.javaClass.getMethod(setter, Int::class.javaPrimitiveType).invoke(c, 0)
+        } catch (_: Throwable) {}
+    }
+
+    /** [k] = how much of the row's content shows. The stock background view stays as [NotifPaint] left it. */
+    private fun blank(c: View, k: Float) {
+        if (c !is ViewGroup || (k == 1f && blanked.remove(c) == null)) return
+        if (k < 1f) blanked[c] = k
+        for (i in 0 until c.childCount) {
+            val kid = c.getChildAt(i)
+            if (!kid.javaClass.name.endsWith("NotificationBackgroundView") && kid.transitionAlpha != k) kid.transitionAlpha = k
+        }
+    }
+
+    private fun count(row: View): Int = try {
+        (row.javaClass.getMethod("getAttachedChildren").invoke(row) as? List<*>)?.size?.takeIf { it > 0 } ?: 1
+    } catch (_: Throwable) { 1 }
+
+    private fun appName(row: View): String? = try {
+        (row.javaClass.getDeclaredField("mAppName").apply { isAccessible = true }.get(row) as? String)?.takeIf { it.isNotBlank() }
+    } catch (_: Throwable) { null }
 
     /** Gives a row back to stock's own clipping. */
     private fun unclip(c: View) {
@@ -413,6 +467,7 @@ internal object ShadeNotifs {
     }
 
     private fun still(c: View) {
+        blank(c, 1f)
         unclip(c)
         lifted.remove(c)?.let { if (c.translationY == it[0]) c.translationY = it[1] }
         if (moved.remove(c) == null) return
@@ -463,7 +518,7 @@ internal object ShadeNotifs {
         held = null
         undress()
         restore(list)
-        for (c in (moved.keys + lifted.keys + tucks.keys).toList()) still(c)
+        for (c in (moved.keys + lifted.keys + tucks.keys + blanked.keys).toList()) still(c)
         closed = 0f
         try {
             val ime = list.javaClass.getDeclaredField("mImeInset").apply { isAccessible = true }
