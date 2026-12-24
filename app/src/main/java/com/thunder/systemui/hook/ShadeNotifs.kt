@@ -311,106 +311,101 @@ internal object ShadeNotifs {
     }
 
     /**
-     * v164: all cards form one list and, past the card's end, one stack of real rows. The card that reaches the end waits there
-     * while the one above slides off it; the next two show as edges behind it, each a bit smaller. Stacking only uses the
-     * animation matrix, the clip and the transition alpha, so stock's touch areas stay where stock has them.
+     * v166: the ColorOS rule. Cards follow each other at full size. The first one that does not fit above [line] slips
+     * behind the last full card and shows as a strip UNDER it, the next one as a smaller strip under that, the rest are
+     * hidden. A strip is always placed from the card in front of it, so it can never lie on top of a card. A tall card
+     * (open group, long text) is not stacked while enough of it shows: it is cut at [line] and scrolls.
      * [shift] = y of the list's origin inside the area.
      */
     private fun motion(list: ViewGroup, shift: Float, areaH: Float, open: Float, d: Float) {
-        val items = ArrayList<View>()
+        val rows = ArrayList<View>()
+        var next = Float.NaN       // where the next row starts, in the list
+        var title = 0f
+        var taken = 0f
+        val places = ArrayList<Float>()
+        val heights = ArrayList<Float>()
         for (i in 0 until list.childCount) {
             val c = list.getChildAt(i)
             val name = c.javaClass.name
-            if (!name.endsWith("ExpandableNotificationRow") && !name.endsWith("SectionHeaderView")) continue
-            if (c.visibility != View.VISIBLE || c.width <= 0 || c.height <= 0) continue
-            items.add(c)
+            if (c.visibility == View.GONE || c.width <= 0) continue
+            // the space of a section title is closed, so silent cards follow the others like any card
+            if (name.endsWith("SectionHeaderView")) { title = c.height + 2f * d; continue }
+            if (!name.endsWith("ExpandableNotificationRow")) continue
+            if (pinned(c)) { still(c); continue }
+            val h = fullHeight(c)
+            if (h <= 0) continue
+            noCut(c)
+            // only the first row's place comes from stock (it carries the scroll), every other row follows from it
+            val y = natural(c)
+            val target = if (next.isNaN()) y else next
+            if (!next.isNaN()) taken += title
+            title = 0f
+            next = target + h + 2f * d
+            if (kotlin.math.abs(target - y) > 0.5f) { lifted[c] = floatArrayOf(target, y); c.translationY = target }
+            else lifted.remove(c)?.let { if (c.translationY == it[0]) c.translationY = it[1] }
+            rows.add(c); places.add(target); heights.add(h.toFloat())
         }
-        // v165: child order is the shown order. Stock's y is useless past the card's end (it piles those rows up on one
-        // spot), so only the first row's y is taken from stock and every next row is placed under the one before
+
         val line = areaH - (2f * PEEK + 4f) * d
         var above = 0f
-        var index = 0
-        var taken = 0f
-        var next = Float.NaN       // where the next row starts
         var depth = 0f
-        var frontBottom = 0f       // the shown bottom and size of the row before
+        var frontBottom = 0f       // shown bottom and scale of the card in front
         var frontScale = 1f
-        // the rows that end up in the last strip, for its "n more, from ..." line
         var rest = 0
         val from = LinkedHashSet<String>()
         var third: Pair<View, Tuck>? = null
-        for (c in items) {
-            if (!c.javaClass.name.endsWith("ExpandableNotificationRow")) {
-                // the space of a section title is closed, so silent cards follow the others like any card
-                if (!next.isNaN()) taken += c.height + 2f * d
-                continue
-            }
-            if (pinned(c)) { still(c); continue }
-            noCut(c)
-            val h = (actualHeight(c) ?: c.height).toFloat()
-            val y = natural(c)
-            val target = if (next.isNaN()) y else next
-            next = target + h + 2f * d
-            if (kotlin.math.abs(target - y) > 0.5f) { lifted[c] = floatArrayOf(target, y); if (c.translationY != target) c.translationY = target }
-            else lifted.remove(c)?.let { if (c.translationY == it[0]) c.translationY = it[1] }
-
-            val top = shift + target
+        for ((index, c) in rows.withIndex()) {
+            val h = heights[index]
+            val top = shift + places[index]
             val short = kotlin.math.min(h, FACE * d)
-            depth += ((top + short - line) / (short + 2f * d)).coerceIn(0f, 1f)
-            val deep = depth.coerceAtMost(2f)
-            var bottom = h          // where the card ends, in its own pixels
-            var up = 0f             // how far it is moved up on screen
-            if (depth > 0f) {
-                bottom = short
-                up = top + short - (line + PEEK * d * deep)
-            } else if (top + h > line) bottom = line - top
             above = maxOf(above, -top)
+            // a tall card with enough room above the line is only cut there
+            val tall = h > short && line - top >= short
+            val part = if (index == 0 || tall) 0f else ((top + short - line) / (24f * d)).coerceIn(0f, 1f)
+            depth = if (part > 0f) depth + part else 0f
+            val deep = depth.coerceAtMost(2f)
 
-            val seen = ((top + h) / short.coerceAtLeast(1f)).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+            val natural = if (tall) kotlin.math.min(top + h, line) else top + h
+            val bottom = if (part > 0f) short else natural - top           // in the card's own pixels
+            val shownBottom = if (part > 0f) natural + (frontBottom + PEEK * d - natural) * part else natural
+            val gone = ((top + h) / short.coerceAtLeast(1f)).coerceIn(0f, 1f)
             val swipe = (kotlin.math.abs(swiped(c)) / c.width).coerceIn(0f, 1f)
-            val scale = (0.9f + 0.1f * seen) * (1f - 0.08f * deep) * (1f - 0.04f * swipe)
+            val scale = (0.92f + 0.08f * gone) * (1f - 0.09f * deep) * (1f - 0.04f * swipe)
             val rise = (1f - open) * kotlin.math.min(index, 6) * 16f * d
-            val alpha = (0.15f + 0.85f * seen) * (1f - 0.45f * swipe) * (3f - depth).coerceIn(0f, 1f)
-            index++
-            if (depth > 1.5f) { rest += count(c); appName(c)?.let { from.add(it) } }
-            // only the card's plate shows behind another card, never its icon or text
-            blank(c, (1f - depth * 2f).coerceIn(0f, 1f))
-            if (depth > 0f && c.visibility != View.VISIBLE && depth < 3f) c.visibility = View.VISIBLE
-            val text = if (depth > 0.5f && depth <= 1.5f) count(c).let { n ->
-                val what = if (n == 1) "1 notification" else "$n notifications"
-                appName(c)?.let { "$what, from $it" } ?: what
-            } else null
-            val ink = (((depth - 0.5f) * 2f).coerceIn(0f, 1f) * 255).toInt()
+            val alpha = gone * (1f - 0.45f * swipe) * (3f - depth).coerceIn(0f, 1f)
 
-            val pivot = if (-top > top + bottom - areaH) h else bottom
-            val shownBottom = top + bottom - up
+            if (depth > 1.5f) { rest += count(c); appName(c)?.let { from.add(it) } }
+            // only the plate shows behind another card, never its icon or text
+            blank(c, (1f - part * 2f).coerceIn(0f, 1f) * if (depth > 1f) 0f else 1f)
+            if (alpha > 0f && c.visibility != View.VISIBLE) c.visibility = View.VISIBLE
+
             var front: RectF? = null
             var clipTop = 0
-            if (depth > 0f) {
-                // the card in front, seen from this one
+            if (part > 0f) {
                 val half = c.width / 2f
                 fun lx(x: Float) = half + (x - half) / scale
                 fun ly(v: Float) = bottom + (v - shownBottom) / scale
                 val edge = frontBottom - 3f * d
-                front = RectF(lx(half - half * frontScale), ly(edge - 400f * d), lx(half + half * frontScale), ly(edge))
+                front = RectF(lx(half - half * frontScale), ly(edge - 2000f * d), lx(half + half * frontScale), ly(edge))
                 clipTop = ly(edge - 22f * d).toInt().coerceAtLeast(0)
             }
-            frontBottom = shownBottom
-            frontScale = scale
 
-            val cutting = depth > 0f || bottom < h
-            if (cutting) {
+            if (part > 0f || bottom < h) {
                 val want = Rect(-c.width, clipTop, c.width * 2, bottom.toInt().coerceAtLeast(clipTop))
                 if (c.clipBounds != want) c.clipBounds = want
+                val text = if (depth > 0.5f && depth <= 1.5f) count(c).let { if (it == 1) "1 notification" else "$it notifications" } else null
+                val ink = (((depth - 0.5f) * 2f).coerceIn(0f, 1f) * 255).toInt()
                 if (depth > 1.5f && third == null) third = c to Tuck(bottom.toInt(), front, null, 0)
                 else keep(c, bottom.toInt(), front, text, ink)
             } else unclip(c)
+            if (depth < 2.5f) { frontBottom = shownBottom; frontScale = scale }
 
-            val now = intArrayOf((scale * 1000).toInt(), (rise - up).toInt(), (alpha * 255).toInt(), pivot.toInt(), c.width)
+            val move = shownBottom - (top + bottom) + rise
+            val now = intArrayOf((scale * 1000).toInt(), move.toInt(), (alpha * 255).toInt(), bottom.toInt(), c.width)
             if (moved[c]?.contentEquals(now) == true && c.transitionAlpha == now[2] / 255f) continue
             moved[c] = now
-            matrix.setScale(scale, scale, c.width / 2f, pivot)
-            matrix.postTranslate(0f, rise - up)
+            matrix.setScale(scale, scale, c.width / 2f, bottom)
+            matrix.postTranslate(0f, move)
             c.animationMatrix = matrix
             c.transitionAlpha = now[2] / 255f
         }
@@ -418,9 +413,21 @@ internal object ShadeNotifs {
         // one line for the last strip and everything hidden under it
         third?.let { (row, t) ->
             val names = from.take(3).joinToString(", ")
-            keep(row, t.bottom, t.front, if (names.isEmpty()) "$rest more" else "$rest more, from $names", 255)
+            val text = if (rest == 1) "1 notification" else if (names.isEmpty()) "$rest more" else "$rest more, from $names"
+            keep(row, t.bottom, t.front, text, 255)
         }
         if (kotlin.math.abs(closed - taken) > 1f) { closed = taken; list.postInvalidateOnAnimation() }
+    }
+
+    /** The row's whole height (an open group with all its children); stock shrinks rows past the card's end. */
+    private fun fullHeight(c: View): Int {
+        val now = actualHeight(c) ?: c.height
+        val full = try { c.javaClass.getMethod("getIntrinsicHeight").invoke(c) as Int } catch (_: Throwable) { 0 }
+        if (full <= 0) return now
+        if (full != now) try {
+            c.javaClass.getMethod("setActualHeight", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).invoke(c, full, false)
+        } catch (_: Throwable) { return now }
+        return full
     }
 
     private fun keep(c: View, bottom: Int, front: RectF?, label: String?, ink: Int) {
@@ -556,7 +563,7 @@ internal object ShadeNotifs {
         var best: Float? = null
         for (i in 0 until list.childCount) {
             val c = list.getChildAt(i)
-            if (c.visibility != View.VISIBLE || c.height <= 0) continue
+            if (c.visibility == View.GONE || c.height <= 0) continue
             if (!c.javaClass.name.endsWith("ExpandableNotificationRow")) continue
             val y = natural(c)
             if (best == null || y < best) best = y

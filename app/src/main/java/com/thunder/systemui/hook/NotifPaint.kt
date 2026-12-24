@@ -121,7 +121,7 @@ internal object NotifPaint {
             val tuck = if (growing) null else ShadeNotifs.tuck(row)
             val end = tuck?.bottom ?: minOf(height - under, if (growing) height else row.clipBounds?.bottom ?: height)
             var bottom = end.toFloat()
-            if (!growing && open && l.split) head(row, kids!!)?.let { bottom = minOf(bottom, it.toFloat()) }
+            if (!growing && open && l.split && tuck?.front == null) head(row, kids!!)?.let { bottom = minOf(bottom, it.toFloat()) }
 
             // swipe moves the stock background view: the card goes with it
             val x = (row.width - width) / 2f + bg.translationX
@@ -167,11 +167,11 @@ internal object NotifPaint {
                 fill.color = if (night) -1 else 0xFF171B24.toInt()
                 fill.alpha = tuck.ink
                 fill.textSize = 13f * d
-                fill.textAlign = Paint.Align.CENTER
+                fill.textAlign = Paint.Align.LEFT
                 val room = r.width() - 40f * d
                 val cutAt = fill.breakText(it, true, room, null)
                 val text = if (cutAt < it.length) it.take((cutAt - 1).coerceAtLeast(0)) + "…" else it
-                c.drawText(text, r.centerX(), r.bottom - 7f * d, fill)
+                c.drawText(text, r.left + 20f * d, r.bottom - 9f * d, fill)
             }
             c.restore()
         }
