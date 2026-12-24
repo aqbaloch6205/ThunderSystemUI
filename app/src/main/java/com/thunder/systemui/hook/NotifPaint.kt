@@ -140,9 +140,9 @@ internal object NotifPaint {
             val night = night(row)
             val pinned = call(row, "isPinned") == true
             // a heads-up sits on a bright app: nearly solid. Frosted = dense; default = the panel's clear glass
-            val color = if (pinned) (if (night) 0xF5232428.toInt() else 0xF7F4F5F8.toInt())
-                else if (l.frost) (if (night) 0xE62A2B30.toInt() else 0xE6F4F5F8.toInt())
-                else (if (night) 0x2EFFFFFF else 0x8CFFFFFF.toInt())
+            val color = if (pinned) (if (night) 0xF5232428.toInt() else 0xF5E4E6EC.toInt())
+                else if (l.frost) (if (night) 0xE62A2B30.toInt() else 0xE6D6D9E0.toInt())
+                else (if (night) 0x2EFFFFFF else 0xB3D4D7DF.toInt())
             val clear = !pinned && !l.frost
             val radius = minOf(22f * d, r.height() / 2f)
 
@@ -157,12 +157,12 @@ internal object NotifPaint {
                 c.restore()
             }
             fill.color = color
-            if (clear) { ShadeGlass.host = row; ShadeGlass.light = !night; ShadeGlass.under(c, r, radius, d) }
+            if (clear) { ShadeGlass.host = row; ShadeGlass.light = !night; ShadeGlass.under(c, r, radius, d); ShadeGlass.light = false }
             c.drawRoundRect(r, radius, radius, fill)
             rim.strokeWidth = d
             // the same edge light as the panel's plates: from the top left to the bottom right
             rim.shader = LinearGradient(r.left, r.top, r.right, r.bottom,
-                if (night) 0x66FFFFFF else 0xCCFFFFFF.toInt(), if (night) 0x0DFFFFFF else 0x33FFFFFF, Shader.TileMode.CLAMP)
+                if (night) 0x66FFFFFF else 0x99FFFFFF.toInt(), if (night) 0x0DFFFFFF else 0x26FFFFFF, Shader.TileMode.CLAMP)
             c.drawRoundRect(r, radius, radius, rim)
             if (clear) ThunderSkin.shine(c, r, radius, d)
             c.restore()

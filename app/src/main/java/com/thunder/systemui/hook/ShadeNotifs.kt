@@ -207,9 +207,7 @@ internal object ShadeNotifs {
     private fun whiten(v: View, depth: Int) {
         if (v is TextView) {
             if (titles.none { it.first.get() === v }) titles.add(Pair(WeakReference(v), v.textColors))
-            val night = (v.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
-            val ink = if (night) -1 else 0xFF171B24.toInt()
-            if (v.currentTextColor != ink) v.setTextColor(ink)
+            if (v.currentTextColor != -1) v.setTextColor(-1)
         } else if (v is ViewGroup && depth < 4) for (i in 0 until v.childCount) whiten(v.getChildAt(i), depth + 1)
     }
 

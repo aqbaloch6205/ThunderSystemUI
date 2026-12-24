@@ -341,5 +341,5 @@ Single shade: stage runs on a velocity spring; pulling down on the rows at the t
 Restart SystemUI after installing. Not compiled or tested on a device.
 
 ## v159 (app only, versionCode 159)
-The shade follows the system light / dark theme. Notification cards are the same clear glass as the panel by default ("Frosted notification cards" = dense, off by default).
-The media tile and the expanded slider / media cards stay dark glass with white text in both themes. Restart SystemUI after installing. Not compiled or tested on a device.
+The shade itself keeps its dark glass look in both themes. Notification cards follow the system theme: soft grey-white with dark text on light, unchanged glass on dark.
+Cards are clear glass by default ("Frosted notification cards" = dense, off by default). Restart SystemUI after installing. Not compiled or tested on a device.
