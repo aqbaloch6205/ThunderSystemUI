@@ -10,6 +10,7 @@ import android.graphics.Shader
 import android.provider.Settings
 import android.util.Log
 import android.view.MotionEvent
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -296,6 +297,14 @@ internal object ShadeNotifs {
         drawOn = null
     }
 
+    // v169: our own easing. Stock's height animation is lost because we set the heights ourselves
+    private class Ease(var height: Float, var gap: Float, var at: Long)
+    private val eases = WeakHashMap<View, Ease>()
+    private var before: List<View> = emptyList()
+    private val clipped = WeakHashMap<View, Boolean>()
+    /** When "Clear all" was pressed, 0 = not clearing. */
+    private var clearAt = 0L
+
     private val moved = WeakHashMap<View, Boolean>()
     private val matrix = Matrix()
 
@@ -321,6 +330,17 @@ internal object ShadeNotifs {
         var index = 0
         var above = 0f
         var below = 0f
+        val now = SystemClock.uptimeMillis()
+        var moving = false
+        val rows = ArrayList<View>()
+        // a card that left (swiped or cleared): its space closes slowly over the card after it
+        val here = HashSet<View>()
+        for (i in 0 until list.childCount) list.getChildAt(i).let { if (it.visibility != View.GONE) here.add(it) }
+        var hole = 0f
+        for (old in before) {
+            if (old !in here) hole += eases.remove(old)?.let { it.height + it.gap + 2f * d } ?: 0f
+            else if (hole > 0f) { eases[old]?.let { it.gap += hole }; hole = 0f }
+        }
         for (i in 0 until list.childCount) {
             val c = list.getChildAt(i)
             val name = c.javaClass.name
@@ -329,42 +349,87 @@ internal object ShadeNotifs {
             if (name.endsWith("SectionHeaderView")) { title = c.height + 2f * d; continue }
             if (!name.endsWith("ExpandableNotificationRow")) continue
             if (pinned(c)) { still(c); continue }
-            val h = fullHeight(c)
-            if (h <= 0) continue
+            val full = fullHeight(c)
+            if (full <= 0) continue
             noCut(c)
+            rows.add(c)
+            val ease = eases.getOrPut(c) { Ease(full.toFloat(), 0f, now) }
+            // at most one frame per step, so an animation never starts with a jump
+            val k = 1f - kotlin.math.exp(-(now - ease.at).coerceIn(0L, 17L) / 75f)
+            ease.at = now
+            ease.height += (full - ease.height) * k
+            ease.gap -= ease.gap * k
+            if (kotlin.math.abs(full - ease.height) < 1f) ease.height = full.toFloat() else moving = true
+            if (ease.gap < 1f) ease.gap = 0f else moving = true
+            val h = ease.height.toInt()
+            resize(c, h, full)
             val y = natural(c)
-            val target = if (next.isNaN()) y else next
+            val target = (if (next.isNaN()) y else next) + ease.gap
             if (!next.isNaN()) taken += title
             title = 0f
             next = target + h + 2f * d
             if (kotlin.math.abs(target - y) > 0.5f) { lifted[c] = floatArrayOf(target, y); c.translationY = target }
             else lifted.remove(c)?.let { if (c.translationY == it[0]) c.translationY = it[1] }
             if (c.visibility != View.VISIBLE) c.visibility = View.VISIBLE
-            if (c.transitionAlpha != 1f) c.transitionAlpha = 1f
             above = maxOf(above, -(shift + target))
             below = maxOf(below, shift + target + h - areaH)
             // the rows come up one after another while the shade opens
-            val rise = (1f - open) * kotlin.math.min(index++, 6) * 16f * d
-            if (rise > 0.5f) {
+            val rise = (1f - open) * kotlin.math.min(index, 6) * 16f * d
+            // cards grow into place as they scroll in at the bottom and shrink away at the top
+            val top = shift + target
+            val edge = 90f * d
+            val low = ((areaH - top) / edge).coerceIn(0f, 1f)
+            val high = ((top + h) / kotlin.math.min(h.toFloat(), edge)).coerceIn(0f, 1f)
+            val e = smooth(kotlin.math.min(low, high))
+            var scale = 0.92f + 0.08f * e
+            var alpha = 0.35f + 0.65f * e
+            var side = 0f
+            if (clearAt > 0L && canClear(c)) {
+                val t = smooth(((now - clearAt - kotlin.math.min(index, 8) * 35L) / 240f).coerceIn(0f, 1f))
+                side = t * c.width * 1.1f
+                alpha *= 1f - t
+                scale *= 1f - 0.06f * t
+                moving = true
+            }
+            index++
+            if (c.transitionAlpha != alpha) c.transitionAlpha = alpha
+            if (rise > 0.5f || scale < 0.999f || side > 0f) {
                 moved[c] = true
-                matrix.setTranslate(0f, rise)
+                matrix.setScale(scale, scale, c.width / 2f, if (low < high) 0f else h.toFloat())
+                matrix.postTranslate(side, rise)
                 c.animationMatrix = matrix
             } else if (moved.remove(c) != null) c.animationMatrix = null
         }
+        before = rows
+        if (moving) list.postInvalidateOnAnimation()
         overTop = above
         if (kotlin.math.abs(closed - taken) > 1f) { closed = taken; list.postInvalidateOnAnimation() }
         return below
+    }
+
+    private fun smooth(x: Float) = x * x * (3f - 2f * x)
+
+    private fun canClear(c: View) = try {
+        c.javaClass.getMethod("canViewBeDismissed").invoke(c) as Boolean
+    } catch (_: Throwable) { true }
+
+    /** The card shows [h] pixels of its [full] height while it opens or closes. */
+    private fun resize(c: View, h: Int, full: Int) {
+        if (actualHeight(c) != h) try {
+            c.javaClass.getMethod("setActualHeight", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).invoke(c, h, false)
+            c.invalidate()
+        } catch (_: Throwable) {}
+        if (h != full) {
+            clipped[c] = true
+            c.clipBounds = Rect(-c.width, 0, c.width * 2, h)
+        } else if (clipped.remove(c) != null) c.clipBounds = null
     }
 
     /** The row's whole height (an open group with all its children); stock shrinks rows past the card's end. */
     private fun fullHeight(c: View): Int {
         val now = actualHeight(c) ?: c.height
         val full = try { c.javaClass.getMethod("getIntrinsicHeight").invoke(c) as Int } catch (_: Throwable) { 0 }
-        if (full <= 0) return now
-        if (full != now) try {
-            c.javaClass.getMethod("setActualHeight", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).invoke(c, full, false)
-        } catch (_: Throwable) { return now }
-        return full
+        return if (full > 0) full else now
     }
 
     /** Stock cuts rows it thinks overlap; we place them ourselves, so nothing overlaps. */
@@ -427,6 +492,10 @@ internal object ShadeNotifs {
         val list = held ?: return
         held = null
         again = null
+        eases.clear()
+        before = emptyList()
+        for (c in clipped.keys.toList()) c.clipBounds = null
+        clipped.clear()
         // release can be called while drawing, where a draw listener must not be removed
         list.post { if (held == null) unwatchDraw() }
         undress()
@@ -455,6 +524,15 @@ internal object ShadeNotifs {
     /** The stock "Clear all": every row, the shade closes like stock. */
     fun clearAll() {
         val list = held ?: return
+        if (clearAt > 0L) return
+        clearAt = SystemClock.uptimeMillis()
+        list.postInvalidateOnAnimation()
+        // the cards slide out first, then stock clears them; cards that stay come back
+        list.postDelayed({ clearNow(list) }, 540L)
+        list.postDelayed({ clearAt = 0L; list.postInvalidateOnAnimation() }, 900L)
+    }
+
+    private fun clearNow(list: View) {
         try {
             list.javaClass.getMethod("clearNotifications", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
                 .invoke(list, 0, true, false)
