@@ -354,7 +354,4 @@ Notification list (single and split): soft fade at both edges that grows with th
 Spring rewritten: a pull down at the top of the list is taken away from stock (stock gets CANCEL), the rows follow with a rubber band and spring back only after release; nothing is corrected during a scroll. Edge fade now follows where the cards really are. Action pills no longer cut at the card bottom. Restart SystemUI after installing. Not compiled or tested on a device.
 
 ## v163 (app only, versionCode 163)
-The list starts at its section header, so a lone silent card is no longer cut or faded at rest. Cards pile up as a deck at the bottom (stock shelf hidden), a card in front hides what is behind it. Collapsed groups have a clearer two card stack. Restart SystemUI after installing. Not compiled or tested on a device.
-
-## v164 (app only, versionCode 164)
-Per card render masks removed (they cut cards straight). Deck at both ends: covered plates are clipped along the front card and their content fades. A blank list heals itself and logs "list blank". Stock shelf only shown when no row is visible. Restart SystemUI after installing. Not compiled or tested on a device.
+Notification list: progressive blur inside both edge fades (longer at the top, softer at the bottom), and a two card deck under the list that grows with what is hidden below. Restart SystemUI after installing. Not compiled or tested on a device.

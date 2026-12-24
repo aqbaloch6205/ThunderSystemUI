@@ -6,7 +6,6 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.provider.Settings
@@ -61,7 +60,7 @@ internal object NotifPaint {
     fun stackExtra(container: View): Int {
         roomy = true
         val l = look(container)
-        return if (l.on && !locked(container)) (16f * container.resources.displayMetrics.density).toInt() else 0
+        return if (l.on && !locked(container)) (14f * container.resources.displayMetrics.density).toInt() else 0
     }
 
     /** v152: no stack cards on the lock screen: space is tight there and the extra height squeezed the next row. */
@@ -103,7 +102,6 @@ internal object NotifPaint {
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val r = RectF()
-        private val away = Path()
 
         override fun draw(c: Canvas) {
             val saved = c.saveCount
@@ -133,7 +131,7 @@ internal object NotifPaint {
             var bottom = (height - under).toFloat()
             if (!growing && open && l.split) head(row, kids!!)?.let { bottom = minOf(bottom, it.toFloat()) }
             val stack = !growing && group && !open && roomy && !locked(row)
-            if (stack) bottom -= 16f * d
+            if (stack) bottom -= 14f * d
 
             // swipe moves the stock background view: the card goes with it
             val x = (row.width - width) / 2f + bg.translationX
@@ -150,24 +148,12 @@ internal object NotifPaint {
 
             c.save()
             c.clipRect(r.left - d, cut.toFloat(), r.right + d, (height - under).toFloat())
-            // v164: in a deck the card in front covers part of this one: that part is left out, along the front card's round corners
-            val deck = ShadeNotifs.deck[row]
-            if (deck != null) {
-                val corner = 22f * d
-                if (deck[0] > 0) { away.rewind(); away.addRoundRect(r.left - d, -height.toFloat(), r.right + d, deck[0] + 3f * d, corner, corner, Path.Direction.CW); c.clipOutPath(away) }
-                if (deck[1] > 0) { away.rewind(); away.addRoundRect(r.left - d, height - deck[1] - 3f * d, r.right + d, 2f * height, corner, corner, Path.Direction.CW); c.clipOutPath(away) }
-            }
-            // a collapsed group: two whole cards behind, each narrower and 8 dp lower, only their lower edge shows
             if (stack) for (k in 2 downTo 1) {
                 c.save()
-                c.clipRect(r.left, r.bottom + (k - 1) * 8f * d, r.right, r.bottom + k * 8f * d)
-                val inset = k * 12f * d
-                fill.color = (color and 0x00FFFFFF) or ((Color.alpha(color) * (if (k == 1) 0.8f else 0.55f)).toInt() shl 24)
-                c.drawRoundRect(r.left + inset, r.top, r.right - inset, r.bottom + k * 8f * d, radius, radius, fill)
-                rim.strokeWidth = d
-                rim.shader = null
-                rim.color = if (night) 0x33FFFFFF else 0x66FFFFFF
-                c.drawRoundRect(r.left + inset, r.top, r.right - inset, r.bottom + k * 8f * d, radius, radius, rim)
+                c.clipRect(r.left, r.bottom + (k - 1) * 6f * d, r.right, r.bottom + k * 6f * d)
+                val inset = k * 14f * d
+                fill.color = (color and 0x00FFFFFF) or ((Color.alpha(color) * (if (k == 1) 0.75f else 0.5f)).toInt() shl 24)
+                c.drawRoundRect(r.left + inset, r.top, r.right - inset, r.bottom + k * 6f * d, radius, radius, fill)
                 c.restore()
             }
             fill.color = color
@@ -181,14 +167,7 @@ internal object NotifPaint {
                 fill.color = color
             }
             c.drawRoundRect(r, radius, radius, fill)
-            // a card lying deeper is a little more solid, so the layers can be told apart
-            if (deck != null && deck[2] > 0) {
-                val a = 0x50 * deck[2] / 1000
-                fill.color = (a shl 24) or (if (night) 0x2A2B30 else 0xD4D7DF)
-                c.drawRoundRect(r, radius, radius, fill)
-            }
             rim.strokeWidth = d
-            rim.color = -1
             // the same edge light as the panel's plates: from the top left to the bottom right
             rim.shader = LinearGradient(r.left, r.top, r.right, r.bottom,
                 if (night) 0x66FFFFFF else 0x99FFFFFF.toInt(), if (night) 0x0DFFFFFF else 0x26FFFFFF, Shader.TileMode.CLAMP)
