@@ -1,11 +1,11 @@
 package com.thunder.systemui.hook
 
-import android.app.KeyguardManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.provider.Settings
@@ -43,9 +43,6 @@ internal object NotifPaint {
     private val logged = WeakHashMap<View, Boolean>()
     private val cards = WeakHashMap<View, Card>()
     private val buttons = WeakHashMap<View, Array<Any?>>()
-    /** True once the group height hook ran: only then is there room for the stack cards. */
-    private var roomy = false
-
     private fun flag(v: View, key: String, def: Int) =
         try { Settings.System.getInt(v.context.contentResolver, key, def) != 0 } catch (_: Throwable) { def != 0 }
 
@@ -56,17 +53,8 @@ internal object NotifPaint {
         flag(v, ThunderSkin.KEY, 1) && flag(v, ShadeNotifs.KEY, 1),
         flag(v, "thunder_notif_frost", 0), flag(v, "thunder_notif_split", 1))
 
-    /** Extra height of a collapsed group, where the two cards behind it show. */
-    fun stackExtra(container: View): Int {
-        roomy = true
-        val l = look(container)
-        return if (l.on && !locked(container)) (14f * container.resources.displayMetrics.density).toInt() else 0
-    }
-
-    /** v152: no stack cards on the lock screen: space is tight there and the extra height squeezed the next row. */
-    private fun locked(v: View) = try {
-        v.context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
-    } catch (_: Throwable) { false }
+    /** v164: groups need no extra room any more: the stack is made of real rows ([ShadeNotifs]). */
+    fun stackExtra(@Suppress("UNUSED_PARAMETER") container: View) = 0
 
     /** Hook in the stock background view. true = stock must not draw; the card itself is painted by [Card] on the row. */
     fun draw(bg: View, @Suppress("UNUSED_PARAMETER") c: Canvas): Boolean {
@@ -102,6 +90,7 @@ internal object NotifPaint {
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val r = RectF()
+        private val over = Path()
 
         override fun draw(c: Canvas) {
             val saved = c.saveCount
@@ -128,10 +117,11 @@ internal object NotifPaint {
             val group = !kids.isNullOrEmpty()
             val open = group && call(row, "isGroupExpanded") == true
 
-            var bottom = (height - under).toFloat()
+            // v164: the card ends where the row is really cut, so its corners stay round
+            val tuck = if (growing) null else ShadeNotifs.tuck(row)
+            val end = tuck?.bottom ?: minOf(height - under, if (growing) height else row.clipBounds?.bottom ?: height)
+            var bottom = end.toFloat()
             if (!growing && open && l.split) head(row, kids!!)?.let { bottom = minOf(bottom, it.toFloat()) }
-            val stack = !growing && group && !open && roomy && !locked(row)
-            if (stack) bottom -= 14f * d
 
             // swipe moves the stock background view: the card goes with it
             val x = (row.width - width) / 2f + bg.translationX
@@ -147,14 +137,12 @@ internal object NotifPaint {
             val radius = minOf(22f * d, r.height() / 2f)
 
             c.save()
-            c.clipRect(r.left - d, cut.toFloat(), r.right + d, (height - under).toFloat())
-            if (stack) for (k in 2 downTo 1) {
-                c.save()
-                c.clipRect(r.left, r.bottom + (k - 1) * 6f * d, r.right, r.bottom + k * 6f * d)
-                val inset = k * 14f * d
-                fill.color = (color and 0x00FFFFFF) or ((Color.alpha(color) * (if (k == 1) 0.75f else 0.5f)).toInt() shl 24)
-                c.drawRoundRect(r.left + inset, r.top, r.right - inset, r.bottom + k * 6f * d, radius, radius, fill)
-                c.restore()
+            c.clipRect(r.left - d, cut.toFloat(), r.right + d, end.toFloat())
+            // nothing of this card under the one in front: they are glass, it would show through
+            tuck?.front?.let {
+                over.rewind()
+                over.addRoundRect(it, 22f * d, 22f * d, Path.Direction.CW)
+                c.clipOutPath(over)
             }
             fill.color = color
             if (clear) { ShadeGlass.host = row; ShadeGlass.light = !night; ShadeGlass.under(c, r, radius, d); ShadeGlass.light = false }
@@ -240,7 +228,7 @@ internal object NotifPaint {
             group(box, l.on, l.on && open && l.split)
         }
         val now = "${night(bg)} ${ShadeGlass.stamp} ${ShadeGlass.ready} ${l.on} ${l.frost} ${l.split} $open $head ${call(row, "isPinned")} ${bg.translationX} " +
-            "${int(bg, "mActualHeight")} ${int(bg, "mClipTopAmount")} ${int(bg, "mClipBottomAmount")} ${field(bg, "mExpandAnimationRunning")}"
+            "${int(bg, "mActualHeight")} ${int(bg, "mClipTopAmount")} ${int(bg, "mClipBottomAmount")} ${field(bg, "mExpandAnimationRunning")} ${row.clipBounds?.bottom}"
         if (now != seen) row.invalidate()
         return now
     }
