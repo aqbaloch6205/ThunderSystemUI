@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
@@ -203,7 +204,12 @@ internal object ShadeNotifs {
         dress(list)
         val d = card.resources.displayMetrics.density
         // v161: how strong each edge fade is grows with what is hidden behind it, so it never pops on or off
-        val below = motion(list, baseY + y - area.top, area.height().toFloat(), alpha.coerceIn(0f, 1f), d)
+        val shift = baseY + y - area.top
+        val height = area.height().toFloat()
+        val open = alpha.coerceIn(0f, 1f)
+        val below = motion(list, shift, height, open, d)
+        again = { motion(list, shift, height, open, d) }
+        watchDraw(list)
         // v162: the edge is see-through as soon as a card reaches it (12 dp is enough for the full fade), whatever moved it there
         val above = maxOf(overTop, scroll.toFloat())
         fade(list, t, area.height(), (above / (12f * d)).coerceIn(0f, 1f), (below / (24f * d)).coerceIn(0f, 1f), d)
@@ -267,6 +273,29 @@ internal object ShadeNotifs {
     }
 
     /** What we last put on a row: scale, shift, opacity. */
+    /**
+     * v168: stock writes its own row positions from a pre-draw listener that is added after ours, so it won for single
+     * frames and the rows jumped. The draw listener runs after every pre-draw listener: the rows are placed again there.
+     */
+    private var again: (() -> Unit)? = null
+    private var drawOn: ViewTreeObserver? = null
+    private val drawHook = ViewTreeObserver.OnDrawListener {
+        try { again?.invoke() } catch (t: Throwable) { Log.w(TAG, "rows not placed", t) }
+    }
+
+    private fun watchDraw(list: View) {
+        val now = list.viewTreeObserver
+        if (now === drawOn) return
+        unwatchDraw()
+        now.addOnDrawListener(drawHook)
+        drawOn = now
+    }
+
+    private fun unwatchDraw() {
+        drawOn?.let { if (it.isAlive) it.removeOnDrawListener(drawHook) }
+        drawOn = null
+    }
+
     private val moved = WeakHashMap<View, Boolean>()
     private val matrix = Matrix()
 
@@ -397,6 +426,9 @@ internal object ShadeNotifs {
     fun release() {
         val list = held ?: return
         held = null
+        again = null
+        // release can be called while drawing, where a draw listener must not be removed
+        list.post { if (held == null) unwatchDraw() }
         undress()
         for (c in (moved.keys + lifted.keys).toList()) still(c)
         closed = 0f
