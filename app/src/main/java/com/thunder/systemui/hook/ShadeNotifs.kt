@@ -26,9 +26,6 @@ internal object ShadeNotifs {
     private const val TAG = "ThunderSkin"
     const val KEY = "thunder_skin_notif"
     private const val PULL = 0.75f
-    /** v164: how much of each card behind shows (dp), and the height a tall card has while it waits in the stack. */
-    private const val PEEK = 28f
-    private const val FACE = 100f
     private const val NO_IME = -100000
     private const val FADE_TOP = 40f
     private const val FADE_BOTTOM = 64f
@@ -187,7 +184,7 @@ internal object ShadeNotifs {
         area.set(cardX, cardY + header.toInt(), cardX + card.width, cardY + card.height)
         // v163: stock's stack ends where the card ends, not where the stock shade would end
         val dp = card.resources.displayMetrics.density
-        reachDown(list, (home + area.height() - (2f * PEEK + 4f) * dp + closed).toInt(), dp)
+        reachDown(list, (home + area.height() - 8f * dp + closed).toInt(), dp)
 
         list.getLocationOnScreen(at)
         // position without our own translation
@@ -203,14 +200,13 @@ internal object ShadeNotifs {
         val t = (area.top - (baseY + y)).toInt()
         // v152: only top and bottom are clipped; stock rows are wider than our card, a side clip cut their corners
         list.clipBounds = Rect(left - area.width(), t, left + area.width() * 2, t + area.height())
-        slow(list)
         dress(list)
         val d = card.resources.displayMetrics.density
         // v161: how strong each edge fade is grows with what is hidden behind it, so it never pops on or off
-        motion(list, baseY + y - area.top, area.height().toFloat(), alpha.coerceIn(0f, 1f), d)
+        val below = motion(list, baseY + y - area.top, area.height().toFloat(), alpha.coerceIn(0f, 1f), d)
         // v162: the edge is see-through as soon as a card reaches it (12 dp is enough for the full fade), whatever moved it there
         val above = maxOf(overTop, scroll.toFloat())
-        fade(list, t, area.height(), (above / (12f * d)).coerceIn(0f, 1f), 0f, d)
+        fade(list, t, area.height(), (above / (12f * d)).coerceIn(0f, 1f), (below / (24f * d)).coerceIn(0f, 1f), d)
         // keep the frames coming until the spring rests
         if (waiting || (!pulling && offset != 0f)) { list.postInvalidateOnAnimation(); card.postInvalidateOnAnimation() }
     }
@@ -248,25 +244,6 @@ internal object ShadeNotifs {
 
     private var stuck = false
 
-    private var oldVelocity = 0
-
-    /** v153: a calmer fling; v158: less damped, so a flick glides further. */
-    private fun slow(list: View) {
-        if (oldVelocity != 0) return
-        try {
-            val f = list.javaClass.getDeclaredField("mMaximumVelocity").apply { isAccessible = true }
-            oldVelocity = f.getInt(list)
-            f.setInt(list, (oldVelocity * 0.6f).toInt())
-        } catch (t: Throwable) { Log.w(TAG, "fling speed not changed", t) }
-    }
-
-    private fun restore(list: View) {
-        if (oldVelocity != 0) try {
-            list.javaClass.getDeclaredField("mMaximumVelocity").apply { isAccessible = true }.setInt(list, oldVelocity)
-        } catch (_: Throwable) {}
-        oldVelocity = 0
-    }
-
     /** Rows melt away at the top (scrolled) and at the bottom (more below) instead of being cut. [above] / [below] = 0..1. */
     private fun fade(list: View, t: Int, h: Int, above: Float, below: Float, d: Float) {
         val top = (above * 32f).toInt()
@@ -290,15 +267,8 @@ internal object ShadeNotifs {
     }
 
     /** What we last put on a row: scale, shift, opacity. */
-    private val moved = WeakHashMap<View, IntArray>()
+    private val moved = WeakHashMap<View, Boolean>()
     private val matrix = Matrix()
-
-    /** A card we cut or tucked: [bottom] = where it ends, [front] = the card lying over it, both in the row's pixels. */
-    class Tuck(val bottom: Int, val front: RectF?, val label: String?, val ink: Int)
-    /** v165: rows whose content we faded out while they wait behind another card. */
-    private val blanked = WeakHashMap<View, Float>()
-    private val tucks = WeakHashMap<View, Tuck>()
-    fun tuck(row: View): Tuck? = tucks[row]
 
     /** Rows we moved up over a hidden section title: [0] = what we set, [1] = where stock had it. */
     private val lifted = WeakHashMap<View, FloatArray>()
@@ -311,19 +281,17 @@ internal object ShadeNotifs {
     }
 
     /**
-     * v166: the ColorOS rule. Cards follow each other at full size. The first one that does not fit above [line] slips
-     * behind the last full card and shows as a strip UNDER it, the next one as a smaller strip under that, the rest are
-     * hidden. A strip is always placed from the card in front of it, so it can never lie on top of a card. A tall card
-     * (open group, long text) is not stacked while enough of it shows: it is cut at [line] and scrolls.
-     * [shift] = y of the list's origin inside the area.
+     * v167: a plain list, no stacking. Every row sits under the one before it at full size; only the first row's place
+     * comes from stock (it carries the scroll), because stock piles up the rows past the card's end.
+     * [shift] = y of the list's origin inside the area. Returns how far the rows reach below the card.
      */
-    private fun motion(list: ViewGroup, shift: Float, areaH: Float, open: Float, d: Float) {
-        val rows = ArrayList<View>()
-        var next = Float.NaN       // where the next row starts, in the list
+    private fun motion(list: ViewGroup, shift: Float, areaH: Float, open: Float, d: Float): Float {
+        var next = Float.NaN
         var title = 0f
         var taken = 0f
-        val places = ArrayList<Float>()
-        val heights = ArrayList<Float>()
+        var index = 0
+        var above = 0f
+        var below = 0f
         for (i in 0 until list.childCount) {
             val c = list.getChildAt(i)
             val name = c.javaClass.name
@@ -335,7 +303,6 @@ internal object ShadeNotifs {
             val h = fullHeight(c)
             if (h <= 0) continue
             noCut(c)
-            // only the first row's place comes from stock (it carries the scroll), every other row follows from it
             val y = natural(c)
             val target = if (next.isNaN()) y else next
             if (!next.isNaN()) taken += title
@@ -343,80 +310,21 @@ internal object ShadeNotifs {
             next = target + h + 2f * d
             if (kotlin.math.abs(target - y) > 0.5f) { lifted[c] = floatArrayOf(target, y); c.translationY = target }
             else lifted.remove(c)?.let { if (c.translationY == it[0]) c.translationY = it[1] }
-            rows.add(c); places.add(target); heights.add(h.toFloat())
-        }
-
-        val line = areaH - (2f * PEEK + 4f) * d
-        var above = 0f
-        var depth = 0f
-        var frontBottom = 0f       // shown bottom and scale of the card in front
-        var frontScale = 1f
-        var rest = 0
-        val from = LinkedHashSet<String>()
-        var third: Pair<View, Tuck>? = null
-        for ((index, c) in rows.withIndex()) {
-            val h = heights[index]
-            val top = shift + places[index]
-            val short = kotlin.math.min(h, FACE * d)
-            above = maxOf(above, -top)
-            // a tall card with enough room above the line is only cut there
-            val tall = h > short && line - top >= short
-            val part = if (index == 0 || tall) 0f else ((top + short - line) / (24f * d)).coerceIn(0f, 1f)
-            depth = if (part > 0f) depth + part else 0f
-            val deep = depth.coerceAtMost(2f)
-
-            val natural = if (tall) kotlin.math.min(top + h, line) else top + h
-            val bottom = if (part > 0f) short else natural - top           // in the card's own pixels
-            val shownBottom = if (part > 0f) natural + (frontBottom + PEEK * d - natural) * part else natural
-            val gone = ((top + h) / short.coerceAtLeast(1f)).coerceIn(0f, 1f)
-            val swipe = (kotlin.math.abs(swiped(c)) / c.width).coerceIn(0f, 1f)
-            val scale = (0.92f + 0.08f * gone) * (1f - 0.09f * deep) * (1f - 0.04f * swipe)
-            val rise = (1f - open) * kotlin.math.min(index, 6) * 16f * d
-            val alpha = gone * (1f - 0.45f * swipe) * (3f - depth).coerceIn(0f, 1f)
-
-            if (depth > 1.5f) { rest += count(c); appName(c)?.let { from.add(it) } }
-            // only the plate shows behind another card, never its icon or text
-            blank(c, (1f - part * 2f).coerceIn(0f, 1f) * if (depth > 1f) 0f else 1f)
-            if (alpha > 0f && c.visibility != View.VISIBLE) c.visibility = View.VISIBLE
-
-            var front: RectF? = null
-            var clipTop = 0
-            if (part > 0f) {
-                val half = c.width / 2f
-                fun lx(x: Float) = half + (x - half) / scale
-                fun ly(v: Float) = bottom + (v - shownBottom) / scale
-                val edge = frontBottom - 3f * d
-                front = RectF(lx(half - half * frontScale), ly(edge - 2000f * d), lx(half + half * frontScale), ly(edge))
-                clipTop = ly(edge - 22f * d).toInt().coerceAtLeast(0)
-            }
-
-            if (part > 0f || bottom < h) {
-                val want = Rect(-c.width, clipTop, c.width * 2, bottom.toInt().coerceAtLeast(clipTop))
-                if (c.clipBounds != want) c.clipBounds = want
-                val text = if (depth > 0.5f && depth <= 1.5f) count(c).let { if (it == 1) "1 notification" else "$it notifications" } else null
-                val ink = (((depth - 0.5f) * 2f).coerceIn(0f, 1f) * 255).toInt()
-                if (depth > 1.5f && third == null) third = c to Tuck(bottom.toInt(), front, null, 0)
-                else keep(c, bottom.toInt(), front, text, ink)
-            } else unclip(c)
-            if (depth < 2.5f) { frontBottom = shownBottom; frontScale = scale }
-
-            val move = shownBottom - (top + bottom) + rise
-            val now = intArrayOf((scale * 1000).toInt(), move.toInt(), (alpha * 255).toInt(), bottom.toInt(), c.width)
-            if (moved[c]?.contentEquals(now) == true && c.transitionAlpha == now[2] / 255f) continue
-            moved[c] = now
-            matrix.setScale(scale, scale, c.width / 2f, bottom)
-            matrix.postTranslate(0f, move)
-            c.animationMatrix = matrix
-            c.transitionAlpha = now[2] / 255f
+            if (c.visibility != View.VISIBLE) c.visibility = View.VISIBLE
+            if (c.transitionAlpha != 1f) c.transitionAlpha = 1f
+            above = maxOf(above, -(shift + target))
+            below = maxOf(below, shift + target + h - areaH)
+            // the rows come up one after another while the shade opens
+            val rise = (1f - open) * kotlin.math.min(index++, 6) * 16f * d
+            if (rise > 0.5f) {
+                moved[c] = true
+                matrix.setTranslate(0f, rise)
+                c.animationMatrix = matrix
+            } else if (moved.remove(c) != null) c.animationMatrix = null
         }
         overTop = above
-        // one line for the last strip and everything hidden under it
-        third?.let { (row, t) ->
-            val names = from.take(3).joinToString(", ")
-            val text = if (rest == 1) "1 notification" else if (names.isEmpty()) "$rest more" else "$rest more, from $names"
-            keep(row, t.bottom, t.front, text, 255)
-        }
         if (kotlin.math.abs(closed - taken) > 1f) { closed = taken; list.postInvalidateOnAnimation() }
+        return below
     }
 
     /** The row's whole height (an open group with all its children); stock shrinks rows past the card's end. */
@@ -430,13 +338,6 @@ internal object ShadeNotifs {
         return full
     }
 
-    private fun keep(c: View, bottom: Int, front: RectF?, label: String?, ink: Int) {
-        val old = tucks[c]
-        if (old != null && old.bottom == bottom && old.front == front && old.label == label && old.ink == ink) return
-        tucks[c] = Tuck(bottom, front, label, ink)
-        c.invalidate()
-    }
-
     /** Stock cuts rows it thinks overlap; we place them ourselves, so nothing overlaps. */
     private fun noCut(c: View) {
         for ((field, setter) in arrayOf("mClipTopAmount" to "setClipTopAmount", "mClipBottomAmount" to "setClipBottomAmount")) try {
@@ -447,36 +348,9 @@ internal object ShadeNotifs {
         } catch (_: Throwable) {}
     }
 
-    /** [k] = how much of the row's content shows. The stock background view stays as [NotifPaint] left it. */
-    private fun blank(c: View, k: Float) {
-        if (c !is ViewGroup || (k == 1f && blanked.remove(c) == null)) return
-        if (k < 1f) blanked[c] = k
-        for (i in 0 until c.childCount) {
-            val kid = c.getChildAt(i)
-            if (!kid.javaClass.name.endsWith("NotificationBackgroundView") && kid.transitionAlpha != k) kid.transitionAlpha = k
-        }
-    }
-
-    private fun count(row: View): Int = try {
-        (row.javaClass.getMethod("getAttachedChildren").invoke(row) as? List<*>)?.size?.takeIf { it > 0 } ?: 1
-    } catch (_: Throwable) { 1 }
-
-    private fun appName(row: View): String? = try {
-        (row.javaClass.getDeclaredField("mAppName").apply { isAccessible = true }.get(row) as? String)?.takeIf { it.isNotBlank() }
-    } catch (_: Throwable) { null }
-
-    /** Gives a row back to stock's own clipping. */
-    private fun unclip(c: View) {
-        if (tucks.remove(c) == null) return
-        c.clipBounds = null
-        try { c.javaClass.getMethod("updateClipping\$1").invoke(c) } catch (_: Throwable) {}
-        c.invalidate()
-    }
-
     private fun still(c: View) {
-        blank(c, 1f)
-        unclip(c)
         lifted.remove(c)?.let { if (c.translationY == it[0]) c.translationY = it[1] }
+        c.transitionAlpha = 1f
         if (moved.remove(c) == null) return
         c.animationMatrix = null
         c.transitionAlpha = 1f
@@ -524,8 +398,7 @@ internal object ShadeNotifs {
         val list = held ?: return
         held = null
         undress()
-        restore(list)
-        for (c in (moved.keys + lifted.keys + tucks.keys + blanked.keys).toList()) still(c)
+        for (c in (moved.keys + lifted.keys).toList()) still(c)
         closed = 0f
         try {
             val ime = list.javaClass.getDeclaredField("mImeInset").apply { isAccessible = true }

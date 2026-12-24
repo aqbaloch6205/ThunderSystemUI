@@ -53,7 +53,7 @@ internal object NotifPaint {
         flag(v, ThunderSkin.KEY, 1) && flag(v, ShadeNotifs.KEY, 1),
         flag(v, "thunder_notif_frost", 0), flag(v, "thunder_notif_split", 1))
 
-    /** v164: groups need no extra room any more: the stack is made of real rows ([ShadeNotifs]). */
+    /** v164: groups need no extra room any more: rows form a plain list ([ShadeNotifs]). */
     fun stackExtra(@Suppress("UNUSED_PARAMETER") container: View) = 0
 
     /** Hook in the stock background view. true = stock must not draw; the card itself is painted by [Card] on the row. */
@@ -90,7 +90,6 @@ internal object NotifPaint {
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val r = RectF()
-        private val over = Path()
 
         override fun draw(c: Canvas) {
             val saved = c.saveCount
@@ -117,11 +116,10 @@ internal object NotifPaint {
             val group = !kids.isNullOrEmpty()
             val open = group && call(row, "isGroupExpanded") == true
 
-            // v164: the card ends where the row is really cut, so its corners stay round
-            val tuck = if (growing) null else ShadeNotifs.tuck(row)
-            val end = tuck?.bottom ?: minOf(height - under, if (growing) height else row.clipBounds?.bottom ?: height)
+            // the card ends where the row is really cut, so its corners stay round
+            val end = minOf(height - under, if (growing) height else row.clipBounds?.bottom ?: height)
             var bottom = end.toFloat()
-            if (!growing && open && l.split && tuck?.front == null) head(row, kids!!)?.let { bottom = minOf(bottom, it.toFloat()) }
+            if (!growing && open && l.split) head(row, kids!!)?.let { bottom = minOf(bottom, it.toFloat()) }
 
             // swipe moves the stock background view: the card goes with it
             val x = (row.width - width) / 2f + bg.translationX
@@ -138,12 +136,6 @@ internal object NotifPaint {
 
             c.save()
             c.clipRect(r.left - d, cut.toFloat(), r.right + d, end.toFloat())
-            // nothing of this card under the one in front: they are glass, it would show through
-            tuck?.front?.let {
-                over.rewind()
-                over.addRoundRect(it, 22f * d, 22f * d, Path.Direction.CW)
-                c.clipOutPath(over)
-            }
             fill.color = color
             if (clear) { ShadeGlass.host = row; ShadeGlass.light = !night; ShadeGlass.under(c, r, radius, d); ShadeGlass.light = false }
             if (!pinned && l.frost) {
@@ -161,18 +153,6 @@ internal object NotifPaint {
                 if (night) 0x66FFFFFF else 0x99FFFFFF.toInt(), if (night) 0x0DFFFFFF else 0x26FFFFFF, Shader.TileMode.CLAMP)
             c.drawRoundRect(r, radius, radius, rim)
             if (!pinned) ThunderSkin.shine(c, r, radius, d)
-            // v165: the line on the strip that peeks out from behind the card in front
-            tuck?.label?.let {
-                fill.shader = null
-                fill.color = if (night) -1 else 0xFF171B24.toInt()
-                fill.alpha = tuck.ink
-                fill.textSize = 13f * d
-                fill.textAlign = Paint.Align.LEFT
-                val room = r.width() - 40f * d
-                val cutAt = fill.breakText(it, true, room, null)
-                val text = if (cutAt < it.length) it.take((cutAt - 1).coerceAtLeast(0)) + "…" else it
-                c.drawText(text, r.left + 20f * d, r.bottom - 9f * d, fill)
-            }
             c.restore()
         }
 
