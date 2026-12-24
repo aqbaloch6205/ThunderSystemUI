@@ -358,3 +358,6 @@ Notification list: progressive blur inside both edge fades (longer at the top, s
 
 ## v164 (app only, versionCode 164)
 Card of a row ends where stock clips it (square corners in an open group). Diagnosis log `ThunderDump` for the list ending early on the full page. Restart SystemUI after installing. Not compiled or tested on a device.
+
+## v165 (app only, versionCode 165)
+The painted deck of v163 is gone: the real notification cards (also the children of an open group) stack at the bottom and come out one by one while scrolling. No bottom fade. Restart SystemUI after installing. Not compiled or tested on a device.

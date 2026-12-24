@@ -3916,34 +3916,6 @@ object ThunderSkin {
             return true
         }
 
-        private val slab = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val slabRim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = d }
-
-        /** v163: up to two cards peeking out under the list, each narrower and fainter than the one above it. */
-        private fun drawDeck(c: Canvas) {
-            val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-                android.content.res.Configuration.UI_MODE_NIGHT_YES
-            val edge = height - ShadeNotifs.DECK * d
-            val x = ShadeNotifs.deckLeft
-            val w = ShadeNotifs.deckWidth
-            var from = edge + 2f * d
-            for (k in 1..2) {
-                val level = if (k == 1) ShadeNotifs.deckOne else ShadeNotifs.deckTwo
-                if (level <= 0f) return
-                val to = from + (if (k == 1) 8f else 6f) * d * level
-                val inset = k * 14f * d
-                val base = if (night) (if (k == 1) 0x30 else 0x1C) else (if (k == 1) 0xA6 else 0x70)
-                slab.color = (if (night) 0x00FFFFFF else 0x00D4D7DF) or ((base * level).toInt() shl 24)
-                slabRim.color = 0x00FFFFFF or (((if (k == 1) 0x3D else 0x26) * level).toInt() shl 24)
-                c.save()
-                c.clipRect(x, from, x + w, to + d)
-                c.drawRoundRect(x + inset, to - 44f * d, x + w - inset, to, 22f * d, 22f * d, slab)
-                c.drawRoundRect(x + inset, to - 44f * d, x + w - inset, to, 22f * d, 22f * d, slabRim)
-                c.restore()
-                from = to + d
-            }
-        }
-
         override fun onDraw(c: Canvas) {
             ShadeGlass.host = this
             if (!ShadeNotifs.live) {
@@ -3953,7 +3925,6 @@ object ThunderSkin {
             emptyAt = 0L
             moreAt.setEmpty()
             // v142: no outer box, every notification is its own glass card (ColorOS style)
-            drawDeck(c)
             c.drawText("Notifications", 6f * d, 33f * d, title)
             round.draw(c)
             history.draw(c)
