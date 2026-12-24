@@ -143,7 +143,7 @@ class QuickSettingsActivity : Activity() {
         ) { on -> QsStyles.applyBigTop(contentResolver, on) }, LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
         for ((key, title, sub, def) in listOf(
-            Note("thunder_notif_frost", "Frosted notification cards", "On: dense cards. Off: see-through.", 0),
+            Note("thunder_notif_frost", "Frosted notification cards", "On: dense cards. Off: clear glass like the panel.", 0),
             Note("thunder_notif_split", "Separate cards when expanded", "On: every notification of an open group is its own card. Off: one card with hairlines.", 1),
             Note("thunder_notif_page", "Full page notifications", "Swipe up on a long list to give it the whole shade, swipe down at its start to bring the tiles back.", 1)
         )) col.addView(toggleCard(title, sub, StatusKeys.int(contentResolver, key, def) != 0, key),

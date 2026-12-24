@@ -339,3 +339,7 @@ Notification list: a spring brings it back under the header after a pull down (i
 Quick settings grid (split side): new fling with spring bounce at both ends, progressive rubber band.
 Single shade: stage runs on a velocity spring; pulling down on the rows at the top of the list opens quick settings with the finger, a swipe up folds them, the next swipe up gives the list the page.
 Restart SystemUI after installing. Not compiled or tested on a device.
+
+## v159 (app only, versionCode 159)
+The shade follows the system light / dark theme. Notification cards are the same clear glass as the panel by default ("Frosted notification cards" = dense, off by default).
+The media tile and the expanded slider / media cards stay dark glass with white text in both themes. Restart SystemUI after installing. Not compiled or tested on a device.

@@ -2,6 +2,7 @@ package com.thunder.systemui.hook
 
 import android.app.KeyguardManager
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -24,7 +25,7 @@ import android.widget.TextView
 import java.util.WeakHashMap
 
 /**
- * v157: ColorOS 17 style dark glass card. The card is a drawable on the notification ROW, and the stock background view
+ * v159: ColorOS 17 style glass card, light or dark with the system theme ("Frosted" switch = dense). The card is a drawable on the notification ROW, and the stock background view
  * is hidden as a whole (transitionAlpha 0), so nothing that view paints can show. `thunder_skin_notif` = 0 = stock.
  */
 internal object NotifPaint {
@@ -47,6 +48,9 @@ internal object NotifPaint {
 
     private fun flag(v: View, key: String, def: Int) =
         try { Settings.System.getInt(v.context.contentResolver, key, def) != 0 } catch (_: Throwable) { def != 0 }
+
+    private fun night(v: View) =
+        (v.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     private fun look(v: View) = Look(
         flag(v, ThunderSkin.KEY, 1) && flag(v, ShadeNotifs.KEY, 1),
@@ -133,8 +137,13 @@ internal object NotifPaint {
             val x = (row.width - width) / 2f + bg.translationX
             r.set(x + d / 2f, 3f * d, x + width - d / 2f, bottom - 3f * d)
             if (r.height() <= 0f) return
-            // a heads-up sits on a bright app: nearly solid
-            val color = if (call(row, "isPinned") == true) 0xF5232428.toInt() else if (l.frost) 0xE62A2B30.toInt() else 0xB82A2B30.toInt()
+            val night = night(row)
+            val pinned = call(row, "isPinned") == true
+            // a heads-up sits on a bright app: nearly solid. Frosted = dense; default = the panel's clear glass
+            val color = if (pinned) (if (night) 0xF5232428.toInt() else 0xF7F4F5F8.toInt())
+                else if (l.frost) (if (night) 0xE62A2B30.toInt() else 0xE6F4F5F8.toInt())
+                else (if (night) 0x2EFFFFFF else 0x8CFFFFFF.toInt())
+            val clear = !pinned && !l.frost
             val radius = minOf(22f * d, r.height() / 2f)
 
             c.save()
@@ -148,11 +157,14 @@ internal object NotifPaint {
                 c.restore()
             }
             fill.color = color
+            if (clear) { ShadeGlass.host = row; ShadeGlass.light = !night; ShadeGlass.under(c, r, radius, d) }
             c.drawRoundRect(r, radius, radius, fill)
-            // glass edge: light on top, almost gone in the middle, a little back at the bottom
             rim.strokeWidth = d
-            rim.shader = LinearGradient(0f, r.top, 0f, r.bottom, intArrayOf(0x59FFFFFF, 0x14FFFFFF, 0x2EFFFFFF), null, Shader.TileMode.CLAMP)
+            // the same edge light as the panel's plates: from the top left to the bottom right
+            rim.shader = LinearGradient(r.left, r.top, r.right, r.bottom,
+                if (night) 0x66FFFFFF else 0xCCFFFFFF.toInt(), if (night) 0x0DFFFFFF else 0x33FFFFFF, Shader.TileMode.CLAMP)
             c.drawRoundRect(r, radius, radius, rim)
+            if (clear) ThunderSkin.shine(c, r, radius, d)
             c.restore()
         }
 
@@ -165,12 +177,13 @@ internal object NotifPaint {
     private fun pills(v: View, on: Boolean, depth: Int) {
         if (v is Button && v.javaClass.name.contains("Button") && !v.javaClass.name.endsWith("ExpandButton")) {
             val d = v.resources.displayMetrics.density
-            if (on && !buttons.containsKey(v)) {
-                buttons[v] = arrayOf(v.background, v.textColors)
-                val pill = GradientDrawable().apply { cornerRadius = 100f * d; setColor(0x24FFFFFF) }
+            val ink = if (night(v)) -1 else 0xFF171B24.toInt()
+            if (on && (!buttons.containsKey(v) || v.currentTextColor != ink)) {
+                if (!buttons.containsKey(v)) buttons[v] = arrayOf(v.background, v.textColors)
+                val pill = GradientDrawable().apply { cornerRadius = 100f * d; setColor(if (night(v)) 0x24FFFFFF else 0x14000000) }
                 v.background = InsetDrawable(pill, (3 * d).toInt(), (6 * d).toInt(), (3 * d).toInt(), (6 * d).toInt())
                 v.setPadding((14 * d).toInt(), 0, (14 * d).toInt(), 0)
-                v.setTextColor(-1)
+                v.setTextColor(ink)
             } else if (!on) buttons.remove(v)?.let { v.background = it[0] as? Drawable; (it[1] as? ColorStateList)?.let(v::setTextColor) }
         } else if (v is ViewGroup && depth < 14) for (i in 0 until v.childCount) pills(v.getChildAt(i), on, depth + 1)
     }
@@ -206,7 +219,7 @@ internal object NotifPaint {
         val l = look(bg)
         attach(bg, row, l.on)
         pills(row, l.on, 0)
-        paint(row, l.on, l.on, 0)
+        paint(row, l.on && night(bg), l.on, 0)
         flat(bg, row, l.on)
         val box = field(row, "mChildrenContainer")
         var head = 0
@@ -217,7 +230,7 @@ internal object NotifPaint {
             if (open) head = head(bg, kids!!) ?: 0
             group(box, l.on, l.on && open && l.split)
         }
-        val now = "${l.on} ${l.frost} ${l.split} $open $head ${call(row, "isPinned")} ${bg.translationX} " +
+        val now = "${night(bg)} ${ShadeGlass.stamp} ${ShadeGlass.ready} ${l.on} ${l.frost} ${l.split} $open $head ${call(row, "isPinned")} ${bg.translationX} " +
             "${int(bg, "mActualHeight")} ${int(bg, "mClipTopAmount")} ${int(bg, "mClipBottomAmount")} ${field(bg, "mExpandAnimationRunning")}"
         if (now != seen) row.invalidate()
         return now
@@ -288,9 +301,10 @@ internal object NotifPaint {
     }
 
     private fun arrow(v: View, on: Boolean, depth: Int) {
-        val white = ColorStateList.valueOf(-1)
+        val ink = if (night(v)) -1 else 0xFF171B24.toInt()
+        val white = ColorStateList.valueOf(ink)
         if (depth > 0 && v.background != null) {
-            val glass = ColorStateList.valueOf(0x30FFFFFF)
+            val glass = ColorStateList.valueOf(if (night(v)) 0x30FFFFFF else 0x14000000)
             if (on) {
                 if (v.backgroundTintList?.defaultColor != glass.defaultColor) {
                     if (!pills.containsKey(v)) pills[v] = arrayOf(v.backgroundTintList)
@@ -300,14 +314,14 @@ internal object NotifPaint {
         }
         if (v is ImageView) {
             if (on) {
-                if (v.imageTintList?.defaultColor != -1) {
+                if (v.imageTintList?.defaultColor != ink) {
                     if (!icons.containsKey(v)) icons[v] = arrayOf(v.imageTintList)
                     v.imageTintList = white
                 }
             } else icons.remove(v)?.let { v.imageTintList = it[0] }
         } else if (v is TextView) {
             if (on) {
-                if (v.currentTextColor != -1) { if (!inks.containsKey(v)) inks[v] = v.textColors; v.setTextColor(-1) }
+                if (v.currentTextColor != ink) { if (!inks.containsKey(v)) inks[v] = v.textColors; v.setTextColor(ink) }
             } else inks.remove(v)?.let { v.setTextColor(it) }
         } else if (v is ViewGroup && depth < 4) for (i in 0 until v.childCount) arrow(v.getChildAt(i), on, depth + 1)
     }

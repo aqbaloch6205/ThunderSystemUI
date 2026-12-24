@@ -89,7 +89,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v158"
+    private const val BUILD = "v159"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -462,13 +462,13 @@ object ThunderSkin {
     // look
     // ------------------------------------------------------------------------------------------------------------------------------
 
-    /** Frosted dark glass in every theme (never a white sheet): a light tint over the stock window blur. */
+    /** v159: clear glass over the stock window blur, light or dark with the system theme. */
     private class Pal(val night: Boolean = true) {
-        val sheet = if (!night) 0xB8DDE2EC.toInt() else 0x7312161F     // tint, the stock blur shows through
-        val glass = if (night) 0x2EFFFFFF else 0x80343D52.toInt()
-        /** Text and icons inside a glass plate: light on both themes. */
-        val onGlass = 0xFFF4F6FA.toInt()
-        val onSub = 0xCCF4F6FA.toInt()
+        val sheet = if (!night) 0x99E4E9F2.toInt() else 0x7312161F     // tint, the stock blur shows through
+        val glass = if (night) 0x2EFFFFFF else 0x73FFFFFF
+        /** Text and icons inside a glass plate. */
+        val onGlass = if (night) 0xFFF4F6FA.toInt() else 0xFF171B24.toInt()
+        val onSub = if (night) 0xCCF4F6FA.toInt() else 0xB3171B24.toInt()
         val glassOn = 0xFF2F6BFF.toInt()
         val strokeA = if (night) 0x66FFFFFF else 0xCCFFFFFF.toInt()
         val strokeB = if (night) 0x0DFFFFFF else 0x33FFFFFF
@@ -476,6 +476,11 @@ object ThunderSkin {
         val sub = if (night) 0xB3F4F6FA.toInt() else 0xB3171B24.toInt()
         val bar = if (night) 0x26FFFFFF else 0x1F000000
     }
+
+    private fun isNight(ctx: Context) = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    /** The panel's glass shine, for the notification cards. */
+    internal fun shine(c: Canvas, r: RectF, rad: Float, d: Float) = GlassFx.draw(c, r, rad, d)
 
     /** A rounded glass surface: translucent fill + a 1 dp edge light that fades from the top left to the bottom right. */
     /** v75u: the AGSL glass light (bright rim + soft top sheen) laid over a plate. Switch off = plain frosted plates. */
@@ -1042,6 +1047,8 @@ object ThunderSkin {
     private object SliderArt {
         val FILL = 0xFFFFFFFF.toInt()
         val TRACK = 0x38FFFFFF
+        /** v159: on the light theme the empty track is a soft dark glass, so the white level shows. */
+        fun track(night: Boolean) = if (night) TRACK else 0x4D343D52
         val INK = 0xFF4B505D.toInt()
         val ICON_OFF = 0xFFFFFFFF.toInt()
         /** The pill sliders in the shade keep coloured icons (sun / speaker / A / bell); only the expanded card uses [dual]. */
@@ -2645,7 +2652,7 @@ object ThunderSkin {
                 val pos = pageX / maxOf(1, width)
                 for (i in 0 until pages) {
                     val f = 1f - minOf(1f, kotlin.math.abs(pos - i))
-                    badge.color = ((90 + (165 * f).toInt()) shl 24) or 0x00FFFFFF
+                    badge.color = ((90 + (165 * f).toInt()) shl 24) or (pal.text and 0x00FFFFFF)
                     c.drawCircle(x0 + i * 14f * d, cy, (3f + 1.2f * f) * d, badge)
                 }
             }
@@ -2800,7 +2807,7 @@ object ThunderSkin {
 
         private fun drawMedia(c: Canvas, r: RectF, w: Int, h: Int, selected: Boolean) {
             val pt = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            val white = pal.onGlass
+            val white = 0xFFF4F6FA.toInt()
             val rad = minOf(QsStyles.radiusFrac(QsCfg.style) * minOf(r.width(), r.height()), 36f * d)
             val empty = Media.controller == null
             val art = if (empty) null else Media.art
@@ -2810,8 +2817,9 @@ object ThunderSkin {
             val title = Media.title.ifEmpty { "Unknown" }
             val artist = Media.artist.ifEmpty { "Media" }
 
-            pt.color = pal.glass
+            pt.color = if (pal.night) pal.glass else 0x2EFFFFFF
             ShadeGlass.under(c, r, rad, d)
+            if (!pal.night) { val tone = pt.color; pt.color = 0xB3232834.toInt(); c.drawRoundRect(r, rad, rad, pt); pt.color = tone }
             c.drawRoundRect(r, rad, rad, pt)
             // the background: the cover itself on the small square and tall tiles, a wash of its colour on the wide ones
             if (art != null && w < 4 && tall) cover(c, art, r, rad, 255, 0.34f, 0.86f)
@@ -2860,14 +2868,14 @@ object ThunderSkin {
                     val cy = r.centerY() - 24f * d
                     disc(r.centerX(), cy, 30f * d)
                     line("Nothing playing", r.centerX(), cy + 56f * d, r.width() - 20f * d, 14f, true, white, true)
-                    line("Tap to open music", r.centerX(), cy + 75f * d, r.width() - 20f * d, 12f, false, pal.onSub, true)
+                    line("Tap to open music", r.centerX(), cy + 75f * d, r.width() - 20f * d, 12f, false, 0xCCF4F6FA.toInt(), true)
                 } else {
                     val radius = r.height() / 2f - 12f * d
                     val cx = r.left + 14f * d + radius
                     disc(cx, r.centerY(), radius)
                     val tx = cx + radius + 11f * d
                     line("Nothing playing", tx, r.centerY() - 2f * d, r.right - tx - 8f * d, 13f, true, white, false)
-                    line("Tap to open", tx, r.centerY() + 15f * d, r.right - tx - 8f * d, 11f, false, pal.onSub, false)
+                    line("Tap to open", tx, r.centerY() + 15f * d, r.right - tx - 8f * d, 11f, false, 0xCCF4F6FA.toInt(), false)
                 }
                 return
             }
@@ -2878,7 +2886,7 @@ object ThunderSkin {
                 tall && !wide -> {
                     badge(c, r.right - 12f * d, r.top + 12f * d, 24f * d)
                     line(title, r.centerX(), r.bottom - 82f * d, r.width() - 28f * d, 15f, true, white, true)
-                    line(artist, r.centerX(), r.bottom - 65f * d, r.width() - 28f * d, 12f, false, pal.onSub, true)
+                    line(artist, r.centerX(), r.bottom - 65f * d, r.width() - 28f * d, 12f, false, 0xCCF4F6FA.toInt(), true)
                     bar = RectF(r.left + 18f * d, r.bottom - 54f * d, r.right - 18f * d, r.bottom - 50f * d)
                 }
                 tall -> {
@@ -2889,7 +2897,7 @@ object ThunderSkin {
                     badge(c, box.right - 8f * d, box.top + 8f * d, 24f * d)
                     val tx = box.right + 16f * d
                     line(title, tx, r.top + 40f * d, r.right - tx - 16f * d, 17f, true, white, false)
-                    line(artist, tx, r.top + 61f * d, r.right - tx - 16f * d, 13f, false, pal.onSub, false)
+                    line(artist, tx, r.top + 61f * d, r.right - tx - 16f * d, 13f, false, 0xCCF4F6FA.toInt(), false)
                     bar = RectF(tx, r.bottom - 86f * d, r.right - 18f * d, r.bottom - 82f * d)
                     times = true
                 }
@@ -2901,7 +2909,7 @@ object ThunderSkin {
                     val tx = box.right + 11f * d
                     val maxW = r.right - r.width() * 0.42f - tx - 4f * d
                     line(title, tx, r.centerY() - 8f * d, maxW, 13f, true, white, false)
-                    line(artist, tx, r.centerY() + 8f * d, maxW, 11f, false, pal.onSub, false)
+                    line(artist, tx, r.centerY() + 8f * d, maxW, 11f, false, 0xCCF4F6FA.toInt(), false)
                     bar = RectF(tx, r.centerY() + 18f * d, tx + maxW, r.centerY() + 21f * d)
                 }
                 else -> {
@@ -2918,9 +2926,9 @@ object ThunderSkin {
                 c.restore()
                 if (times) {
                     fun time(ms: Long) = String.format(Locale.US, "%02d:%02d", ms / 60000, ms / 1000 % 60)
-                    line(time(Media.position().coerceAtMost(len)), it.left, it.bottom + 15f * d, it.width() / 2f, 11f, false, pal.onSub, false)
+                    line(time(Media.position().coerceAtMost(len)), it.left, it.bottom + 15f * d, it.width() / 2f, 11f, false, 0xCCF4F6FA.toInt(), false)
                     pt.textSize = 11f * sp
-                    line(time(len), it.right - pt.measureText(time(len)), it.bottom + 15f * d, it.width() / 2f, 11f, false, pal.onSub, false)
+                    line(time(len), it.right - pt.measureText(time(len)), it.bottom + 15f * d, it.width() / 2f, 11f, false, 0xCCF4F6FA.toInt(), false)
                 }
                 if (Media.playing) postInvalidateDelayed(32L)
             }
@@ -3094,7 +3102,7 @@ object ThunderSkin {
                     key(t, RectF(cx - half, cy - half, cx + half, cy + half))
                 }
                 // horizontal hairline in the centre, between the Wi-Fi plate and the bottom row
-                pt.style = Paint.Style.FILL; pt.color = 0x47FFFFFF
+                pt.style = Paint.Style.FILL; pt.color = if (pal.night) 0x47FFFFFF else 0x26000000
                 val hy = r.centerY()
                 c.drawRoundRect(r.left + pad * 1.4f, hy - 0.6f * d, r.right - pad * 1.4f, hy + 0.6f * d, d, d, pt)
                 return
@@ -3162,7 +3170,7 @@ object ThunderSkin {
             val iy = if (!vertical && !iconOnly) r.height() * inset else 0f
             val b = RectF(r.left + ix, r.top + iy, r.right - ix, r.bottom - iy)
             val rad = minOf(b.width(), b.height()) / 2f
-            pt.color = if (pal.night) SliderArt.TRACK else 0x80343D52.toInt()   // frosted glass track, not black
+            pt.color = SliderArt.track(pal.night)   // frosted glass track, not black
             if (shine >= 1f) ShadeGlass.under(c, b, rad, d)
             c.drawRoundRect(b, rad, rad, pt)
             c.save()
@@ -3258,8 +3266,8 @@ object ThunderSkin {
             val soft = (pal.onSub and 0x00FFFFFF) or (dim shl 24)
             // the round icon plate: white (iOS: the tile colour) when on, glass when off
             val bold = st == QsStyles.IOS || st == QsStyles.LEAF || st == QsStyles.GEM || st == QsStyles.CANDY
-            val circle = if (on && QsStyles.onColor != 0) QsStyles.onColor else if (on) (if (bold || !pal.night) accent else if (st == QsStyles.NEON) (accent and 0x00FFFFFF) or (0x3A shl 24) else QsStyles.GLASS_ON) else 0x33FFFFFF
-            val iconCol = if (on && !bold && pal.night) accent else 0xFFFFFFFF.toInt()
+            val circle = if (on && QsStyles.onColor != 0) QsStyles.onColor else if (on) (if (bold || !pal.night) accent else if (st == QsStyles.NEON) (accent and 0x00FFFFFF) or (0x3A shl 24) else QsStyles.GLASS_ON) else if (pal.night) 0x33FFFFFF else 0x14000000
+            val iconCol = if (on && !bold && pal.night) accent else if (on) 0xFFFFFFFF.toInt() else pal.onGlass
             val pick = if (on && (QsStyles.onIcon != 0 || QsStyles.onColor != 0)) QsStyles.ink(st, true, accent) else iconCol
             val icol = (pick and 0x00FFFFFF) or ((((pick ushr 24) * dim) / 255) shl 24)
             if (h == 1) {
@@ -3704,7 +3712,7 @@ object ThunderSkin {
             val w = width.toFloat(); val h = height.toFloat()
             val r = h / 2f
             val tr = trackR()
-            if (flat) { fill.color = SliderArt.TRACK; rect.set(0f, 0f, tr, h); ShadeGlass.under(c, rect, r, d); c.drawRoundRect(rect, r, r, fill) } else box.draw(c)
+            if (flat) { fill.color = SliderArt.track(pal.night); rect.set(0f, 0f, tr, h); ShadeGlass.under(c, rect, r, d); c.drawRoundRect(rect, r, r, fill) } else box.draw(c)
             val fw = r * 2f + (tr - r * 2f) * value
             c.save()
             rect.set(0f, 0f, tr, h); val clip = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
@@ -3720,7 +3728,7 @@ object ThunderSkin {
                 // side button: white while active (auto brightness / ringer on), glass otherwise
                 val on = if (kind == 0) autoOn() else ringerNormal()
                 val inkCol = if (on) (if (kind == 0) SliderArt.BLUE else SliderArt.ORANGE) else SliderArt.ICON_OFF
-                fill.color = if (on) SliderArt.FILL else SliderArt.TRACK
+                fill.color = if (on) SliderArt.FILL else SliderArt.track(pal.night)
                 c.drawCircle(w - r, r, r, fill)
                 if (kind == 0) {
                     ink.color = inkCol; ink.style = Paint.Style.FILL; ink.textAlign = Paint.Align.CENTER; ink.textSize = 15f * d; ink.typeface = face(true)
@@ -4032,6 +4040,7 @@ object ThunderSkin {
             // same frosted tint as the media player card (pal.glass), not a dark slab
             pt.color = (pal.glass and 0x00FFFFFF) or (((pal.glass ushr 24) * f).toInt() shl 24)
             if (f > 0.3f) ShadeGlass.under(c, box, rad, d)
+            if (!isNight(context)) { val tone = pt.color; pt.color = ((0xB3 * f).toInt().coerceIn(0, 255) shl 24) or 0x232834; c.drawRoundRect(box, rad, rad, pt); pt.color = tone }
             c.drawRoundRect(box, rad, rad, pt)
             if (f > 0.3f) GlassFx.draw(c, box, rad, d)
             // inset and shine start at 0: the first / last frame matches the real slider underneath pixel for pixel
@@ -4362,7 +4371,9 @@ object ThunderSkin {
             val rad = (46f * u * t.coerceIn(0f, 1f) + minOf(36f * d, src.height() / 2f) * (1f - t.coerceIn(0f, 1f)))
             // the same glass as every quick settings card: no fill colour of its own
             ShadeGlass.under(c, box, rad, d)
-            pt.style = Paint.Style.FILL; pt.color = fade(pal.sheet, t.coerceIn(0f, 1f))
+            pt.style = Paint.Style.FILL
+            if (!isNight(context)) { pt.color = fade(0xB3232834.toInt(), t.coerceIn(0f, 1f)); c.drawRoundRect(box, rad, rad, pt) }
+            pt.color = fade(pal.sheet, t.coerceIn(0f, 1f))
             c.drawRoundRect(box, rad, rad, pt)
             pt.color = pal.glass
             c.drawRoundRect(box, rad, rad, pt)
@@ -4589,9 +4600,9 @@ object ThunderSkin {
 
     private class SkinView(ctx: Context, private val single: Boolean) : FrameLayout(ctx) {
         private val d = ctx.resources.displayMetrics.density
-        // the shade is always the night look
-        private val pal = Pal(true)
-            .also { QsStyles.light = false }
+        // v159: follows the system theme; a theme change rebuilds the skin (onConfigurationChanged)
+        private val pal = Pal(isNight(ctx))
+            .also { QsStyles.light = !it.night; ShadeGlass.light = !it.night }
         private val sheet = object : FrameLayout(ctx) {
             private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
             /** 0..255, only the sheet itself (not the content) fades with the open motion. */
@@ -4619,15 +4630,15 @@ object ThunderSkin {
                 val gapR = if (wide) maxOf(0, screen - at[0] - width).toFloat() else 0f
                 // v97: with no blur behind (device without it) nothing frosts what is behind, so the sheet brings its own dense frosted base;
                 // with the real shade blur the tint stays light (lighter still with the liquid glass panel)
-                bg.color = if (!QsCfg.blurShown() && !ShadeGlass.hasPicture) 0xDC262B36.toInt()
+                bg.color = if (!QsCfg.blurShown() && !ShadeGlass.hasPicture) (if (pal.night) 0xDC262B36.toInt() else 0xE6DDE2EC.toInt())
                     else if (QsCfg.panelGlass) (pal.sheet and 0x00FFFFFF) or (((pal.sheet ushr 24) * (if (pal.night) 2 else 3) / 4) shl 24) else pal.sheet
                 path.reset(); rect.set(-gapL, -r, width + gapR, height.toFloat())
                 path.addRoundRect(rect, floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r), Path.Direction.CW)
                 ShadeGlass.host = this
-                if (ShadeGlass.backdrop(c, path)) bg.color = if (ShadeGlass.enabled) 0x2612161F else pal.sheet
+                if (ShadeGlass.backdrop(c, path)) bg.color = if (!ShadeGlass.enabled) pal.sheet else if (pal.night) 0x2612161F else 0x73E4E9F2
                 c.drawPath(path, bg)
                 // v143: over a white app the blur turns the sheet almost white and the white texts vanish: a fixed dim keeps them readable
-                bg.color = 0x47000000
+                bg.color = if (pal.night) 0x47000000 else 0x26FFFFFF
                 c.drawPath(path, bg)
                 line.shader = LinearGradient(0f, height - r, 0f, height.toFloat(), pal.strokeB, pal.strokeA, Shader.TileMode.CLAMP)
                 rect.set(d / 2 - gapL, -r, width + gapR - d / 2, height - d / 2)
@@ -4968,7 +4979,7 @@ object ThunderSkin {
         private fun showPanel(spec: String, from: RectF) {
             if (panel?.parent != null) return
             try {
-                val p: View = if (spec == Media.SPEC) MediaPanel(context, pal, from) { behind(it) } else Panel(context, pal, grid, spec, from) { behind(it) }
+                val p: View = if (spec == Media.SPEC) MediaPanel(context, Pal(true), from) { behind(it) } else Panel(context, Pal(true), grid, spec, from) { behind(it) }
                 panel = p
                 addView(p, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 if (p is MediaPanel) p.open() else (p as Panel).open()

@@ -108,7 +108,7 @@ object QsStyles {
     fun fill(style: Int, on: Boolean, accent: Int): Int = if (on && onColor != 0) {
         if (style == NEON) (onColor and 0x00FFFFFF) or (0x3A shl 24) else onColor
     } else if (light) {
-        if (style == NEON) (if (on) 0x332F6BFF else 0x1A343D52) else if (on) (if (colourful(style)) accent else 0xFF2F6BFF.toInt()) else 0x80343D52.toInt()
+        if (style == NEON) (if (on) 0x332F6BFF else 0x1A343D52) else if (on) (if (colourful(style)) accent else 0xFF2F6BFF.toInt()) else 0x99FFFFFF.toInt()
     } else when (style) {
         VIVO -> if (on) GLASS_ON else 0x30FFFFFF
         NEON -> if (on) (accent and 0x00FFFFFF) or (0x3A shl 24) else 0x14FFFFFF
@@ -120,7 +120,7 @@ object QsStyles {
     fun ink(style: Int, on: Boolean, accent: Int): Int = if (on && onIcon != 0) onIcon else if (on && onColor != 0) {
         if (style == NEON) onColor else contrast(onColor)
     } else if (light) {
-        if (on && style == NEON) 0xFF2F6BFF.toInt() else 0xFFFFFFFF.toInt()
+        if (!on) 0xFF1C1F26.toInt() else if (style == NEON) 0xFF2F6BFF.toInt() else 0xFFFFFFFF.toInt()
     } else when (style) {
         VIVO -> if (on) accent else 0xFFFFFFFF.toInt()
         NEON -> if (on) (accent or (0xFF shl 24)) else 0xCCFFFFFF.toInt()

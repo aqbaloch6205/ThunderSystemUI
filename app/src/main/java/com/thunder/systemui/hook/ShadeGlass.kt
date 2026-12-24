@@ -49,6 +49,12 @@ object ShadeGlass {
     private var watched: View? = null
     private val tmp = IntArray(2)
 
+    /** v159: light theme: the lens does not dim what is behind. */
+    var light = false
+    /** Goes up with every new picture, so plates outside the skin (notification rows) know to redraw. */
+    var stamp = 0
+        private set
+
     /** Follows the "Liquid glass panel" switch. Off = nothing is captured or drawn. */
     var enabled = false
         set(v) { field = v }
@@ -94,7 +100,7 @@ object ShadeGlass {
                         main.post {
                             if (gen == generation) {
                                 old = sheet; fadeStart = SystemClock.uptimeMillis()
-                                shaders.clear(); tile = a; sheet = b; redraw(skin)
+                                shaders.clear(); tile = a; sheet = b; stamp++; redraw(skin)
                             }
                         }
                     } catch (t: Throwable) { Log.w(TAG, "blur failed", t) }
@@ -180,6 +186,7 @@ object ShadeGlass {
             uniform float radius;
             uniform float edge;
             uniform float rimWidth;
+            uniform float dim;
             float shape(float2 p) {
                 float2 q = abs(p - origin - size * 0.5) - (size * 0.5 - radius);
                 return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
@@ -191,7 +198,7 @@ object ShadeGlass {
                 if (d < -edge) {
                     half4 m = image.eval(p);
                     half ml = dot(m.rgb, half3(0.2126, 0.7152, 0.0722));
-                    m.rgb = clamp(mix(half3(ml), m.rgb, 1.15), 0.0, 1.0) * (1.0 - mix(0.04, 0.34, smoothstep(0.45, 0.95, float(ml))));
+                    m.rgb = clamp(mix(half3(ml), m.rgb, 1.15), 0.0, 1.0) * (1.0 - dim * mix(0.04, 0.34, smoothstep(0.45, 0.95, float(ml))));
                     m.a = 1.0;
                     return m;
                 }
@@ -208,7 +215,7 @@ object ShadeGlass {
                 half luma = dot(c.rgb, half3(0.2126, 0.7152, 0.0722));
                 c.rgb = clamp(mix(half3(luma), c.rgb, 1.15), 0.0, 1.0);
                 // bright screens behind are pulled down more, so white icons and text stay readable
-                c.rgb *= 1.0 - mix(0.04, 0.34, smoothstep(0.45, 0.95, float(luma)));
+                c.rgb *= 1.0 - dim * mix(0.04, 0.34, smoothstep(0.45, 0.95, float(luma)));
                 float light = clamp(dot(n, float2(-0.55, -0.835)), 0.0, 1.0);
                 // clear glass edge: bright from both diagonal ends, tinted by the colour behind it
                 float back = clamp(dot(n, float2(0.55, 0.835)), 0.0, 1.0);
@@ -259,6 +266,7 @@ object ShadeGlass {
             lens.setFloatUniform("radius", radius)
             lens.setFloatUniform("edge", minOf(minOf(r.width(), r.height()) * 0.28f, 16f * d).coerceAtLeast(1f))
             lens.setFloatUniform("rimWidth", 1.6f * d)
+            lens.setFloatUniform("dim", if (light) 0f else 1f)
             paint.shader = lens
             c.drawRoundRect(r, radius, radius, paint)
             true
