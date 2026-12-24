@@ -343,3 +343,9 @@ Restart SystemUI after installing. Not compiled or tested on a device.
 ## v159 (app only, versionCode 159)
 The shade itself keeps its dark glass look in both themes. Notification cards follow the system theme: soft grey-white with dark text on light, unchanged glass on dark.
 Cards are clear glass by default ("Frosted notification cards" = dense, off by default). Restart SystemUI after installing. Not compiled or tested on a device.
+
+## v160 (app only, versionCode 160)
+"Frosted notification cards" was a 90 % solid colour. It is now blurred glass with a light milky tint. Restart SystemUI after installing. Not compiled or tested on a device.
+
+## v161 (app only, versionCode 161)
+Notification list (single and split): soft fade at both edges that grows with the hidden amount; cards shrink and dim as they leave an edge, react to the swipe, and rise one after another on open. New empty page (bell, two lines, history button). Restart SystemUI after installing. Not compiled or tested on a device.

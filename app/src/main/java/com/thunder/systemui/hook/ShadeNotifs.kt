@@ -2,6 +2,7 @@ package com.thunder.systemui.hook
 
 import android.graphics.BlendMode
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.Shader
@@ -13,6 +14,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import android.content.res.ColorStateList
 import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
 /**
  * v141: the REAL stock notification list inside the Thunder notification card. No smali: the stock
@@ -24,6 +26,8 @@ internal object ShadeNotifs {
     private const val TAG = "ThunderSkin"
     const val KEY = "thunder_skin_notif"
     private const val PULL = 0.75f
+    private const val FADE_TOP = 36f
+    private const val FADE_BOTTOM = 64f
     private const val STIFFNESS = 320f
     private val DAMPING = 2f * 0.78f * kotlin.math.sqrt(STIFFNESS)
 
@@ -148,7 +152,10 @@ internal object ShadeNotifs {
         list.clipBounds = Rect(left - area.width(), t, left + area.width() * 2, t + area.height())
         slow(list)
         dress(list)
-        fade(list, t, area.height(), scroll > 0, false, 12f * card.resources.displayMetrics.density)
+        val d = card.resources.displayMetrics.density
+        // v161: how strong each edge fade is grows with what is hidden behind it, so it never pops on or off
+        val below = motion(list, baseY + y - area.top, area.height().toFloat(), alpha.coerceIn(0f, 1f), d)
+        fade(list, t, area.height(), (scroll / (40f * d)).coerceIn(0f, 1f), (below / (40f * d)).coerceIn(0f, 1f), d)
         // keep the frames coming until the spring rests
         if (!touching && offset != 0f) { list.postInvalidateOnAnimation(); card.postInvalidateOnAnimation() }
     }
@@ -172,17 +179,91 @@ internal object ShadeNotifs {
         oldVelocity = 0
     }
 
-    /** Rows melt away at the top (scrolled) and at the bottom (more below) instead of being cut. */
-    private fun fade(list: View, t: Int, h: Int, above: Boolean, below: Boolean, length: Float) {
-        val key = if (!above && !below) -1 else 31 * (31 * t + h) + (if (above) 1 else 0) + (if (below) 2 else 0)
+    /** Rows melt away at the top (scrolled) and at the bottom (more below) instead of being cut. [above] / [below] = 0..1. */
+    private fun fade(list: View, t: Int, h: Int, above: Float, below: Float, d: Float) {
+        val top = (above * 32f).toInt()
+        val bottom = (below * 32f).toInt()
+        val key = if (top == 0 && bottom == 0) -1 else 31 * (31 * (31 * t + h) + top) + bottom
         if (key == faded) return
         faded = key
         if (key == -1 || h <= 0) { list.setRenderEffect(null); return }
-        val part = (length / h).coerceAtMost(0.4f)
+        val up = (FADE_TOP * d / h).coerceAtMost(0.3f)
+        val down = (FADE_BOTTOM * d / h).coerceAtMost(0.4f)
+        fun ink(a: Float) = ((a.coerceIn(0f, 1f) * 255).toInt() shl 24) or 0x00FFFFFF
+        val a0 = 1f - top / 32f
+        val a1 = 1f - bottom / 32f
+        // three steps on each side follow an S curve, so there is no visible line where the fade starts
         val mask = LinearGradient(0f, t.toFloat(), 0f, (t + h).toFloat(),
-            intArrayOf(if (above) 0 else -1, -1, -1, if (below) 0 else -1), floatArrayOf(0f, part, 1f - part, 1f), Shader.TileMode.CLAMP)
+            intArrayOf(ink(a0), ink(a0 + (1f - a0) * 0.16f), ink(a0 + (1f - a0) * 0.62f), -1,
+                -1, ink(a1 + (1f - a1) * 0.62f), ink(a1 + (1f - a1) * 0.16f), ink(a1)),
+            floatArrayOf(0f, up * 0.25f, up * 0.6f, up, 1f - down, 1f - down * 0.6f, 1f - down * 0.25f, 1f), Shader.TileMode.CLAMP)
         list.setRenderEffect(RenderEffect.createBlendModeEffect(RenderEffect.createOffsetEffect(0f, 0f),
             RenderEffect.createShaderEffect(mask), BlendMode.DST_IN))
+    }
+
+    /** What we last put on a row: scale, shift, opacity. */
+    private val moved = WeakHashMap<View, IntArray>()
+    private val matrix = Matrix()
+
+    /**
+     * v161: every card moves on its own. It shrinks and dims as it leaves through the top or bottom edge (and grows back as
+     * it comes in), gives way while it is swiped, and the cards rise one after another while the shade opens. Only the
+     * animation matrix and the transition alpha are used: stock never sets them, so its own animations stay untouched.
+     * [shift] = y of the list's origin inside the area. Returns how far the lowest card reaches past the bottom.
+     */
+    private fun motion(list: ViewGroup, shift: Float, areaH: Float, open: Float, d: Float): Float {
+        var past = 0f
+        var index = 0
+        for (i in 0 until list.childCount) {
+            val c = list.getChildAt(i)
+            val name = c.javaClass.name
+            val row = name.endsWith("ExpandableNotificationRow")
+            if (!row && !name.endsWith("SectionHeaderView")) continue
+            if (c.visibility != View.VISIBLE || c.width <= 0 || c.height <= 0) continue
+            if (row && pinned(c)) { still(c); continue }
+            val h = (actualHeight(c) ?: c.height).toFloat()
+            val top = shift + c.y
+            past = maxOf(past, top + h - areaH)
+            // only the last part of a card (at most 96 dp) drives the effect: a tall card does not shrink while mostly visible
+            val zone = kotlin.math.min(h, 96f * d).coerceAtLeast(1f)
+            val inTop = ((top + h) / zone).coerceIn(0f, 1f)
+            val inBottom = ((areaH - top) / zone).coerceIn(0f, 1f)
+            val atTopEdge = inTop < inBottom
+            val seen = kotlin.math.min(inTop, inBottom).let { it * it * (3f - 2f * it) }
+            val swipe = if (row) (kotlin.math.abs(swiped(c)) / c.width).coerceIn(0f, 1f) else 0f
+            val scale = (0.9f + 0.1f * seen) * (1f - 0.04f * swipe)
+            val rise = (1f - open) * kotlin.math.min(index, 6) * 16f * d
+            val alpha = (0.15f + 0.85f * seen) * (1f - 0.45f * swipe)
+            index++
+            val now = intArrayOf((scale * 1000).toInt(), rise.toInt(), (alpha * 255).toInt(), if (atTopEdge) h.toInt() else 0, c.width)
+            if (moved[c]?.contentEquals(now) == true && c.transitionAlpha == now[2] / 255f) continue
+            moved[c] = now
+            matrix.setScale(scale, scale, c.width / 2f, if (atTopEdge) h else 0f)
+            matrix.postTranslate(0f, rise)
+            c.animationMatrix = matrix
+            c.transitionAlpha = now[2] / 255f
+        }
+        return past
+    }
+
+    private fun still(c: View) {
+        if (moved.remove(c) == null) return
+        c.animationMatrix = null
+        c.transitionAlpha = 1f
+    }
+
+    private fun pinned(c: View) = try { c.javaClass.getMethod("isPinned").invoke(c) == true } catch (_: Throwable) { false }
+
+    private fun swiped(c: View) = try { c.javaClass.getMethod("getTranslation").invoke(c) as Float } catch (_: Throwable) { 0f }
+
+    private fun actualHeight(c: View): Int? {
+        var cls: Class<*>? = c.javaClass
+        while (cls != null) {
+            try { return (cls.getDeclaredField("mActualHeight").apply { isAccessible = true }.get(c) as Int).takeIf { it > 0 } }
+            catch (_: NoSuchFieldException) { cls = cls.superclass }
+            catch (_: Throwable) { return null }
+        }
+        return null
     }
 
     /** The stock footer is replaced by the card header; the rows themselves are skinned by [NotifPaint]. */
@@ -224,6 +305,7 @@ internal object ShadeNotifs {
         held = null
         undress()
         restore(list)
+        for (c in moved.keys.toList()) still(c)
         area.setEmpty()
         list.translationY = oldY
         list.clipBounds = oldClip

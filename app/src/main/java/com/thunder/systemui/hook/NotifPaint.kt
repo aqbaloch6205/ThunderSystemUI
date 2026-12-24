@@ -25,7 +25,7 @@ import android.widget.TextView
 import java.util.WeakHashMap
 
 /**
- * v159: ColorOS 17 style glass card, light or dark with the system theme ("Frosted" switch = dense). The card is a drawable on the notification ROW, and the stock background view
+ * v159: ColorOS 17 style glass card, light or dark with the system theme ("Frosted" switch = milky blurred glass). The card is a drawable on the notification ROW, and the stock background view
  * is hidden as a whole (transitionAlpha 0), so nothing that view paints can show. `thunder_skin_notif` = 0 = stock.
  */
 internal object NotifPaint {
@@ -139,9 +139,9 @@ internal object NotifPaint {
             if (r.height() <= 0f) return
             val night = night(row)
             val pinned = call(row, "isPinned") == true
-            // a heads-up sits on a bright app: nearly solid. Frosted = dense; default = the panel's clear glass
+            // a heads-up sits on a bright app: nearly solid. Frosted = blur + milky tint, still see-through; default = clear glass
             val color = if (pinned) (if (night) 0xF5232428.toInt() else 0xF5E4E6EC.toInt())
-                else if (l.frost) (if (night) 0xE62A2B30.toInt() else 0xE6D6D9E0.toInt())
+                else if (l.frost) (if (night) 0x5C8A8C94 else 0xBFDADDE4.toInt())
                 else (if (night) 0x2EFFFFFF else 0xB3D4D7DF.toInt())
             val clear = !pinned && !l.frost
             val radius = minOf(22f * d, r.height() / 2f)
@@ -158,13 +158,21 @@ internal object NotifPaint {
             }
             fill.color = color
             if (clear) { ShadeGlass.host = row; ShadeGlass.light = !night; ShadeGlass.under(c, r, radius, d); ShadeGlass.light = false }
+            if (!pinned && l.frost) {
+                ShadeGlass.host = row
+                // the blurred picture first, pulled down a little on dark so white text stays readable over bright screens
+                if (ShadeGlass.frost(c, r, radius)) {
+                    if (night) { fill.color = 0x40000000; c.drawRoundRect(r, radius, radius, fill) }
+                } else if (night) { fill.color = 0x66282A30; c.drawRoundRect(r, radius, radius, fill) }
+                fill.color = color
+            }
             c.drawRoundRect(r, radius, radius, fill)
             rim.strokeWidth = d
             // the same edge light as the panel's plates: from the top left to the bottom right
             rim.shader = LinearGradient(r.left, r.top, r.right, r.bottom,
                 if (night) 0x66FFFFFF else 0x99FFFFFF.toInt(), if (night) 0x0DFFFFFF else 0x26FFFFFF, Shader.TileMode.CLAMP)
             c.drawRoundRect(r, radius, radius, rim)
-            if (clear) ThunderSkin.shine(c, r, radius, d)
+            if (!pinned) ThunderSkin.shine(c, r, radius, d)
             c.restore()
         }
 

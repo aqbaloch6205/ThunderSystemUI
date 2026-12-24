@@ -273,6 +273,18 @@ object ShadeGlass {
         } catch (t: Throwable) { Log.w(TAG, "lens failed", t); false }
     }
 
+    /** v160: frosted plate: the strongly blurred screen cut to the plate. Draw it before the tint. false = no picture. */
+    fun frost(c: Canvas, r: RectF, rad: Float): Boolean {
+        val bmp = sheet?.takeIf { enabled } ?: return false
+        if (!c.isHardwareAccelerated || r.width() <= 0f || r.height() <= 0f) return false
+        return try {
+            sheetPaint.shader = source(bmp) ?: return false
+            sheetPaint.alpha = 255
+            c.drawRoundRect(r, rad, rad, sheetPaint)
+            true
+        } catch (t: Throwable) { Log.w(TAG, "frost failed", t); false }
+    }
+
     /** The blurred screen behind the whole sheet. */
     fun backdrop(c: Canvas, path: Path): Boolean {
         val bmp = sheet ?: return false

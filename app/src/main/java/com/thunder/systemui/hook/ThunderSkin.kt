@@ -89,7 +89,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v159"
+    private const val BUILD = "v161"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -3801,8 +3801,62 @@ object ThunderSkin {
         private val cross = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.text; strokeWidth = 1.8f * d; strokeCap = Paint.Cap.ROUND }
         private val round = GlassBox(pal, d, 18f)
         private val history = GlassBox(pal, d, 18f)
+        // v161: the empty page: a glass bell, two lines and a way to the history
+        private val bell = GlassBox(pal, d, 40f)
+        private val more = GlassBox(pal, d, 20f)
+        private val moreAt = RectF()
+        private val bellPath = Path()
+        private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.text; textSize = 16f * sp; typeface = face(true); textAlign = Paint.Align.CENTER }
+        private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.sub; textSize = 13f * sp; typeface = face(false); textAlign = Paint.Align.CENTER }
+        private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.2f * d; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = pal.text }
+        private var emptyAt = 0L
+
+        /** Bell and texts settle in with a small spring; a short card keeps only the text. */
+        private fun drawEmpty(c: Canvas) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (emptyAt == 0L) emptyAt = now
+            val t = ((now - emptyAt) / 520f).coerceIn(0f, 1f)
+            val spring = 1f - Math.exp(-6.0 * t).toFloat() * Math.cos(7.0 * t).toFloat()
+            val cx = width / 2f
+            moreAt.setEmpty()
+            if (height < 190f * d) {
+                c.drawText("No notifications", cx, minOf(height / 2f, 48f * d), big)
+            } else {
+                val block = 190f * d
+                val top = ((height - block) * 0.4f).coerceIn(0f, 140f * d)
+                val n = c.save()
+                c.translate(0f, (1f - spring) * 18f * d)
+                val k = 0.9f + 0.1f * spring
+                c.scale(k, k, cx, top + block / 2f)
+                val cy = top + 44f * d
+                bell.layout(cx - 40f * d, cy - 40f * d, cx + 40f * d, cy + 40f * d)
+                bell.draw(c)
+                // the bell swings once as it arrives
+                c.save()
+                c.rotate((Math.sin(t * Math.PI * 4).toFloat()) * 12f * (1f - t), cx, cy - 16f * d)
+                bellPath.rewind()
+                bellPath.moveTo(cx - 16f * d, cy + 9f * d)
+                bellPath.cubicTo(cx - 9f * d, cy + 3f * d, cx - 13f * d, cy - 14f * d, cx, cy - 14f * d)
+                bellPath.cubicTo(cx + 13f * d, cy - 14f * d, cx + 9f * d, cy + 3f * d, cx + 16f * d, cy + 9f * d)
+                bellPath.close()
+                c.drawPath(bellPath, line)
+                c.drawLine(cx, cy - 18f * d, cx, cy - 14f * d, line)
+                c.drawLine(cx - 4f * d, cy + 15f * d, cx + 4f * d, cy + 15f * d, line)
+                c.restore()
+                c.drawText("No notifications", cx, top + 116f * d, big)
+                c.drawText("You're all caught up", cx, top + 138f * d, small)
+                val half = small.measureText("Notification history") / 2f + 20f * d
+                moreAt.set(cx - half, top + 156f * d, cx + half, top + 190f * d)
+                more.layout(moreAt.left, moreAt.top, moreAt.right, moreAt.bottom)
+                more.draw(c)
+                c.drawText("Notification history", cx, moreAt.centerY() + small.textSize * 0.36f, small)
+                c.restoreToCount(n)
+            }
+            if (t < 1f) postInvalidateOnAnimation()
+        }
         /** The notification settings, read on every open. */
         fun reload() {
+            emptyAt = 0L
             on = ShadeNotifs.enabled(this)
             invalidate()
         }
@@ -3848,7 +3902,7 @@ object ThunderSkin {
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
-            val b = button(e.x, e.y)
+            val b = if (!ShadeNotifs.live && moreAt.contains(e.x, e.y)) 2 else button(e.x, e.y)
             if (e.actionMasked == MotionEvent.ACTION_DOWN) return b != 0
             if (e.actionMasked == MotionEvent.ACTION_UP) {
                 if (b == 1) ShadeNotifs.clearAll()
@@ -3860,10 +3914,11 @@ object ThunderSkin {
         override fun onDraw(c: Canvas) {
             ShadeGlass.host = this
             if (!ShadeNotifs.live) {
-                // v152: empty = only the text, no card
-                c.drawText("No notifications", width / 2f, minOf(height / 2f, 96f * d), chip)
+                drawEmpty(c)
                 return
             }
+            emptyAt = 0L
+            moreAt.setEmpty()
             // v142: no outer box, every notification is its own glass card (ColorOS style)
             c.drawText("Notifications", 6f * d, 33f * d, title)
             round.draw(c)
