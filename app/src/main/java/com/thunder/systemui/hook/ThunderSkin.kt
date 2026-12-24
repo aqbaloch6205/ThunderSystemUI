@@ -89,7 +89,7 @@ object ThunderSkin {
     const val KEY = "thunder_skin"
     const val KEY_SINGLE = "thunder_shade_single"
     private const val MIN_OPEN = 0.02f
-    private const val BUILD = "v161"
+    private const val BUILD = "v162"
     // v75f: a muted interactive stock view (notification list, QS frame) is also pushed far off screen: touch hit-testing uses the transformed
     // bounds, so no touch can ever reach it, whoever dispatches it and in whatever Z order. Layout and visibility stay stock.
     private const val SHOVE_X = 100000f
@@ -313,6 +313,11 @@ object ThunderSkin {
         }
         // v141: a touch on the real notification rows goes the stock way, straight to the stock list
         if (a == MotionEvent.ACTION_DOWN && ShadeNotifs.hits(e.rawX, e.rawY)) gated = false
+        // v162: a pull down at the top of the list: stock gets a CANCEL once, the rest of the gesture stays with our spring
+        if (!gated) when (ShadeNotifs.pull(e)) {
+            1 -> { e.action = MotionEvent.ACTION_CANCEL; return -1 }
+            2 -> return 1
+        }
         if (!gated || s == null) return -1
         val rv = root as? ViewGroup ?: return -1
         val panel = s.parent as? ViewGroup ?: return -1

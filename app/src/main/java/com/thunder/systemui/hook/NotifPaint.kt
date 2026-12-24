@@ -189,8 +189,9 @@ internal object NotifPaint {
             if (on && (!buttons.containsKey(v) || v.currentTextColor != ink)) {
                 if (!buttons.containsKey(v)) buttons[v] = arrayOf(v.background, v.textColors)
                 val pill = GradientDrawable().apply { cornerRadius = 100f * d; setColor(if (night(v)) 0x24FFFFFF else 0x14000000) }
-                v.background = InsetDrawable(pill, (3 * d).toInt(), (6 * d).toInt(), (3 * d).toInt(), (6 * d).toInt())
-                v.setPadding((14 * d).toInt(), 0, (14 * d).toInt(), 0)
+                // v162: the pill ends inside the card (stock cuts the row at its height), the text moves up with it
+                v.background = InsetDrawable(pill, (3 * d).toInt(), (4 * d).toInt(), (3 * d).toInt(), (13 * d).toInt())
+                v.setPadding((14 * d).toInt(), 0, (14 * d).toInt(), (8 * d).toInt())
                 v.setTextColor(ink)
             } else if (!on) buttons.remove(v)?.let { v.background = it[0] as? Drawable; (it[1] as? ColorStateList)?.let(v::setTextColor) }
         } else if (v is ViewGroup && depth < 14) for (i in 0 until v.childCount) pills(v.getChildAt(i), on, depth + 1)

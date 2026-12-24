@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.TextView
 import android.content.res.ColorStateList
@@ -26,7 +27,7 @@ internal object ShadeNotifs {
     private const val TAG = "ThunderSkin"
     const val KEY = "thunder_skin_notif"
     private const val PULL = 0.75f
-    private const val FADE_TOP = 36f
+    private const val FADE_TOP = 40f
     private const val FADE_BOTTOM = 64f
     private const val STIFFNESS = 320f
     private val DAMPING = 2f * 0.78f * kotlin.math.sqrt(STIFFNESS)
@@ -40,8 +41,6 @@ internal object ShadeNotifs {
     /** v158: how far we show the rows away from their rest place; a spring always brings it back to 0. */
     private var offset = 0f
     private var velocity = 0f
-    /** The unresisted pull behind [offset] while the finger is down. */
-    private var raw = 0f
     private var frameAt = 0L
     private var reach = 600f
     /** v158: the finger is dragging the quick settings stage: the rows stick to the card. */
@@ -61,17 +60,66 @@ internal object ShadeNotifs {
     private var touched = false
     private var faded = -1
 
-    /** The finger on the shade: it pulls the rows with resistance, letting go hands them to the spring. */
+    /** v162: our own pull at the top of the list. Stock never sees it, so nothing but this can push the rows down. */
+    private var pulling = false
+    private var downX = 0f
+    private var lastY = 0f
+    private var run = 0f
+    private var takeY = 0f
+    private var takeRaw = 0f
+    private var onRows = false
+    private var calm = 0
+    private var last = 0f
+    /** How far the cards reach past the top / bottom edge right now. */
+    private var overTop = 0f
+    private var overBottom = 0f
+
     fun touch(action: Int) {
-        if (action == MotionEvent.ACTION_DOWN) {
-            touching = true; touched = true; pinned = false
-            velocity = 0f; raw = unrubber(offset) // catching a running spring does not jump
-        }
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-            touching = false; raw = 0f; frameAt = 0L
-            held?.postInvalidateOnAnimation()
-        }
+        if (action == MotionEvent.ACTION_DOWN) { touching = true; touched = true; pinned = false }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) { touching = false; held?.postInvalidateOnAnimation() }
     }
+
+    /**
+     * v162: a pull down that starts (or arrives) at the top of the list is ours. 0 = leave the event to stock, 1 = stock must
+     * get it as CANCEL (the takeover), 2 = swallow it. Scrolling is never touched, the spring only runs after the finger lifts.
+     */
+    fun pull(e: MotionEvent): Int {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pulling = false; run = 0f
+                downX = e.rawX; lastY = e.rawY
+                onRows = hits(e.rawX, e.rawY)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val list = held ?: return if (pulling) 2 else 0
+                if (pulling) {
+                    val raw = takeRaw + e.rawY - takeY
+                    offset = if (pinned) 0f else rubber(raw)
+                    list.postInvalidateOnAnimation()
+                    return 2
+                }
+                if (!onRows) return 0
+                val dy = e.rawY - lastY
+                lastY = e.rawY
+                run = if (scrollOf(list) <= 0 && dy > 0f) run + dy else 0f
+                if (run > ViewConfiguration.get(list.context).scaledTouchSlop * 0.8f && run > kotlin.math.abs(e.rawX - downX)) {
+                    pulling = true
+                    takeY = e.rawY
+                    takeRaw = unrubber(offset) // a running spring is caught where it is
+                    velocity = 0f; frameAt = 0L
+                    return 1
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (pulling) {
+                pulling = false; frameAt = 0L
+                held?.postInvalidateOnAnimation()
+                return 2
+            }
+        }
+        return if (pulling) 2 else 0
+    }
+
+    private fun scrollOf(list: View) = try { list.javaClass.getMethod("getOwnScrollY").invoke(list) as Int } catch (_: Throwable) { 0 }
 
     private fun rubber(x: Float): Float { val a = kotlin.math.abs(x) * PULL; return Math.copySign(reach * a / (reach + a), x) }
 
@@ -105,30 +153,32 @@ internal object ShadeNotifs {
     /** [header] = height of the card's title row in pixels. */
     fun sync(card: View, header: Float, alpha: Float) {
         val list = list(card) ?: return release()
-        val rows = firstRowY(list) ?: return release()
-        val scroll = try { list.javaClass.getMethod("getOwnScrollY").invoke(list) as Int } catch (_: Throwable) { 0 }
+        val rows = firstRowY(list)
+        // rows that are only hidden for a moment keep the list; an empty list lets it go
+        if (rows == null && (held !== list || !hasRows(list))) return release()
+        val scroll = scrollOf(list)
         if (held !== list) {
             release()
             held = list
             oldY = list.translationY
             oldClip = list.clipBounds
             home = Float.NaN
-            offset = 0f; velocity = 0f; raw = 0f; frameAt = 0L
+            offset = 0f; velocity = 0f; frameAt = 0L; calm = 0
         }
-        // v158: at the top of the list every move stock makes on its own (overscroll, the hidden quick settings pushing the
-        // rows down, a removed first row) is taken out of the list position and goes into our spring instead. So the list
-        // always comes back to start right under the header. Scrolled, the anchor is held.
-        if (scroll <= 0 || home.isNaN()) {
+        // v162: the rest place is held while anything moves. Only when the finger is off and the rows have been still for a few
+        // frames somewhere else, the spring carries the list there. Nothing is corrected during a scroll.
+        var waiting = false
+        if (rows != null && scroll <= 0) {
             val anchor = rows + scroll
-            val moved = if (home.isNaN()) 0f else anchor - home
-            home = anchor
-            if (!touched || pinned) { offset = 0f; velocity = 0f; raw = 0f }
-            else if (moved != 0f) {
-                if (touching) { raw += moved; offset = rubber(raw) } else offset += moved
+            calm = if (kotlin.math.abs(anchor - last) < 0.5f) calm + 1 else 0
+            last = anchor
+            if (home.isNaN() || !touched) { home = anchor; offset = 0f; velocity = 0f }
+            else if (!touching && kotlin.math.abs(anchor - home) > 0.5f) {
+                if (calm >= 6 && offset == 0f) { offset = anchor - home; home = anchor } else waiting = true
             }
-        }
+        } else if (home.isNaN()) home = (rows ?: 0f) + scroll
         reach = 220f * card.resources.displayMetrics.density
-        if (!touching && (offset != 0f || velocity != 0f)) settle()
+        if (!pulling && (offset != 0f || velocity != 0f)) settle()
         atTop = scroll <= 0
 
         card.getLocationOnScreen(at)
@@ -154,10 +204,12 @@ internal object ShadeNotifs {
         dress(list)
         val d = card.resources.displayMetrics.density
         // v161: how strong each edge fade is grows with what is hidden behind it, so it never pops on or off
-        val below = motion(list, baseY + y - area.top, area.height().toFloat(), alpha.coerceIn(0f, 1f), d)
-        fade(list, t, area.height(), (scroll / (40f * d)).coerceIn(0f, 1f), (below / (40f * d)).coerceIn(0f, 1f), d)
+        motion(list, baseY + y - area.top, area.height().toFloat(), alpha.coerceIn(0f, 1f), d)
+        // v162: the edge is see-through as soon as a card reaches it (12 dp is enough for the full fade), whatever moved it there
+        val above = maxOf(overTop, scroll.toFloat())
+        fade(list, t, area.height(), (above / (12f * d)).coerceIn(0f, 1f), (overBottom / (12f * d)).coerceIn(0f, 1f), d)
         // keep the frames coming until the spring rests
-        if (!touching && offset != 0f) { list.postInvalidateOnAnimation(); card.postInvalidateOnAnimation() }
+        if (waiting || (!pulling && offset != 0f)) { list.postInvalidateOnAnimation(); card.postInvalidateOnAnimation() }
     }
 
     private var oldVelocity = 0
@@ -209,10 +261,11 @@ internal object ShadeNotifs {
      * v161: every card moves on its own. It shrinks and dims as it leaves through the top or bottom edge (and grows back as
      * it comes in), gives way while it is swiped, and the cards rise one after another while the shade opens. Only the
      * animation matrix and the transition alpha are used: stock never sets them, so its own animations stay untouched.
-     * [shift] = y of the list's origin inside the area. Returns how far the lowest card reaches past the bottom.
+     * [shift] = y of the list's origin inside the area.
      */
-    private fun motion(list: ViewGroup, shift: Float, areaH: Float, open: Float, d: Float): Float {
+    private fun motion(list: ViewGroup, shift: Float, areaH: Float, open: Float, d: Float) {
         var past = 0f
+        var above = 0f
         var index = 0
         for (i in 0 until list.childCount) {
             val c = list.getChildAt(i)
@@ -224,6 +277,7 @@ internal object ShadeNotifs {
             val h = (actualHeight(c) ?: c.height).toFloat()
             val top = shift + c.y
             past = maxOf(past, top + h - areaH)
+            above = maxOf(above, -top)
             // only the last part of a card (at most 96 dp) drives the effect: a tall card does not shrink while mostly visible
             val zone = kotlin.math.min(h, 96f * d).coerceAtLeast(1f)
             val inTop = ((top + h) / zone).coerceIn(0f, 1f)
@@ -243,7 +297,8 @@ internal object ShadeNotifs {
             c.animationMatrix = matrix
             c.transitionAlpha = now[2] / 255f
         }
-        return past
+        overTop = above
+        overBottom = past
     }
 
     private fun still(c: View) {
@@ -314,7 +369,8 @@ internal object ShadeNotifs {
         touched = false
         touching = false
         pinned = false
-        offset = 0f; velocity = 0f; raw = 0f; frameAt = 0L
+        offset = 0f; velocity = 0f; frameAt = 0L
+        pulling = false; onRows = false
         // muted again; if the skin is turning off, unmuteStock restores it right after
         list.transitionAlpha = 0f
         list.translationX = 100000f
@@ -328,6 +384,8 @@ internal object ShadeNotifs {
                 .invoke(list, 0, true, false)
         } catch (t: Throwable) { Log.w(TAG, "clear all failed", t) }
     }
+
+    private fun hasRows(list: ViewGroup) = (0 until list.childCount).any { list.getChildAt(it).javaClass.name.endsWith("ExpandableNotificationRow") }
 
     /** Y of the highest visible notification row, null = the list has none. */
     private fun firstRowY(list: ViewGroup): Float? {

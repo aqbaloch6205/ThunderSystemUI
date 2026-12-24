@@ -349,3 +349,6 @@ Cards are clear glass by default ("Frosted notification cards" = dense, off by d
 
 ## v161 (app only, versionCode 161)
 Notification list (single and split): soft fade at both edges that grows with the hidden amount; cards shrink and dim as they leave an edge, react to the swipe, and rise one after another on open. New empty page (bell, two lines, history button). Restart SystemUI after installing. Not compiled or tested on a device.
+
+## v162 (app only, versionCode 162)
+Spring rewritten: a pull down at the top of the list is taken away from stock (stock gets CANCEL), the rows follow with a rubber band and spring back only after release; nothing is corrected during a scroll. Edge fade now follows where the cards really are. Action pills no longer cut at the card bottom. Restart SystemUI after installing. Not compiled or tested on a device.
