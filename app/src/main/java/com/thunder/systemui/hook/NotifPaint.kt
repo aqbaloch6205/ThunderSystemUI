@@ -60,7 +60,7 @@ internal object NotifPaint {
     fun stackExtra(container: View): Int {
         roomy = true
         val l = look(container)
-        return if (l.on && !locked(container)) (14f * container.resources.displayMetrics.density).toInt() else 0
+        return if (l.on && !locked(container)) (16f * container.resources.displayMetrics.density).toInt() else 0
     }
 
     /** v152: no stack cards on the lock screen: space is tight there and the extra height squeezed the next row. */
@@ -131,7 +131,7 @@ internal object NotifPaint {
             var bottom = (height - under).toFloat()
             if (!growing && open && l.split) head(row, kids!!)?.let { bottom = minOf(bottom, it.toFloat()) }
             val stack = !growing && group && !open && roomy && !locked(row)
-            if (stack) bottom -= 14f * d
+            if (stack) bottom -= 16f * d
 
             // swipe moves the stock background view: the card goes with it
             val x = (row.width - width) / 2f + bg.translationX
@@ -148,12 +148,17 @@ internal object NotifPaint {
 
             c.save()
             c.clipRect(r.left - d, cut.toFloat(), r.right + d, (height - under).toFloat())
+            // a collapsed group: two whole cards behind, each narrower and 8 dp lower, only their lower edge shows
             if (stack) for (k in 2 downTo 1) {
                 c.save()
-                c.clipRect(r.left, r.bottom + (k - 1) * 6f * d, r.right, r.bottom + k * 6f * d)
-                val inset = k * 14f * d
-                fill.color = (color and 0x00FFFFFF) or ((Color.alpha(color) * (if (k == 1) 0.75f else 0.5f)).toInt() shl 24)
-                c.drawRoundRect(r.left + inset, r.top, r.right - inset, r.bottom + k * 6f * d, radius, radius, fill)
+                c.clipRect(r.left, r.bottom + (k - 1) * 8f * d, r.right, r.bottom + k * 8f * d)
+                val inset = k * 12f * d
+                fill.color = (color and 0x00FFFFFF) or ((Color.alpha(color) * (if (k == 1) 0.8f else 0.55f)).toInt() shl 24)
+                c.drawRoundRect(r.left + inset, r.top, r.right - inset, r.bottom + k * 8f * d, radius, radius, fill)
+                rim.strokeWidth = d
+                rim.shader = null
+                rim.color = if (night) 0x33FFFFFF else 0x66FFFFFF
+                c.drawRoundRect(r.left + inset, r.top, r.right - inset, r.bottom + k * 8f * d, radius, radius, rim)
                 c.restore()
             }
             fill.color = color
@@ -168,6 +173,7 @@ internal object NotifPaint {
             }
             c.drawRoundRect(r, radius, radius, fill)
             rim.strokeWidth = d
+            rim.color = -1
             // the same edge light as the panel's plates: from the top left to the bottom right
             rim.shader = LinearGradient(r.left, r.top, r.right, r.bottom,
                 if (night) 0x66FFFFFF else 0x99FFFFFF.toInt(), if (night) 0x0DFFFFFF else 0x26FFFFFF, Shader.TileMode.CLAMP)

@@ -59,6 +59,7 @@ internal object ShadeNotifs {
     private var touching = false
     private var touched = false
     private var faded = -1
+    private var shelf: WeakReference<View>? = null
 
     /** v162: our own pull at the top of the list. Stock never sees it, so nothing but this can push the rows down. */
     private var pulling = false
@@ -204,9 +205,11 @@ internal object ShadeNotifs {
         dress(list)
         val d = card.resources.displayMetrics.density
         // v161: how strong each edge fade is grows with what is hidden behind it, so it never pops on or off
-        motion(list, baseY + y - area.top, area.height().toFloat(), alpha.coerceIn(0f, 1f), d)
+        val range = scrollRange(list)
+        motion(list, baseY + y - area.top, area.height().toFloat(), alpha.coerceIn(0f, 1f), d, if (range < 0) -1f else maxOf(0, range - scroll).toFloat())
         // v162: the edge is see-through as soon as a card reaches it (12 dp is enough for the full fade), whatever moved it there
-        val above = maxOf(overTop, scroll.toFloat())
+        // at rest nothing is faded at the top, only when the list is scrolled or pushed up
+        val above = if (scroll > 0) maxOf(overTop, scroll.toFloat()) else if (offset < 0f) overTop else 0f
         fade(list, t, area.height(), (above / (12f * d)).coerceIn(0f, 1f), (overBottom / (12f * d)).coerceIn(0f, 1f), d)
         // keep the frames coming until the spring rests
         if (waiting || (!pulling && offset != 0f)) { list.postInvalidateOnAnimation(); card.postInvalidateOnAnimation() }
@@ -253,58 +256,97 @@ internal object ShadeNotifs {
             RenderEffect.createShaderEffect(mask), BlendMode.DST_IN))
     }
 
-    /** What we last put on a row: scale, shift, opacity. */
+    /** What we last put on a row: scale, shift, opacity, cut. */
     private val moved = WeakHashMap<View, IntArray>()
     private val matrix = Matrix()
 
     /**
-     * v161: every card moves on its own. It shrinks and dims as it leaves through the top or bottom edge (and grows back as
-     * it comes in), gives way while it is swiped, and the cards rise one after another while the shade opens. Only the
-     * animation matrix and the transition alpha are used: stock never sets them, so its own animations stay untouched.
-     * [shift] = y of the list's origin inside the area.
+     * v163: the cards move one by one, top to bottom. Near the bottom they stop and pile up as a deck (each one a bit smaller
+     * and lower than the one in front), the card above slides over the pile and nothing shows through it. At the top a card
+     * shrinks and dims as it leaves. Swipe and open animations as before. Stock never sets the animation matrix, transition
+     * alpha or render effect of a row. [shift] = y of the list's origin inside the area, [remaining] = how far stock can
+     * still scroll (-1 = unknown).
      */
-    private fun motion(list: ViewGroup, shift: Float, areaH: Float, open: Float, d: Float) {
-        var past = 0f
-        var above = 0f
-        var index = 0
+    private fun motion(list: ViewGroup, shift: Float, areaH: Float, open: Float, d: Float, remaining: Float) {
+        val cards = ArrayList<View>()
         for (i in 0 until list.childCount) {
             val c = list.getChildAt(i)
             val name = c.javaClass.name
-            val row = name.endsWith("ExpandableNotificationRow")
-            if (!row && !name.endsWith("SectionHeaderView")) continue
+            if (!name.endsWith("ExpandableNotificationRow") && !name.endsWith("SectionHeaderView")) continue
             if (c.visibility != View.VISIBLE || c.width <= 0 || c.height <= 0) continue
-            if (row && pinned(c)) { still(c); continue }
+            if (name.endsWith("ExpandableNotificationRow") && pinned(c)) { still(c); continue }
+            cards.add(c)
+        }
+        cards.sortBy { it.y }
+        // the line the deck stands on; it moves down at the end of the list, so the last card always comes out of the pile
+        var line = areaH - 48f * d
+        val lowest = cards.lastOrNull()
+        if (lowest != null && remaining >= 0f) {
+            val end = shift + lowest.y + (actualHeight(lowest) ?: lowest.height) - remaining
+            line = end.coerceIn(line, maxOf(line, areaH - 8f * d))
+        }
+        var past = 0f
+        var above = 0f
+        var front = -100000f
+        for ((index, c) in cards.withIndex()) {
+            val row = c.javaClass.name.endsWith("ExpandableNotificationRow")
             val h = (actualHeight(c) ?: c.height).toFloat()
             val top = shift + c.y
-            past = maxOf(past, top + h - areaH)
             above = maxOf(above, -top)
-            // only the last part of a card (at most 96 dp) drives the effect: a tall card does not shrink while mostly visible
+            // top edge: only the last part of a card (at most 96 dp) drives the effect
             val zone = kotlin.math.min(h, 96f * d).coerceAtLeast(1f)
-            val inTop = ((top + h) / zone).coerceIn(0f, 1f)
-            val inBottom = ((areaH - top) / zone).coerceIn(0f, 1f)
-            val atTopEdge = inTop < inBottom
-            val seen = kotlin.math.min(inTop, inBottom).let { it * it * (3f - 2f * it) }
+            val seen = ((top + h) / zone).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+            // bottom: a tall card stops by its upper part
+            val hold = kotlin.math.min(h, 120f * d)
+            val over = top - (line - hold)
+            val depth = if (row && over > 0f) over / (hold + 8f * d) else 0f
+            val deep = kotlin.math.min(depth, 2f)
             val swipe = if (row) (kotlin.math.abs(swiped(c)) / c.width).coerceIn(0f, 1f) else 0f
-            val scale = (0.9f + 0.1f * seen) * (1f - 0.04f * swipe)
+            val scale = (0.9f + 0.1f * seen) * (1f - 0.05f * deep) * (1f - 0.04f * swipe)
             val rise = (1f - open) * kotlin.math.min(index, 6) * 16f * d
-            val alpha = (0.15f + 0.85f * seen) * (1f - 0.45f * swipe)
-            index++
-            val now = intArrayOf((scale * 1000).toInt(), rise.toInt(), (alpha * 255).toInt(), if (atTopEdge) h.toInt() else 0, c.width)
-            if (moved[c]?.contentEquals(now) == true && c.transitionAlpha == now[2] / 255f) continue
+            var alpha = (0.15f + 0.85f * seen) * (1f - 0.45f * swipe) * (1f - 0.15f * deep)
+            if (depth > 2f) alpha *= (3f - depth).coerceIn(0f, 1f)
+            // where the card is shown: held on the line, or shrinking towards its lower edge at the top
+            val shown = if (depth > 0f) line - hold + 14f * d * deep else top + h * (1f - scale) * (if (seen < 1f) 1f else 0f)
+            val shownTop = shown + rise
+            // everything that would sit behind the card in front is cut away
+            val cut = if (front + 3f * d > shownTop) ((front + 3f * d - shownTop) / scale).toInt().coerceAtLeast(0) else 0
+            if (alpha > 0.05f) front = maxOf(front, shownTop + h * scale)
+            past = maxOf(past, shownTop + h * scale - areaH)
+
+            val now = intArrayOf((scale * 1000).toInt(), (shown - top + rise).toInt(), (alpha * 255).toInt(), cut, c.width)
+            val old = moved[c]
+            if (old != null && old.contentEquals(now) && c.transitionAlpha == now[2] / 255f) continue
             moved[c] = now
-            matrix.setScale(scale, scale, c.width / 2f, if (atTopEdge) h else 0f)
-            matrix.postTranslate(0f, rise)
+            matrix.setScale(scale, scale, c.width / 2f, 0f)
+            matrix.postTranslate(0f, shown - top + rise)
             c.animationMatrix = matrix
             c.transitionAlpha = now[2] / 255f
+            if ((old?.get(3) ?: 0) != cut) clip(c, cut, h)
         }
         overTop = above
         overBottom = past
     }
 
+    /** Hides the upper [cut] pixels of a row with a mask; stock keeps its own clip bounds. */
+    private fun clip(c: View, cut: Int, h: Float) {
+        if (cut <= 0) { c.setRenderEffect(null); return }
+        val end = maxOf(h, cut + 2f)
+        val edge = (cut / end).coerceIn(0f, 0.999f)
+        val mask = LinearGradient(0f, 0f, 0f, end, intArrayOf(0, 0, -1, -1), floatArrayOf(0f, edge, (edge + 1f / end).coerceAtMost(1f), 1f), Shader.TileMode.CLAMP)
+        c.setRenderEffect(RenderEffect.createBlendModeEffect(RenderEffect.createOffsetEffect(0f, 0f),
+            RenderEffect.createShaderEffect(mask), BlendMode.DST_IN))
+    }
+
+    private fun scrollRange(list: View) = try {
+        list.javaClass.getDeclaredMethod("getScrollRange").apply { isAccessible = true }.invoke(list) as Int
+    } catch (_: Throwable) { -1 }
+
     private fun still(c: View) {
         if (moved.remove(c) == null) return
         c.animationMatrix = null
         c.transitionAlpha = 1f
+        c.setRenderEffect(null)
     }
 
     private fun pinned(c: View) = try { c.javaClass.getMethod("isPinned").invoke(c) == true } catch (_: Throwable) { false }
@@ -334,6 +376,8 @@ internal object ShadeNotifs {
                 c.translationX = 100000f
                 continue
             }
+            // v163: the deck replaces the stock shelf
+            if (name.endsWith("NotificationShelf")) { shelf = WeakReference(c); if (c.transitionAlpha != 0f) c.transitionAlpha = 0f; continue }
             if (name.endsWith("SectionHeaderView")) { whiten(c, 0); continue }
             if (c.visibility == View.VISIBLE && name.endsWith("ExpandableNotificationRow") && c.y + listY + c.height > area.bottom) over = true
         }
@@ -349,6 +393,8 @@ internal object ShadeNotifs {
 
     private fun undress() {
         overflow = false
+        shelf?.get()?.transitionAlpha = 1f
+        shelf = null
         for ((r, x) in footers) r.get()?.translationX = x
         footers.clear()
         for ((r, color) in titles) r.get()?.setTextColor(color)
@@ -390,13 +436,18 @@ internal object ShadeNotifs {
     /** Y of the highest visible notification row, null = the list has none. */
     private fun firstRowY(list: ViewGroup): Float? {
         var best: Float? = null
+        var header: Float? = null
         for (i in 0 until list.childCount) {
             val c = list.getChildAt(i)
             if (c.visibility != View.VISIBLE || c.height <= 0) continue
-            if (!c.javaClass.name.endsWith("ExpandableNotificationRow")) continue
+            val name = c.javaClass.name
+            // v163: a section header ("Silent") above the first row is part of the list's start, it must not be cut off
+            if (name.endsWith("SectionHeaderView")) { if (c.alpha > 0.01f && (header == null || c.y < header)) header = c.y; continue }
+            if (!name.endsWith("ExpandableNotificationRow")) continue
             if (best == null || c.y < best) best = c.y
         }
-        return best
+        val first = best ?: return null
+        return header?.let { kotlin.math.min(it, first) } ?: first
     }
 
     private fun list(from: View): ViewGroup? {
