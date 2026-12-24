@@ -116,7 +116,10 @@ internal object NotifPaint {
             val cut = if (growing) 0 else maxOf(int(bg, "mClipTopAmount"), int(bg, "mTopOverlap"))
             val under = if (growing) 0 else maxOf(int(bg, "mClipBottomAmount"), int(bg, "mBottomOverlap"))
             val actual = int(bg, "mActualHeight", -1)
-            val height = if (growing) int(bg, "mExpandAnimationHeight", row.height) else if (actual > -1) actual else row.height
+            val full = if (growing) int(bg, "mExpandAnimationHeight", row.height) else if (actual > -1) actual else row.height
+            // v164: stock may show less of a row than its height (rows of an open group): the card ends there, with round corners
+            val clip = if (growing) null else row.clipBounds
+            val height = if (clip != null && clip.bottom > 0) minOf(full, clip.bottom) else full
             val width = if (growing) int(bg, "mExpandAnimationWidth", row.width) else row.width
             if (cut + under >= height) return
 

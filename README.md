@@ -355,3 +355,6 @@ Spring rewritten: a pull down at the top of the list is taken away from stock (s
 
 ## v163 (app only, versionCode 163)
 Notification list: progressive blur inside both edge fades (longer at the top, softer at the bottom), and a two card deck under the list that grows with what is hidden below. Restart SystemUI after installing. Not compiled or tested on a device.
+
+## v164 (app only, versionCode 164)
+Card of a row ends where stock clips it (square corners in an open group). Diagnosis log `ThunderDump` for the list ending early on the full page. Restart SystemUI after installing. Not compiled or tested on a device.

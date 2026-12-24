@@ -63,6 +63,7 @@ internal object ShadeNotifs {
     private var touching = false
     private var touched = false
     private var faded = -1
+    private var dumped = false
 
     /** v163: the deck under the list, 0..1 for the first and the second card, and where the cards sit (card coordinates). */
     var deckOne = 0f
@@ -224,6 +225,7 @@ internal object ShadeNotifs {
         val above = maxOf(overTop, scroll.toFloat())
         fade(list, t, area.height(), (above / (12f * d)).coerceIn(0f, 1f), (overBottom / (12f * d)).coerceIn(0f, 1f), d)
         deck(card, list, baseX - cardX, d)
+        if (!dumped && !touching && calm >= 30) { dumped = true; dump(list, card) }
         // keep the frames coming until the spring rests
         if (waiting || (!pulling && offset != 0f)) { list.postInvalidateOnAnimation(); card.postInvalidateOnAnimation() }
     }
@@ -293,6 +295,51 @@ internal object ShadeNotifs {
         if (one == deckOne && two == deckTwo && x == deckLeft && w == deckWidth) return
         deckOne = one; deckTwo = two; deckLeft = x; deckWidth = w
         card.invalidate()
+    }
+
+    /**
+     * v164, diagnosis only: once per open, after the list rests, the numbers stock lays it out with (tag ThunderDump).
+     * Stock ends the stack above the card's bottom; these show which value does it.
+     */
+    private fun dump(list: ViewGroup, card: View) {
+        fun say(s: String) { s.chunked(900).forEach { Log.i("ThunderDump", it) } }
+        fun numbers(o: Any, stopAt: String): String {
+            val out = StringBuilder()
+            var cls: Class<*>? = o.javaClass
+            while (cls != null && cls.name != stopAt) {
+                for (f in cls.declaredFields) {
+                    if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
+                    if (f.type != Int::class.javaPrimitiveType && f.type != Float::class.javaPrimitiveType && f.type != Boolean::class.javaPrimitiveType) continue
+                    try { f.isAccessible = true; out.append(f.name).append('=').append(f.get(o)).append(' ') } catch (_: Throwable) {}
+                }
+                cls = cls.superclass
+            }
+            return out.toString()
+        }
+        fun rows(group: ViewGroup, depth: Int) {
+            for (i in 0 until group.childCount) {
+                val c = group.getChildAt(i)
+                if (c.visibility != View.VISIBLE) continue
+                val row = c.javaClass.name.endsWith("ExpandableNotificationRow")
+                if (row) say("row depth=$depth y=${c.y} h=${c.height} actual=${actualHeight(c)} clip=${c.clipBounds}")
+                if (c is ViewGroup && depth < 4) rows(c, if (row) depth + 1 else depth)
+            }
+        }
+        try {
+            val at = IntArray(2)
+            card.getLocationOnScreen(at)
+            say("card top=${at[1]} h=${card.height} list h=${list.height} ty=${list.translationY} area=$area home=$home")
+            say("list: " + numbers(list, "android.view.ViewGroup"))
+            var cls: Class<*>? = list.javaClass
+            while (cls != null && cls.name != "android.view.ViewGroup") {
+                for (f in cls.declaredFields) if (f.type.name.endsWith("AmbientState")) {
+                    f.isAccessible = true
+                    f.get(list)?.let { say("ambient: " + numbers(it, "java.lang.Object")) }
+                }
+                cls = cls.superclass
+            }
+            rows(list, 0)
+        } catch (t: Throwable) { Log.w("ThunderDump", "dump failed", t) }
     }
 
     /** What we last put on a row: scale, shift, opacity. */
@@ -411,6 +458,7 @@ internal object ShadeNotifs {
         list.clipBounds = oldClip
         list.setRenderEffect(null)
         faded = -1
+        dumped = false
         deckOne = 0f; deckTwo = 0f
         touched = false
         touching = false
