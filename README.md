@@ -352,12 +352,3 @@ Notification list (single and split): soft fade at both edges that grows with th
 
 ## v162 (app only, versionCode 162)
 Spring rewritten: a pull down at the top of the list is taken away from stock (stock gets CANCEL), the rows follow with a rubber band and spring back only after release; nothing is corrected during a scroll. Edge fade now follows where the cards really are. Action pills no longer cut at the card bottom. Restart SystemUI after installing. Not compiled or tested on a device.
-
-## v163 (app only, versionCode 163)
-Notification list: progressive blur inside both edge fades (longer at the top, softer at the bottom), and a two card deck under the list that grows with what is hidden below. Restart SystemUI after installing. Not compiled or tested on a device.
-
-## v164 (app only, versionCode 164)
-Card of a row ends where stock clips it (square corners in an open group). Diagnosis log `ThunderDump` for the list ending early on the full page. Restart SystemUI after installing. Not compiled or tested on a device.
-
-## v165 (app only, versionCode 165)
-The painted deck of v163 is gone: the real notification cards (also the children of an open group) stack at the bottom and come out one by one while scrolling. No bottom fade. Restart SystemUI after installing. Not compiled or tested on a device.
