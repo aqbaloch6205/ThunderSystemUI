@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.provider.Settings
@@ -102,6 +103,7 @@ internal object NotifPaint {
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val r = RectF()
+        private val away = Path()
 
         override fun draw(c: Canvas) {
             val saved = c.saveCount
@@ -148,6 +150,13 @@ internal object NotifPaint {
 
             c.save()
             c.clipRect(r.left - d, cut.toFloat(), r.right + d, (height - under).toFloat())
+            // v164: in a deck the card in front covers part of this one: that part is left out, along the front card's round corners
+            val deck = ShadeNotifs.deck[row]
+            if (deck != null) {
+                val corner = 22f * d
+                if (deck[0] > 0) { away.rewind(); away.addRoundRect(r.left - d, -height.toFloat(), r.right + d, deck[0] + 3f * d, corner, corner, Path.Direction.CW); c.clipOutPath(away) }
+                if (deck[1] > 0) { away.rewind(); away.addRoundRect(r.left - d, height - deck[1] - 3f * d, r.right + d, 2f * height, corner, corner, Path.Direction.CW); c.clipOutPath(away) }
+            }
             // a collapsed group: two whole cards behind, each narrower and 8 dp lower, only their lower edge shows
             if (stack) for (k in 2 downTo 1) {
                 c.save()
@@ -172,6 +181,12 @@ internal object NotifPaint {
                 fill.color = color
             }
             c.drawRoundRect(r, radius, radius, fill)
+            // a card lying deeper is a little more solid, so the layers can be told apart
+            if (deck != null && deck[2] > 0) {
+                val a = 0x50 * deck[2] / 1000
+                fill.color = (a shl 24) or (if (night) 0x2A2B30 else 0xD4D7DF)
+                c.drawRoundRect(r, radius, radius, fill)
+            }
             rim.strokeWidth = d
             rim.color = -1
             // the same edge light as the panel's plates: from the top left to the bottom right
