@@ -358,7 +358,5 @@ Notification list (single and split): soft fade at both edges that grows with th
 ## v162 (app only, versionCode 162)
 Spring rewritten: a pull down at the top of the list is taken away from stock (stock gets CANCEL), the rows follow with a rubber band and spring back only after release; nothing is corrected during a scroll. Edge fade now follows where the cards really are. Action pills no longer cut at the card bottom. Restart SystemUI after installing. Not compiled or tested on a device.
 
-## v183: animated slider fill + more sliders (`hook/SliderFx.kt`)
-The tile tap effect (`thunder_qs_tap`, 0 = off) now also plays on the slider fills: on touch, on release and when a hardware key moves the level.
-The shade's slider card has an expand button for Call, Notification and Alarm. Portrait: stacked, button under the pills. Landscape: button at the
-end of the row, the three extras in one row. On screens under 740 dp high the tiles hide while it is open.
+## v184: volume panel (`hook/VolumePanel.kt`)
+The tile tap effect (`hook/SliderFx.kt`, `thunder_qs_tap`) plays on the levels; an expand button slides out the other three volume sliders.

@@ -12,8 +12,7 @@ import android.graphics.Shader
 import android.os.SystemClock
 
 /**
- * v183: the tile tap effects (1 drop, 2 liquid, 3 light, 4 sparks, 5 radar, 6 mix; same `thunder_qs_tap` setting) on the slider fills.
- * While a run is on, the level edge also moves like liquid. 0 = off, plain flat fill.
+ * v183: the tile tap effects (1 drop, 2 liquid, 3 light, 4 sparks, 5 radar, 6 mix; same `thunder_qs_tap` setting) on the volume panel sliders. 0 = off.
  */
 internal object SliderFx {
     private const val MS = 900L
@@ -21,7 +20,6 @@ internal object SliderFx {
     private val runs = HashMap<String, Run>()
     private var mix = 0
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val shape = Path()
     private val liquid = Path()
     private val band = LinearGradient(0f, 0f, 1f, 1f, intArrayOf(0x00FFFFFF, -1, 0x00FFFFFF), null, Shader.TileMode.CLAMP)
 
@@ -34,41 +32,17 @@ internal object SliderFx {
     fun running(key: String) = runs[key]?.let { SystemClock.uptimeMillis() - it.at < MS } == true
 
     /**
-     * Draws the level and its effect. The canvas must already be clipped to the [track] outline. [edge] is where the level ends:
-     * x for a flat slider, y (the top of the fill) for a [vertical] one. Returns true while the owner has to keep redrawing.
+     * The effect on a level that is already drawn. The canvas must be clipped to the [track] outline, [level] is the fill's shape and
+     * [edge] the y of its top. White on the glass, [accent] on the white level. Returns true while the owner has to keep redrawing.
      */
-    fun draw(c: Canvas, key: String, track: RectF, edge: Float, vertical: Boolean, fill: Paint, accent: Int, d: Float): Boolean {
-        val run = runs[key]
-        val q = if (run == null) 1f else (SystemClock.uptimeMillis() - run.at) / MS.toFloat()
-        val live = run != null && q < 1f
-        val amp = if (live && edge > (if (vertical) track.top else track.left)) 4.5f * d * (1f - q) * minOf(1f, q * 6f) else 0f
-
-        // the fill, with a wavy level edge while the run is on
-        shape.reset()
-        if (vertical) {
-            shape.moveTo(track.left, track.bottom)
-            for (i in 0..16) {
-                val t = i / 16f
-                shape.lineTo(track.left + track.width() * t, edge + kotlin.math.sin(t * 7f + q * 17f) * amp)
-            }
-            shape.lineTo(track.right, track.bottom)
-        } else {
-            shape.moveTo(track.left, track.top)
-            for (i in 0..16) {
-                val t = i / 16f
-                shape.lineTo(edge + kotlin.math.sin(t * 5f + q * 17f) * amp, track.top + track.height() * t)
-            }
-            shape.lineTo(track.left, track.bottom)
-        }
-        shape.close()
-        c.drawPath(shape, fill)
-        if (!live || run == null) return false
-
-        // white on the glass, then the icon colour on the white level
-        effect(c, run.kind, q, track, edge, vertical, 0xFFFFFF, d)
+    fun draw(c: Canvas, key: String, track: RectF, level: Path, edge: Float, accent: Int, d: Float): Boolean {
+        val run = runs[key] ?: return false
+        val q = (SystemClock.uptimeMillis() - run.at) / MS.toFloat()
+        if (q >= 1f) return false
+        effect(c, run.kind, q, track, edge, true, 0xFFFFFF, d)
         c.save()
-        c.clipPath(shape)
-        effect(c, run.kind, q, track, edge, vertical, accent and 0x00FFFFFF, d)
+        c.clipPath(level)
+        effect(c, run.kind, q, track, edge, true, accent and 0x00FFFFFF, d)
         c.restore()
         return true
     }
