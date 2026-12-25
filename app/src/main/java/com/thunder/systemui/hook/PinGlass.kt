@@ -7,6 +7,9 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.provider.Settings
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -21,17 +24,19 @@ internal object PinGlass {
     private val hooked = WeakHashMap<View, Boolean>()
     private val stock = WeakHashMap<View, Drawable?>()
     private val ours = WeakHashMap<View, Drawable>()
-    private val unhinted = WeakHashMap<View, Boolean>()
     private val arrows = WeakHashMap<View, Drawable?>()
     private val ticks = WeakHashMap<View, Drawable>()
     private val tints = WeakHashMap<View, ColorStateList?>()
     private val texts = WeakHashMap<View, ColorStateList>()
     private val moved = WeakHashMap<View, Boolean>()
     private val icons = WeakHashMap<ImageView, ColorStateList?>()
-    private val dots = WeakHashMap<View, Int>()
+    private val paints = WeakHashMap<View, Int>()
+    private val veiled = WeakHashMap<View, Boolean>()
+    private val titles = WeakHashMap<View, Title>()
+    private val messages = WeakHashMap<View, List<java.lang.ref.WeakReference<TextView>>>()
     private val themed = WeakHashMap<View, Boolean>()
 
-    /** Dark theme: smoked glass, white content. Light theme: frosted white glass, ink content. */
+    /** Dark theme: smoked glass, white content. Light theme: thin frost, ink content. */
     private fun ink(night: Boolean) = if (night) Color.WHITE else 0xFF15171A.toInt()
 
     /** Hooked from KeyguardPINView.onFinishInflate. */
@@ -44,7 +49,6 @@ internal object PinGlass {
             return if (id != 0) pin.findViewById(id) else null
         }
         val draw = ViewTreeObserver.OnPreDrawListener {
-            var pass = true
             try {
                 val on = Settings.System.getInt(pin.context.contentResolver, KEY, 0) != 0
                 val entry = find("pinEntry")
@@ -52,13 +56,14 @@ internal object PinGlass {
                 // theme switched: build the glass again (the stock backgrounds stay saved)
                 if (themed.put(pin, night) == !night) ours.keys.toList().forEach { ours.remove(it) }
                 walk(pin, on, night, entry, find("emergency_call_button"))
-                if (entry != null && placeholders(entry, on)) pass = false
                 (find("key_enter") as? ImageView)?.let { tick(it, on, night) }
-                if (entry != null) entryInk(entry, on, night)
-                (find("bouncer_message_area") as? TextView)?.let { title(it, on, night) }
-                if (pin is ViewGroup) arrange(pin, on, entry, find("key1"), find("bouncer_message_area"))
+                if (entry != null) ownDots(entry, on, night)
+                if (pin is ViewGroup) {
+                    arrange(pin, on, entry, find("key1"))
+                    ownTitle(pin, on, entry)
+                }
             } catch (t: Throwable) { Log.w("ThunderPin", "sync", t) }
-            pass
+            true
         }
         pin.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) { v.viewTreeObserver.addOnPreDrawListener(draw) }
@@ -67,21 +72,11 @@ internal object PinGlass {
         if (pin.isAttachedToWindow) pin.viewTreeObserver.addOnPreDrawListener(draw)
     }
 
-    /** The hollow placeholder dots come from the "hinting" shape view: use the plain one, so dots show only for typed digits. True = changed. */
-    private fun placeholders(v: View, on: Boolean): Boolean {
-        val hinting = field(v, "mIsPinHinting") as? Boolean ?: return false
-        if ((field(v, "mText") as? String).orEmpty().isNotEmpty()) return false
-        if (on && hinting) unhinted[v] = true
-        val want = if (on && hinting) false else if (!on && unhinted.remove(v) != null) true else return false
-        v.javaClass.getMethod("setIsPinHinting", Boolean::class.javaPrimitiveType).invoke(v, want)
-        return true
-    }
-
     /**
-     * Portrait: the input box sits just above the keypad and the title just above the box.
+     * Portrait: the input box sits just above the keypad.
      * offsetTopAndBottom moves the layout position, so it does not fight SystemUI's translationY animations.
      */
-    private fun arrange(pin: ViewGroup, on: Boolean, entry: View?, first: View?, title: View?) {
+    private fun arrange(pin: ViewGroup, on: Boolean, entry: View?, first: View?) {
         val portrait = pin.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
         if (!on || !portrait) {
             if (moved.isNotEmpty()) {
@@ -97,10 +92,6 @@ internal object PinGlass {
         val down = (place(pin, first).top - 44 * d - (box.exactCenterY() + half)).toInt()
         // only ever downwards: on a short screen the stock position stays
         if (down > 0 || (down < 0 && moved.containsKey(entry))) shift(pin, entry, down)
-        if (title == null || title.height == 0) return
-        val boxTop = place(pin, entry).exactCenterY() - half
-        val delta = (boxTop - 28 * d).toInt() - place(pin, title).bottom
-        if (delta != 0) shift(pin, title, delta)
     }
 
     private fun place(root: ViewGroup, v: View) = Rect(0, 0, v.width, v.height).also { root.offsetDescendantRectToMyCoords(v, it) }
@@ -213,65 +204,89 @@ internal object PinGlass {
         if (v is ViewGroup) for (i in 0 until v.childCount) uncontent(v.getChildAt(i))
     }
 
-    /** Typed dots: shape images, or the paint of the plain dot drawing. */
-    private fun entryInk(v: View, on: Boolean, night: Boolean) {
-        val paint = field(v, "mDrawPaint") as? Paint
+    /** Stock dots and rings are hidden whatever view draws them; the box draws one dot per typed digit. */
+    private fun ownDots(entry: View, on: Boolean, night: Boolean) {
+        val paint = field(entry, "mDrawPaint") as? Paint
+        if (entry is ViewGroup) for (i in 0 until entry.childCount) veil(entry.getChildAt(i), on)
         if (on) {
-            content(v, ink(night))
-            if (paint != null && paint.color != ink(night)) {
-                if (!dots.containsKey(v)) dots[v] = paint.color
-                paint.color = ink(night)
-                v.invalidate()
+            if (paint != null && paint.alpha != 0) {
+                paints[entry] = paint.color
+                paint.alpha = 0
+                entry.invalidate()
             }
-        } else {
-            uncontent(v)
-            dots.remove(v)?.let { paint?.color = it; v.invalidate() }
-        }
+            (ours[entry] as? Glass)?.dots((field(entry, "mText") as? CharSequence)?.length ?: 0, ink(night))
+        } else paints.remove(entry)?.let { paint?.color = it; entry.invalidate() }
     }
 
-    /** The title has no box behind it: white with a soft shadow in dark, ink on a frosted tag in light. */
-    private fun title(v: TextView, on: Boolean, night: Boolean) {
-        if (!on) {
-            if (stock.containsKey(v)) {
-                setBack(v, stock.remove(v))
-                ours.remove(v)
-                v.setShadowLayer(0f, 0f, 0f, 0)
-                uncontent(v)
-            }
+    /** transitionAlpha is separate from alpha, so stock animations cannot bring the view back. */
+    private fun veil(v: View, on: Boolean) {
+        if (on) {
+            veiled[v] = true
+            if (v.transitionAlpha != 0f) v.transitionAlpha = 0f
+        } else if (veiled.remove(v) != null) v.transitionAlpha = 1f
+    }
+
+    /** The bouncer's message can live outside KeyguardPINView, so look a few parents up. */
+    private fun stockMessages(pin: View): List<TextView> {
+        messages[pin]?.mapNotNull { it.get() }?.takeIf { l -> l.isNotEmpty() && l.all { it.isAttachedToWindow } }?.let { return it }
+        val found = ArrayList<TextView>()
+        fun scan(v: View) {
+            if (v is TextView) {
+                val id = if (v.id == View.NO_ID) "" else try { v.resources.getResourceEntryName(v.id) } catch (_: Exception) { "" }
+                if (v.javaClass.simpleName.contains("MessageArea") || id.contains("message_area")) found.add(v)
+            } else if (v is ViewGroup) for (i in 0 until v.childCount) scan(v.getChildAt(i))
+        }
+        var top: View = pin
+        for (level in 0..4) {
+            scan(top)
+            if (found.isNotEmpty()) break
+            top = top.parent as? View ?: break
+        }
+        messages[pin] = found.map { java.lang.ref.WeakReference(it) }
+        return found
+    }
+
+    /** Stock title hidden; its text (also "Wrong PIN" and countdowns) is redrawn just above the box. */
+    private fun ownTitle(pin: ViewGroup, on: Boolean, entry: View?) {
+        val stockViews = stockMessages(pin)
+        stockViews.forEach { veil(it, on) }
+        if (!on || entry == null || stockViews.isEmpty() || entry.height == 0) {
+            titles.remove(pin)?.let { pin.overlay.remove(it) }
             return
         }
-        val d = v.resources.displayMetrics.density
-        val mine = ours.getOrPut(v) { if (night) Empty() else Tag(v, d) }
-        if (v.background !== mine) {
-            if (!stock.containsKey(v)) stock[v] = v.background
-            setBack(v, mine)
-            if (night) v.setShadowLayer(6 * d, 0f, d, 0x99000000.toInt()) else v.setShadowLayer(0f, 0f, 0f, 0)
+        val d = pin.resources.displayMetrics.density
+        val title = titles.getOrPut(pin) { Title(d, 20 * d * pin.resources.configuration.fontScale).also { pin.overlay.add(it) } }
+        val text = stockViews.filter { it.isShown }.map { it.text.toString().trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
+        val boxTop = place(pin, entry).exactCenterY() - minOf(entry.height.toFloat(), 58 * d) / 2f
+        title.setBounds(0, 0, pin.width, pin.height)
+        title.show(text, boxTop - 24 * d)
+    }
+
+    /** White with a soft shadow: readable on the blurred wallpaper in both themes. */
+    private class Title(private val d: Float, size: Float) : Drawable() {
+        private val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = size; setShadowLayer(6 * d, 0f, d, 0xB0000000.toInt())
         }
-        content(v, ink(night))
-    }
+        private var text = ""
+        private var bottom = 0f
+        private var lines: StaticLayout? = null
 
-    private class Empty : Drawable() {
-        override fun draw(c: Canvas) {}
-        override fun setAlpha(alpha: Int) {}
-        override fun setColorFilter(filter: ColorFilter?) {}
-        @Deprecated("") override fun getOpacity() = PixelFormat.TRANSPARENT
-    }
+        fun show(t: String, b: Float) {
+            val wide = (bounds.width() - 48 * d).toInt().coerceAtLeast(1)
+            if (t == text && b == bottom && lines?.width == wide) return
+            text = t; bottom = b
+            lines = StaticLayout.Builder.obtain(t, 0, t.length, p, wide).setAlignment(Layout.Alignment.ALIGN_CENTER).build()
+            invalidateSelf()
+        }
 
-    /** A rounded tag as wide as the text, not as wide as the view. */
-    private class Tag(private val v: TextView, private val d: Float) : Drawable() {
-        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xC0FFFFFF.toInt() }
-        private val r = RectF()
         override fun draw(c: Canvas) {
-            val text = v.layout ?: return
-            var wide = 0f
-            for (i in 0 until text.lineCount) wide = maxOf(wide, text.getLineWidth(i))
-            if (wide <= 0f) return
-            val half = minOf(wide / 2f + 16 * d, bounds.width() / 2f)
-            val tall = text.height / 2f + 6 * d
-            r.set(bounds.exactCenterX() - half, bounds.exactCenterY() - tall, bounds.exactCenterX() + half, bounds.exactCenterY() + tall)
-            c.drawRoundRect(r, 18 * d, 18 * d, p)
+            val l = lines ?: return
+            c.save()
+            c.translate(24 * d, bottom - l.height)
+            l.draw(c)
+            c.restore()
         }
-        override fun setAlpha(alpha: Int) { p.alpha = 0xC0 * alpha / 255 }
+        override fun setAlpha(alpha: Int) {}
         override fun setColorFilter(filter: ColorFilter?) {}
         @Deprecated("") override fun getOpacity() = PixelFormat.TRANSLUCENT
     }
@@ -299,9 +314,16 @@ internal object PinGlass {
     private enum class Shape { KEY, BOX, PILL }
 
     private class Glass(private val d: Float, private val shape: Shape, night: Boolean) : Drawable() {
-        // enough body under the content to read it on any wallpaper
-        private val body = if (night) 0x52000000 else 0xB8FFFFFF.toInt()
-        private val edge = if (night) 0x40FFFFFF else 0x26000000
+        // thin frost: the wallpaper shows through, a sheen and a bright rim give the glass look
+        private val body = if (night) 0x52000000 else 0x66FFFFFF
+        private val edge = if (night) 0x40FFFFFF else 0x80FFFFFF.toInt()
+        private val sheen = if (night) 0x1AFFFFFF else 0x33FFFFFF
+        private var shade: LinearGradient? = null
+        private var shadeTop = 0f
+        private var count = 0
+        private var dot = Color.WHITE
+
+        fun dots(n: Int, color: Int) { if (n != count || color != dot) { count = n; dot = color; invalidateSelf() } }
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         private val r = RectF()
 
@@ -324,11 +346,32 @@ internal object PinGlass {
             p.color = body
             p.alpha = Color.alpha(body) * fade / 255
             c.drawRoundRect(r, round, round, p)
+            if (shade == null || shadeTop != r.top) {
+                shadeTop = r.top
+                shade = LinearGradient(0f, r.top, 0f, r.bottom, sheen, 0x00FFFFFF, Shader.TileMode.CLAMP)
+            }
+            p.color = Color.BLACK
+            p.alpha = fade
+            p.shader = shade
+            c.drawRoundRect(r, round, round, p)
+            p.shader = null
             p.style = Paint.Style.STROKE
             p.strokeWidth = d
             p.color = edge
             p.alpha = Color.alpha(edge) * fade / 255
             c.drawRoundRect(r, round, round, p)
+            if (count > 0) {
+                p.style = Paint.Style.FILL
+                p.color = dot
+                p.alpha = fade
+                // long PINs close up so they stay inside the box
+                val step = minOf(24 * d, (r.width() - 32 * d) / count)
+                var x = r.centerX() - step * (count - 1) / 2f
+                for (i in 0 until count) {
+                    c.drawCircle(x, r.centerY(), minOf(5.5f * d, step * 0.32f), p)
+                    x += step
+                }
+            }
         }
 
         private var fade = 255

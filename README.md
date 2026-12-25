@@ -387,3 +387,7 @@ portrait layout with the input box above the keypad and the title above the box.
 
 ## v208 (app only, versionCode 208)
 Glass PIN screen follows the system theme: smoked glass with white content (dark), frosted white with dark content (light). Not compiled locally, not tested on a device.
+
+## v209 (app only, versionCode 209)
+Glass PIN screen: thinner frost in light theme; stock dots and title hidden, own dots (typed digits only) and own title above the box.
+Not compiled locally, not tested on a device.
