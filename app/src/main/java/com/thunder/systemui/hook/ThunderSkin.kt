@@ -998,7 +998,7 @@ object ThunderSkin {
     }
 
     /** Filled, rounded icons for the volume pills (Material-style shapes, drawn in a 24 unit box). kind: 0 speaker, 1 call, 2 bell, 3 alarm. */
-    private object OemIcons {
+    internal object OemIcons {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         private val path = Path()
         fun draw(c: Canvas, kind: Int, cx: Float, cy: Float, size: Float, color: Int, level: Float = 1f) {
