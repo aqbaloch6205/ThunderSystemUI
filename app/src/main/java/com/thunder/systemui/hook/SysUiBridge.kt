@@ -164,6 +164,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
         private fun start(ctx: Context, callbacks: List<*>?) {
             if (observer != null || callbacks == null) return
             val app = ctx.applicationContext ?: ctx
+            ChargeAnim.install(app)
             // tell the Thunder page which version of the code this SystemUI process really runs
             try { Settings.System.putInt(app.contentResolver, StatusKeys.BRIDGE_VER, StatusKeys.VERSION) } catch (_: Throwable) {}
             val o = object : ContentObserver(Handler(Looper.getMainLooper())) {
