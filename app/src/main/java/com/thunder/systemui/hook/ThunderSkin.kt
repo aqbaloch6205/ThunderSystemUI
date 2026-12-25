@@ -29,6 +29,7 @@ import android.graphics.Canvas
 import android.graphics.BitmapShader
 import android.graphics.Matrix
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.PorterDuffXfermode
 import android.media.Rating
 import android.graphics.RuntimeShader
@@ -1141,6 +1142,8 @@ object ThunderSkin {
         var panelGlass = false
         /** v116 / v171: QS open motion: 0 off, 1 fly in, 2 water drop, 3 bloom, 4 cascade. */
         var motion = 2
+        /** v180: tile tap effect: 0 off, 1 water drop, 2 liquid, 3 light, 4 sparks, 5 radar, 6 a different one each tap. */
+        var tap = 1
         var glassType = 0
         /** v97: the stock shade blur gate is open (device supports it, cross window blur on, not switched off by the ROM's Blur tile / developer option). */
         var sysBlur = true
@@ -1174,7 +1177,8 @@ object ThunderSkin {
             val gt = StatusKeys.int(cr, StatusKeys.QS_GLASS_TYPE, 0)
             if (pg != panelGlass || gt != glassType) { panelGlass = pg; glassType = gt; stamp++ }
             ShadeGlass.enabled = panelGlass
-            val om = StatusKeys.int(cr, StatusKeys.QS_MOTION, 2).coerceIn(0, 4)
+            tap = StatusKeys.int(cr, StatusKeys.QS_TAP, 1).coerceIn(0, 6)
+            val om = StatusKeys.int(cr, StatusKeys.QS_MOTION, 2).coerceIn(0, 8)
             if (om != motion) { motion = om; stamp++ }
             if (blurState(c)) stamp++
             TileColors.read(cr)
@@ -3049,6 +3053,7 @@ object ThunderSkin {
                 pt.style = Paint.Style.FILL
             }
             fun box(b: RectF, rad: Float) {
+                mark(b, rad)
                 pt.style = Paint.Style.FILL
                 pt.color = if (st == QsStyles.NEON) 0x14FFFFFF else pal.glass
                 if (st != QsStyles.NEON) ShadeGlass.under(c, b, rad, d)
@@ -3062,6 +3067,7 @@ object ThunderSkin {
                 val lit = t.state == 2
                 val acc = QsStyles.accent(t.spec)
                 QsStyles.onColor = TileColors.of(t.spec)
+                markStyle(b, st)
                 plateUnder(c, b, st, minOf(QsStyles.radiusFrac(st) * b.height(), b.height() / 2f), d)
                 QsStyles.drawPlate(c, b, st, lit, acc, d, pt)
                 pt.style = Paint.Style.FILL
@@ -3250,6 +3256,7 @@ object ThunderSkin {
                 QsStyles.drawPlate(c, pr, st, on, accent, d, fill)
                 val rad = minOf(QsStyles.radiusFrac(st) * ps, ps / 2f)
                 plateGlass(c, pr, st, rad, d)
+                markStyle(pr, st)
                 val shaped = st == QsStyles.LEAF || st == QsStyles.GEM
                 if (isPressed) { fill.style = Paint.Style.FILL; fill.color = if (on) 0x33000000 else 0x22FFFFFF; if (shaped) c.drawPath(QsStyles.pathOf(st, pr), fill) else c.drawRoundRect(pr, rad, rad, fill) }
                 if (selected) { stroke.color = 0xFFFFFFFF.toInt(); stroke.strokeWidth = 2f * d; if (shaped) c.drawPath(QsStyles.pathOf(st, pr), stroke) else c.drawRoundRect(pr, rad, rad, stroke) }
@@ -3266,6 +3273,7 @@ object ThunderSkin {
             }
             // wide / large tile
             val rad = if (h == 1) r.height() * 0.5f else 26f * d
+            mark(r, rad)
             fill.style = Paint.Style.FILL
             fill.color = if (st == QsStyles.NEON) 0x0DFFFFFF else pal.glass
             if (st != QsStyles.NEON) ShadeGlass.under(c, r, rad, d)
@@ -3339,6 +3347,7 @@ object ThunderSkin {
             }
         }
         private val springs = HashMap<String, Spring>()
+        private val FX_MS = 800L
         private val lastState = HashMap<String, Int>()
         private var openAt = 0L
 
@@ -3346,14 +3355,46 @@ object ThunderSkin {
         private var shockX = 0f
         private var shockY = 0f
         private var shockAt = 0L
-        private val burstAt = HashMap<String, Long>()
+        /** One running tap effect: when, where (from the tile's middle) and which one. */
+        private class Burst(val at: Long, val ox: Float, val oy: Float, val kind: Int)
+        private val bursts = HashMap<String, Burst>()
+        private var mixNext = 0
+        /** The outline of the plate being drawn: effects never leave it. */
+        private val plateP = android.graphics.Path()
+        private val plateR = RectF()
+        private var marked = false
+        private val wave = android.graphics.Path()
+
+        private fun mark(b: RectF, rad: Float) {
+            if (marked) return
+            marked = true
+            plateR.set(b); plateP.reset()
+            plateP.addRoundRect(b, rad, rad, android.graphics.Path.Direction.CW)
+        }
+
+        /** The same outline as the tile style draws (leaf, gem, circle ...). */
+        private fun markStyle(b: RectF, st: Int) {
+            if (marked) return
+            marked = true
+            plateR.set(b)
+            QsStyles.shape(st, b, plateP)
+        }
+
+        private fun nextKind(): Int = if (QsCfg.tap < 6) QsCfg.tap else 1 + (mixNext++ % 5)
+
+        /** A finger tapped the tile resting at [r], shown shifted by [sx] / [sy]. */
+        private fun fire(key: String, r: RectF, sx: Float, sy: Float) {
+            if (!fxOn() || QsCfg.tap == 0) return
+            val kind = nextKind()
+            bursts[key] = Burst(android.os.SystemClock.uptimeMillis(), downX - (r.centerX() - sx), downY - (r.centerY() - sy), kind)
+            if (kind == 1) shock(r) else invalidate()
+        }
         private val tilts = HashMap<String, Pair<Spring, Spring>>()
         private val cam = android.graphics.Camera()
         private val tiltM = Matrix()
         private val fx = Paint(Paint.ANTI_ALIAS_FLAG)
         private val sweepM = Matrix()
         private val sweep = LinearGradient(0f, 0f, 1f, 0f, intArrayOf(0x00FFFFFF, 0x70FFFFFF, 0x00FFFFFF), floatArrayOf(0f, 0.5f, 1f), android.graphics.Shader.TileMode.CLAMP)
-        private val clip = android.graphics.Path()
 
         private fun fxOn() = android.animation.ValueAnimator.areAnimatorsEnabled()
 
@@ -3377,10 +3418,13 @@ object ThunderSkin {
             val old = lastState.put(key, ts.state)
             if (old != null && old != ts.state) {
                 sp0.v += if (w > 1) 0.9f else 1.8f
-                if (fxOn()) burstAt[key] = now
+                // a switch that did not come from a tap here (or came late) plays from the middle
+                val last = bursts[key]
+                if (fxOn() && QsCfg.tap != 0 && (last == null || now - last.at > 1500L)) bursts[key] = Burst(now, 0f, 0f, nextKind())
             }
             if (sp0.step(target, now, if (down) 900f else 420f, if (down) 0.85f else 0.48f)) moving = true
-            var sc = sp0.x
+            // never past its own size
+            var sc = minOf(sp0.x, 1f)
             val age = now - openAt - (maxOf(0f, r.top) / d * 0.22f + r.left / d * 0.10f).toLong()
             // the open motion replaces the small open bounce
             if (motion == null && age < 420L) {
@@ -3404,17 +3448,17 @@ object ThunderSkin {
                     pushY = dy / far * amp
                 }
             }
-            // jelly: wide, then tall, settling
+            // jelly: squeezed one way, then the other, always inside its own size
             var jx = 1f
             var jy = 1f
-            val burst = burstAt[key]
-            val since = if (burst == null) -1L else now - burst
-            if (since in 0L..700L) {
-                val q = since / 700f
-                val wob = kotlin.math.sin(q * 3.14159f * 4f) * (1f - q) * (1f - q) * (if (w > 1) 0.05f else 0.13f)
-                jx += wob; jy -= wob
+            val burst = bursts[key]
+            val since = if (burst == null) -1L else now - burst.at
+            if (since in 0L..FX_MS) {
+                val q = since / FX_MS.toFloat()
+                val wob = kotlin.math.sin(q * 3.14159f * 4f) * (1f - q) * (1f - q) * (if (w > 1) 0.04f else 0.09f)
+                jx += minOf(wob, 0f); jy += minOf(-wob, 0f)
                 moving = true
-            } else if (burst != null) burstAt.remove(key)
+            }
             // tilt: the side under the finger sinks
             val tilt = tilts.getOrPut(key) { Spring().apply { x = 0f } to Spring().apply { x = 0f } }
             var aimX = 0f
@@ -3430,49 +3474,115 @@ object ThunderSkin {
             moved(c, r, if (plated) pageX * inPager else 0f, if (plated) 0f else scroll) {
                 c.save()
                 c.translate(pushX, pushY)
-                c.scale(sc * jx, sc * jy, r.centerX(), r.centerY())
+                val lean = 1f - 0.06f * minOf(1f, kotlin.math.abs(tilt.first.x) + kotlin.math.abs(tilt.second.x))
+                c.scale(sc * jx * lean, sc * jy * lean, r.centerX(), r.centerY())
                 if (tilt.first.x != 0f || tilt.second.x != 0f) {
                     cam.save()
-                    cam.rotateY(tilt.first.x * (if (w > 1) 8f else 16f))
-                    cam.rotateX(-tilt.second.x * 14f)
+                    cam.rotateY(tilt.first.x * (if (w > 1) 6f else 12f))
+                    cam.rotateX(-tilt.second.x * 10f)
                     cam.getMatrix(tiltM)
                     cam.restore()
                     tiltM.preTranslate(-r.centerX(), -r.centerY())
                     tiltM.postTranslate(r.centerX(), r.centerY())
                     c.concat(tiltM)
                 }
+                marked = false
                 drawTileNow(c, r, w, h, ts, selected, ghost, isPressed)
-                if (since in 0L..700L) light(c, r, w, h, since / 700f, ts.state == 2)
+                if (marked && burst != null && since in 0L..FX_MS) effect(c, r, burst, since / FX_MS.toFloat(), ts)
                 c.restore()
             }
             if (moving) postInvalidateOnAnimation()
         }
 
-        /** A streak of light crosses the tile; when it switched on, a ring also leaves it. */
-        private fun light(c: Canvas, r: RectF, w: Int, h: Int, q: Float, on: Boolean) {
-            val rad = minOf((if (w >= 2 || h >= 2) 26f else 22f) * d, r.height() / 2f, r.width() / 2f)
-            val ease = 1f - (1f - q) * (1f - q)
-            val band = r.width() * 0.6f
-            sweepM.setScale(band, 1f)
-            sweepM.postRotate(18f)
-            sweepM.postTranslate(r.left - band + (r.width() + 2f * band) * ease, r.top)
-            sweep.setLocalMatrix(sweepM)
+        /** The tap effects, clipped to the plate: 1 water drop, 2 liquid, 3 light, 4 sparks, 5 radar. */
+        private fun effect(c: Canvas, r: RectF, b: Burst, q: Float, ts: TS) {
+            val p = plateR
+            // white on glass, the icon's colour on a lit (light) plate
+            val rgb = (if (ts.state == 2) QsStyles.ink(QsCfg.style, true, QsStyles.accent(ts.spec)) else -1) and 0x00FFFFFF
+            fun col(a: Float) = ((255 * a).toInt().coerceIn(0, 255) shl 24) or rgb
+            val x = (r.centerX() + b.ox).coerceIn(p.left, p.right)
+            val y = (r.centerY() + b.oy).coerceIn(p.top, p.bottom)
+            val far = kotlin.math.hypot(p.width(), p.height())
+            val left = 1f - q
+            val ease = 1f - left * left * left
+            fx.shader = null; fx.colorFilter = null
             fx.style = Paint.Style.FILL
-            fx.shader = sweep
-            fx.alpha = (255 * (1f - q)).toInt()
-            clip.reset()
-            clip.addRoundRect(r, rad, rad, android.graphics.Path.Direction.CW)
             c.save()
-            c.clipPath(clip)
-            c.drawRect(r, fx)
+            c.clipPath(plateP)
+            when (b.kind) {
+                1 -> {
+                    fx.color = col(0.28f * left * left)
+                    c.drawCircle(x, y, far * ease, fx)
+                    fx.style = Paint.Style.STROKE
+                    for (i in 0..2) {
+                        val k = ((q - i * 0.16f) / 0.68f).coerceIn(0f, 1f)
+                        if (k <= 0f || k >= 1f) continue
+                        fx.strokeWidth = (5f * (1f - k) + 0.8f) * d
+                        fx.color = col(0.75f * (1f - k))
+                        c.drawCircle(x, y, far * 0.85f * (1f - (1f - k) * (1f - k)), fx)
+                    }
+                }
+                2 -> {
+                    val rise = minOf(1f, q * 1.6f)
+                    val level = p.bottom - p.height() * 1.15f * (1f - (1f - rise) * (1f - rise))
+                    val fade = if (q < 0.6f) 1f else (1f - q) / 0.4f
+                    for (layer in 0..1) {
+                        wave.reset()
+                        wave.moveTo(p.left, p.bottom)
+                        for (i in 0..16) {
+                            val t = i / 16f
+                            wave.lineTo(p.left + p.width() * t, level + kotlin.math.sin(t * 7f + q * (if (layer == 0) 16f else -12f) + layer * 2f) * 5f * d * (1f - q * 0.6f))
+                        }
+                        wave.lineTo(p.right, p.bottom)
+                        wave.close()
+                        fx.color = col(0.26f * fade)
+                        c.drawPath(wave, fx)
+                    }
+                }
+                3 -> {
+                    val band = p.width() * 0.7f
+                    sweepM.setScale(band, 1f)
+                    sweepM.postRotate(18f)
+                    sweepM.postTranslate(p.left - band + (p.width() + 2f * band) * ease, p.top)
+                    sweep.setLocalMatrix(sweepM)
+                    fx.shader = sweep
+                    fx.colorFilter = PorterDuffColorFilter(rgb or (0xFF shl 24), PorterDuff.Mode.SRC_IN)
+                    fx.color = -1
+                    c.drawRect(p, fx)
+                    fx.shader = null; fx.colorFilter = null
+                }
+                4 -> {
+                    fx.style = Paint.Style.STROKE
+                    fx.strokeCap = Paint.Cap.ROUND
+                    val reach = maxOf(p.width(), p.height()) * 0.75f
+                    for (i in 0 until 16) {
+                        val a = i * 2.39996f
+                        val len = reach * (0.55f + 0.45f * ((i * 7) % 5) / 4f)
+                        val head = len * ease
+                        val tail = len * maxOf(0f, ease - 0.22f * left - 0.04f)
+                        val cx = kotlin.math.cos(a)
+                        val cy = kotlin.math.sin(a)
+                        fx.strokeWidth = (3f * left + 0.6f) * d
+                        fx.color = col(left)
+                        c.drawLine(x + cx * tail, y + cy * tail, x + cx * head, y + cy * head, fx)
+                    }
+                    fx.strokeCap = Paint.Cap.BUTT
+                }
+                else -> {
+                    val cx = p.centerX()
+                    val cy = p.centerY()
+                    val turn = -90f + 540f * ease
+                    for (i in 0..3) {
+                        fx.color = col(0.16f * left * (4 - i) / 2f)
+                        c.drawArc(cx - far, cy - far, cx + far, cy + far, turn - (i + 1) * 22f, 22f, true, fx)
+                    }
+                    fx.style = Paint.Style.STROKE
+                    fx.strokeWidth = 1.6f * d
+                    fx.color = col(0.6f * left)
+                    c.drawCircle(cx, cy, minOf(p.width(), p.height()) * 0.5f * ease, fx)
+                }
+            }
             c.restore()
-            fx.shader = null
-            if (!on) return
-            val out = 10f * d * ease
-            fx.style = Paint.Style.STROKE
-            fx.strokeWidth = 2.5f * d * (1f - q) + 0.5f * d
-            fx.color = ((190 * (1f - q)).toInt() shl 24) or 0x00FFFFFF
-            c.drawRoundRect(r.left - out, r.top - out, r.right + out, r.bottom + out, rad + out, rad + out, fx)
         }
 
         private val barR = RectF()
@@ -3502,6 +3612,7 @@ object ThunderSkin {
             fill.color = if (ghost) 0x14FFFFFF else if (on) pal.glassOn else pal.glass
             val rad = minOf((if (w >= 2 || h >= 2) 26f else 22f) * d, r.height() / 2f, r.width() / 2f)
             ShadeGlass.under(c, r, rad, d)
+            mark(r, rad)
             c.drawRoundRect(r, rad, rad, fill)
             stroke.color = if (selected) 0xFFFFFFFF.toInt() else if (editing) 0x66FFFFFF else 0x33FFFFFF
             stroke.strokeWidth = if (selected) 2f * d else d
@@ -3686,7 +3797,7 @@ object ThunderSkin {
                 val p = placed.getOrNull(hitP)
                 if (hitKind == 1 && p != null) {
                     performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    shock(rects[hitP])
+                    if (p.cell.spec != Media.SPEC && p.cell.spec != Media.CONN) fire(p.cell.spec, rects[hitP], if (plated) pageX else 0f, if (plated) 0f else scroll)
                     if (p.cell.spec == Media.SPEC) tapMedia(hitP) else {
                         val spec = if (p.cell.spec == Media.CONN) connAt(hitP) ?: return else p.cell.spec
                         // v179: Bluetooth opens our card on a single tap, never the stock dialog
@@ -3698,7 +3809,7 @@ object ThunderSkin {
                     val hc = head.getOrNull(hitP)
                     if (hc != null) {
                         performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                        shock(headRects[hitP])
+                        fire(hc.spec, headRects[hitP], 0f, 0f)
                         if (!(NetPanel.isBluetooth(hc.spec) && expandNet(hc.spec, headRects[hitP], 0f))) Src.click(context, hc.spec, this)
                         for (t in longArrayOf(150, 400, 800, 1500)) postDelayed({ invalidate() }, t)
                     }
@@ -5329,7 +5440,7 @@ object ThunderSkin {
         /** The finger moved (route): the drop follows it even while the shade height stays. */
         fun follow(x: Float) {
             fingerX = x
-            if (QsCfg.motion == 2 && openF > 0f && openF < 0.995f) applyMotion()
+            if ((QsCfg.motion == 2 || QsCfg.motion == 5 || QsCfg.motion == 6) && openF > 0f && openF < 0.995f) applyMotion()
         }
 
         private fun applyMotion() {

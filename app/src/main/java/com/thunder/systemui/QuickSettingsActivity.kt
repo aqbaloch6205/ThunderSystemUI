@@ -100,7 +100,27 @@ class QuickSettingsActivity : Activity() {
             StatusKeys.SHADE_SINGLE
         ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
-        col.addView(motionCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+        col.addView(choiceCard("QS open motion", StatusKeys.QS_MOTION, 2, arrayOf(
+            "Off" to "The sheet slides down",
+            "Fly in" to "Tiles and cards fly in from your finger",
+            "Water drop" to "The panel pours down and follows your finger",
+            "Bloom" to "Comes into focus with blur and fade",
+            "Cascade" to "A soft blurred wave from the top",
+            "Ripple" to "Rings of water spread from your finger",
+            "Vortex" to "Unwinds out of a swirl",
+            "Shutters" to "Glass slats slide in one by one",
+            "Pixels" to "Blocks sharpen into the panel"
+        )), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+
+        col.addView(choiceCard("Tile tap effect", StatusKeys.QS_TAP, 1, arrayOf(
+            "Off" to "No effect",
+            "Water drop" to "Rings from your finger, neighbours ripple",
+            "Liquid" to "The tile fills with a wave",
+            "Light" to "A streak of light crosses it",
+            "Sparks" to "Sparks burst inside the tile",
+            "Radar" to "A beam sweeps around",
+            "Mix" to "A different one on every tap"
+        )), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
         curStyle = QsStyles.clamp(StatusKeys.int(contentResolver, StatusKeys.QS_STYLE, QsStyles.VIVO))
         col.addView(styleCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
@@ -195,8 +215,8 @@ class QuickSettingsActivity : Activity() {
     }
 
     /** The "Tile style" card: a preview chip per style, tap = apply (live, no restart). */
-    /** v171: the open motion of the shade, one row per choice. */
-    private fun motionCard(): LinearLayout {
+    /** v171: one row per choice (open motion, tap effect). */
+    private fun choiceCard(heading: String, key: String, def: Int, names: Array<Pair<String, String>>): LinearLayout {
         val full = ViewGroup.LayoutParams.MATCH_PARENT
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
         val box = LinearLayout(this).apply {
@@ -205,20 +225,13 @@ class QuickSettingsActivity : Activity() {
             setPadding(dp(16), dp(16), dp(16), dp(12))
         }
         box.addView(TextView(this).apply {
-            text = "QS open motion"
+            text = heading
             textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(pal.text)
             setPadding(dp(4), 0, 0, dp(6))
         })
-        val names = arrayOf(
-            "Off" to "The sheet slides down",
-            "Fly in" to "Tiles and cards fly in from your finger",
-            "Water drop" to "The panel pours down and follows your finger",
-            "Bloom" to "Comes into focus with blur and fade",
-            "Cascade" to "A soft blurred wave from the top"
-        )
-        var cur = StatusKeys.int(contentResolver, StatusKeys.QS_MOTION, 2).coerceIn(0, 4)
+        var cur = StatusKeys.int(contentResolver, key, def).coerceIn(0, names.size - 1)
         val rows = ArrayList<(Boolean, Boolean) -> Unit>()
         val colors = ArgbEvaluator()
         fun mix(t: Float, from: Int, to: Int) = colors.evaluate(t, from, to) as Int
@@ -280,7 +293,7 @@ class QuickSettingsActivity : Activity() {
                 }
             }
             row.setOnClickListener {
-                if (i != cur && put(StatusKeys.QS_MOTION, i)) {
+                if (i != cur && put(key, i)) {
                     rows[cur](false, false)
                     cur = i
                     rows[i](true, true)

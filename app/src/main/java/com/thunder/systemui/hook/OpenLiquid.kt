@@ -6,6 +6,8 @@ import android.util.Log
 import android.view.View
 
 /**
+ * v180: 5 ripple, 6 vortex, 7 shutters, 8 pixels.
+ *
  * v171: the AGSL open styles of the shade. One shader over the whole panel, so blur, fade and stretch move together.
  * p = how far the shade is open (0..1, from the spring), drop = the finger.
  */
@@ -83,12 +85,50 @@ class OpenLiquid(private val density: Float) {
                     s = c + (q - c) * (1.0 + 0.14 * t);
                     blur = 10.0 * d * t * t;
                     vis = smoothstep(0.0, 0.7, p);
-                } else {
+                } else if (style < 4.5) {
                     // cascade: a soft wave from the top, each line settles after the one above
                     float l = smoothstep(0.0, 1.0, p * 1.6 - (q.y / res.y) * 0.6);
                     s.y = q.y + 70.0 * d * (1.0 - l);
                     blur = 10.0 * d * (1.0 - l) * (1.0 - l);
                     vis = l;
+                } else if (style < 5.5) {
+                    // ripple: rings of water run out from under the finger and set the panel down
+                    float2 c = float2(dropX, res.y * 0.16);
+                    float2 v = q - c;
+                    float dist = max(length(v), 1.0);
+                    float edge = p * (length(res) + 120.0 * d) - dist;
+                    float w = sin(edge / (17.0 * d)) * exp(-max(edge, 0.0) / (150.0 * d)) * t;
+                    s = q + v / dist * w * 22.0 * d;
+                    vis = smoothstep(0.0, 90.0 * d, edge) * smoothstep(0.0, 0.12, p);
+                    blur = 8.0 * d * t * t;
+                    rim = max(w, 0.0) * 0.35 * vis;
+                } else if (style < 6.5) {
+                    // vortex: the panel unwinds out of a swirl
+                    float2 c = float2(dropX, res.y * 0.34);
+                    float2 v = q - c;
+                    float a = t * t * 2.6 * exp(-length(v) / (res.x * 0.75));
+                    float2 rv = float2(v.x * cos(a) - v.y * sin(a), v.x * sin(a) + v.y * cos(a));
+                    s = c + rv * (1.0 + 0.3 * t * t);
+                    blur = 8.0 * d * t;
+                    vis = smoothstep(0.0, 0.65, p);
+                } else if (style < 7.5) {
+                    // shutters: six glass slats slide in, one after another, from above and below
+                    float sw = res.x / 6.0;
+                    float i = floor(q.x / sw);
+                    float l = smoothstep(0.0, 1.0, p * 1.75 - i * 0.14);
+                    float k = 1.0 - l;
+                    float dir = mod(i, 2.0) < 0.5 ? 1.0 : -1.0;
+                    float mid = (i + 0.5) * sw;
+                    s = float2(mid + (q.x - mid) * (1.0 + 0.55 * k), q.y + dir * 150.0 * d * k * k);
+                    vis = l;
+                    blur = 4.0 * d * k;
+                    float e = (q.x - i * sw - sw * l) / (5.0 * d);
+                    rim = exp(-e * e) * k * l * 0.6;
+                } else {
+                    // pixels: big blocks sharpen into the panel
+                    float size = 1.0 + 34.0 * d * t * t;
+                    s = (floor(q / size) + 0.5) * size;
+                    vis = smoothstep(0.0, 0.55, p);
                 }
                 half4 col = img.eval(s);
                 if (blur > 0.5) {
