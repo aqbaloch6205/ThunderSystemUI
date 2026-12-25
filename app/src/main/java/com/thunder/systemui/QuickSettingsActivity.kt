@@ -214,7 +214,7 @@ class QuickSettingsActivity : Activity() {
         val names = arrayOf(
             "Off" to "The sheet slides down",
             "Fly in" to "Tiles and cards fly in from your finger",
-            "Water drop" to "Opens and closes from the side you touch",
+            "Water drop" to "The panel pours down and follows your finger",
             "Bloom" to "Comes into focus with blur and fade",
             "Cascade" to "A soft blurred wave from the top"
         )

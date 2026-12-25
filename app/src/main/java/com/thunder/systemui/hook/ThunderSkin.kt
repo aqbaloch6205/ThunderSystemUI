@@ -2175,6 +2175,15 @@ object ThunderSkin {
             onExpand?.invoke(p.cell.spec, RectF(rects[hitP]).apply { offset(at[0].toFloat(), at[1] - scroll) })
         }
 
+        /** v176: Wi-Fi and mobile data open our own expand card instead of the stock page. */
+        private fun expandNet(spec: String, r: RectF, scrolled: Float): Boolean {
+            val open = onExpand ?: return false
+            if (!NetPanel.handles(spec)) return false
+            val at = IntArray(2); getLocationOnScreen(at)
+            open(spec, RectF(r).apply { offset(at[0].toFloat(), at[1] - scrolled) })
+            return true
+        }
+
         private val longPress = Runnable {
             if (mode != 1) return@Runnable
             val p = placed.getOrNull(hitP)
@@ -2185,14 +2194,17 @@ object ThunderSkin {
                     if (p.cell.spec == Media.SPEC) {
                         val at = IntArray(2); getLocationOnScreen(at)
                         onExpand?.invoke(Media.SPEC, RectF(rects[hitP]).apply { offset(at[0].toFloat(), at[1] - scroll) })
-                    } else Src.longClick(context, if (p.cell.spec == Media.CONN) connAt(hitP) ?: return@Runnable else p.cell.spec, this)
+                    } else {
+                        val spec = if (p.cell.spec == Media.CONN) connAt(hitP) ?: return@Runnable else p.cell.spec
+                        if (!expandNet(spec, rects[hitP], scroll.toFloat())) Src.longClick(context, spec, this)
+                    }
                     invalidate()
                 } else if (hitKind == 6 || hitKind == 7) {
                     val hc = head.getOrNull(hitP)
                     if (hc != null) {
                         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         mode = 0; pressed = null
-                        Src.longClick(context, hc.spec, this)
+                        if (!expandNet(hc.spec, headRects[hitP], 0f)) Src.longClick(context, hc.spec, this)
                         invalidate()
                     }
                 }
@@ -3584,7 +3596,7 @@ object ThunderSkin {
                     val hc = head.getOrNull(hitP)
                     if (hc != null) {
                         performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                        Src.longClick(context, hc.spec, this)
+                        if (!expandNet(hc.spec, headRects[hitP], 0f)) Src.longClick(context, hc.spec, this)
                     }
                 }
                 return
@@ -5036,10 +5048,10 @@ object ThunderSkin {
         private fun showPanel(spec: String, from: RectF) {
             if (panel?.parent != null) return
             try {
-                val p: View = if (spec == Media.SPEC) MediaPanel(context, pal, from) { behind(it) } else Panel(context, pal, grid, spec, from) { behind(it) }
+                val p: View = if (NetPanel.handles(spec)) NetPanel(context, NetPanel.isWifi(spec), from) { behind(it) } else if (spec == Media.SPEC) MediaPanel(context, pal, from) { behind(it) } else Panel(context, pal, grid, spec, from) { behind(it) }
                 panel = p
                 addView(p, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                if (p is MediaPanel) p.open() else (p as Panel).open()
+                if (p is NetPanel) p.open() else if (p is MediaPanel) p.open() else (p as Panel).open()
             } catch (t: Throwable) { behind(1f); Log.w(TAG, "panel failed", t) }
         }
         private fun dropPanel() { panel?.let { removeView(it) }; panel = null; behind(1f) }
@@ -5210,7 +5222,7 @@ object ThunderSkin {
                 sheet.fade = if (drop) 255 else (255 * smooth(openF / 0.25f)).toInt()
                 // the notification rows are stock views the shader cannot reach: they come in once the panel has poured past them.
                 // Never below 0.06, or the list stops being updated
-                notif.alpha = 0.06f + 0.94f * smooth((p - 0.35f) / 0.65f)
+                notif.alpha = if (drop) 1f else 0.06f + 0.94f * smooth((p - 0.35f) / 0.65f)
                 liquid.apply(if (drop) sheet else content, QsCfg.motion, p, if (fingerX > 0f) fingerX else motion.touchX)
                 // one pending frame at most
                 removeCallbacks(chase)
