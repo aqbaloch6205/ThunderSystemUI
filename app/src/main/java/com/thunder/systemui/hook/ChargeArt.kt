@@ -17,7 +17,7 @@ internal class ChargeArt(ctx: Context, val style: Int) {
         const val KEY_STYLE = "thunder_charge_style"   // index in NAMES, ids are append only
         const val PARTICLES = 0
         val NAMES = arrayOf("Particles", "", "", "", "", "", "", "", "", "", "", "", "Chai", "", "Rocket", "", "", "", "", "", "",
-            "", "", "", "", "",
+            "Vortex", "Prism", "Toxic drip", "Gulu", "Eclipse",
             "Thunderstrike", "Big type", "Living sky", "Energy balls")
         /** Removed styles keep their ids (blank name) and fall back to Particles. */
         fun valid(id: Int) = if (NAMES.getOrNull(id).isNullOrEmpty()) PARTICLES else id
@@ -111,6 +111,11 @@ internal class ChargeArt(ctx: Context, val style: Int) {
         when (style) {
             12 -> chai(c, t, stay, cx, cy, r)
             14 -> rocket(c, t, stay, cx, cy, r)
+            21 -> vortex(c, t, stay, cx, cy, r)
+            22 -> prism(c, t, stay, cx, cy, r)
+            23 -> drip(c, t, stay, cx, cy, r)
+            24 -> gulu(c, t, stay, cx, cy, r)
+            25 -> eclipse(c, t, stay, cx, cy, r)
             26 -> strike(c, t, stay, cx, cy, r)
             27 -> bigType(c, t, stay, cx, cy)
             28 -> sky(c, t, stay, cx, cy, size)
@@ -372,5 +377,120 @@ internal class ChargeArt(ctx: Context, val style: Int) {
             fill(fade(Color.WHITE, 0.55f * stay)); c.drawCircle(x - rad * 0.3f, y - rad * 0.3f, rad * 0.2f, p)
         }
         number(c, t, stay, cx, cy - r * 1.25f, r * 0.45f)
+    }
+
+    /** Ribbons of plasma spiral in and settle into a ring. */
+    private fun vortex(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
+        val tones = intArrayOf(0xFF1E6BFF.toInt(), 0xFF35D6FF.toInt(), 0xFF8A5CFF.toInt(), Color.WHITE)
+        val open = 1f + 0.8f * (1f - ease(t / 1.2f))
+        for (i in 0 until 16) {
+            val rr = r * (0.86f + seed[i] * 0.26f) * open
+            val dx = (seed[i + 20] - 0.5f) * r * 0.12f
+            val dy = (seed[i + 40] - 0.5f) * r * 0.12f
+            box.set(cx - rr + dx, cy - rr + dy, cx + rr + dx, cy + rr + dy)
+            val start = seed[i + 60] * 360f + t * (90f + seed[i + 80] * 160f)
+            val tone = tones[i % 4]
+            for (k in 0 until 8) {
+                line((1f + (8 - k) * 0.7f) * d, fade(tone, (1f - k / 8f) * 0.75f * stay * ease(t / 0.4f)))
+                c.drawArc(box, start - k * 11f, -11f, false, p)
+            }
+        }
+        number(c, t, stay, cx, cy, r * 0.5f)
+    }
+
+    /** A wobbling soap-glass ring with rainbow edges and glitter inside. */
+    private fun prism(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
+        val rainbow = SweepGradient(cx, cy, intArrayOf(0xFFFF9AD5.toInt(), 0xFFFFE29A.toInt(), 0xFF9AFFD0.toInt(), 0xFF9AC8FF.toInt(), 0xFFD3A0FF.toInt(), 0xFFFF9AD5.toInt()), null)
+        val turn = Matrix().apply { setRotate(t * 60f, cx, cy) }
+        rainbow.setLocalMatrix(turn)
+        for ((wide, a) in listOf(22f to 0.18f, 9f to 0.45f, 3f to 1f)) {
+            line(wide * d, fade(Color.WHITE, a * stay * ease(t / 0.5f)))
+            p.shader = rainbow
+            val wob = r * 0.025f * sin(t * 3f)
+            box.set(cx - r - wob, cy - r + wob, cx + r + wob, cy + r - wob); c.drawOval(box, p)
+            p.shader = null
+        }
+        for (i in 0 until 55) {
+            val angle = seed[i] * 2f * PI.toFloat() + t * 0.15f
+            val far = r * 0.93f * kotlin.math.sqrt(seed[i + 60])
+            fill(fade(Color.WHITE, (0.5f + 0.5f * sin(t * 4f + i)) * 0.8f * stay))
+            c.drawCircle(cx + cos(angle) * far, cy + sin(angle) * far, (0.7f + seed[i + 120] * 1.6f) * d, p)
+        }
+        number(c, t, stay, cx, cy, r * 0.55f)
+    }
+
+    /** A neon slime ring that drips, with lightning climbing from the port. */
+    private fun drip(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
+        val neon = 0xFF8CFF1A.toInt()
+        val rr = r * 0.82f
+        box.set(cx - rr, cy - rr, cx + rr, cy + rr)
+        line(30 * d, fade(neon, 0.12f * stay)); c.drawCircle(cx, cy, rr, p)
+        line(14 * d, fade(neon, 0.22f * stay)); c.drawCircle(cx, cy, rr, p)
+        line(14 * d, fade(neon, stay)); c.drawArc(box, -90f, 360f * filled(t), false, p)
+        for (i in -2..2) {
+            val x = cx + i * rr * 0.32f
+            val from = cy + kotlin.math.sqrt(rr * rr - (x - cx) * (x - cx))
+            val k = (t * (0.45f + seed[i + 10] * 0.3f) + seed[i + 20]) % 1f
+            val len = (14f + 30f * seed[i + 30]) * d * ease(t / 0.8f)
+            line(6 * d, fade(neon, stay)); c.drawLine(x, from, x, from + len, p)
+            fill(fade(neon, (1f - k) * stay)); c.drawCircle(x, from + len + k * k * r, 5 * d, p)
+        }
+        val h = height.toFloat()
+        val step = (t * 14f).toInt()
+        piece.reset(); piece.moveTo(cx, h)
+        for (i in 1..12) piece.lineTo(cx + (seed[(step * 13 + i * 7) % 400] - 0.5f) * 50 * d * sin(i / 12f * PI.toFloat()), h + (cy + r * 1.45f - h) * i / 12f)
+        line(9 * d, fade(neon, 0.25f * stay)); c.drawPath(piece, p)
+        line(2 * d, fade(Color.WHITE, 0.9f * stay)); c.drawPath(piece, p)
+        number(c, t, stay, cx, cy, r * 0.48f)
+    }
+
+    /** Gulu, a three-eyed fuzz ball that munches sparks and grows as the battery fills. */
+    private fun gulu(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
+        val body = r * (0.62f + 0.22f * filled(t)) * ease(t / 0.5f)
+        val y = cy + sin(t * 5f) * 5 * d
+        val fur = 0xFFFF7A3D.toInt()
+        for (i in 0 until 70) {
+            val angle = i / 70f * 2f * PI.toFloat()
+            val len = body * (1.08f + 0.1f * seed[i] + 0.03f * sin(t * 8f + i))
+            line(7 * d, fade(fur, stay))
+            c.drawLine(cx + cos(angle) * body * 0.9f, y + sin(angle) * body * 0.9f, cx + cos(angle) * len, y + sin(angle) * len, p)
+        }
+        fill(fade(fur, stay)); c.drawCircle(cx, y, body, p)
+        val blink = if (t % 2.2f > 2.05f) 0.15f else 1f
+        for (i in -1..1) {
+            val ex = cx + i * body * 0.45f
+            val ey = y - body * (if (i == 0) 0.45f else 0.28f)
+            val er = body * (if (i == 0) 0.23f else 0.17f)
+            fill(fade(Color.WHITE, stay)); c.drawOval(ex - er, ey - er * blink, ex + er, ey + er * blink, p)
+            fill(fade(0xFF23123D.toInt(), stay)); c.drawCircle(ex, ey + er * 0.2f * blink, er * 0.45f * blink, p)
+        }
+        val open = body * (0.12f + 0.14f * kotlin.math.abs(sin(t * 7f)))
+        fill(fade(0xFF23123D.toInt(), stay)); c.drawOval(cx - body * 0.42f, y + body * 0.28f - open, cx + body * 0.42f, y + body * 0.28f + open, p)
+        fill(fade(Color.WHITE, stay))
+        for (i in -1..1 step 2) c.drawRect(cx + i * body * 0.18f - 5 * d, y + body * 0.28f - open, cx + i * body * 0.18f + 5 * d, y + body * 0.28f - open * 0.35f, p)
+        val h = height.toFloat()
+        for (i in 0 until 7) {
+            val k = (t * 0.9f + i / 7f) % 1f
+            fill(fade(0xFFFFE45C.toInt(), stay)); c.drawCircle(cx + sin(k * 9f) * 14 * d * (1f - k), h + (y + body * 0.3f - h) * k, (7f - 4f * k) * d, p)
+        }
+        number(c, t, stay, cx, cy - r * 1.35f, r * 0.42f)
+    }
+
+    /** Premium: a black moon with a breathing corona; the bright arc is the level. */
+    private fun eclipse(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
+        val gold = 0xFFFFC978.toInt()
+        val glow = r * (1.45f + 0.05f * sin(t * 2f))
+        fill(Color.WHITE)
+        p.shader = RadialGradient(cx, cy, glow, intArrayOf(fade(gold, 0.8f * stay), fade(gold, 0.6f * stay), fade(gold, 0f)), floatArrayOf(0f, r / glow, 1f), Shader.TileMode.CLAMP)
+        c.drawCircle(cx, cy, glow * ease(t / 1f), p)
+        p.shader = null
+        fill(fade(0xFF05060A.toInt(), stay)); c.drawCircle(cx, cy, r, p)
+        box.set(cx - r, cy - r, cx + r, cy + r)
+        val sweep = 360f * filled(t)
+        line(3 * d, fade(0xFFFFF1DA.toInt(), stay)); c.drawArc(box, -90f, sweep, false, p)
+        val end = (sweep - 90f) / 180f * PI.toFloat()
+        fill(fade(gold, 0.35f * stay)); c.drawCircle(cx + cos(end) * r, cy + sin(end) * r, 11 * d, p)
+        fill(fade(Color.WHITE, stay)); c.drawCircle(cx + cos(end) * r, cy + sin(end) * r, 4 * d, p)
+        number(c, t, stay, cx, cy, r * 0.5f)
     }
 }
