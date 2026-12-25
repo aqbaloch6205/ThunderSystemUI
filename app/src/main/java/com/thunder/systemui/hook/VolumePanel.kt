@@ -85,11 +85,11 @@ object VolumePanel {
             if (!dragging) { if (next != value) slosh = 1f; value = next }
             if (shown < 0f) shown = value
             animate().translationX(0f).alpha(1f).setDuration(220).withEndAction(null).start()
-            wait()
+            armHide()
             invalidate()
         }
 
-        private fun wait() { removeCallbacks(hide); if (!dragging) postDelayed(hide, 2600) }
+        private fun armHide() { removeCallbacks(hide); if (!dragging) postDelayed(hide, 2600) }
 
         private fun dismiss() {
             removeCallbacks(hide)
@@ -163,7 +163,7 @@ object VolumePanel {
                 MotionEvent.ACTION_DOWN -> {
                     onButton = e.y > height - 64 * d
                     dragging = !onButton; startY = e.y; startValue = value
-                    wait()
+                    armHide()
                 }
                 MotionEvent.ACTION_MOVE -> if (dragging) {
                     value = (startValue + (startY - e.y) / (height - 64 * d)).coerceIn(0f, 1f)
@@ -177,7 +177,7 @@ object VolumePanel {
                         performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         postInvalidateDelayed(150)
                     }
-                    dragging = false; wait()
+                    dragging = false; armHide()
                 }
             }
             return true
