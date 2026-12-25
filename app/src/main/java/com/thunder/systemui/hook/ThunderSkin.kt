@@ -4783,6 +4783,10 @@ object ThunderSkin {
         val motion = OpenMotion(d, { resources.displayMetrics.widthPixels.toFloat() }) { applyMotion() }
         private var openF = 0f
         private val restAt = IntArray(2)
+        // v172: must stay above init, init already calls setExpansion (v171 crashed here and the stock shade showed)
+        private val liquid = OpenLiquid(d)
+        private var fingerX = 0f
+        private val chase = Runnable { applyMotion() }
         /** The configuration this instance was built for. */
         val born = Configuration(ctx.resources.configuration)
         private var editing = false
@@ -5190,9 +5194,6 @@ object ThunderSkin {
             else { v.translationY = y; v.alpha = motion.alpha(p) }
         }
 
-        private val liquid = OpenLiquid(d)
-        private var fingerX = 0f
-        private val chase = Runnable { applyMotion() }
 
         /** The finger moved (route): the drop follows it even while the shade height stays. */
         fun follow(x: Float) {

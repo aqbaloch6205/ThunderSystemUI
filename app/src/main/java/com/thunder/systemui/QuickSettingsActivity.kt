@@ -3,6 +3,11 @@ package com.thunder.systemui
 import com.thunder.systemui.hook.ThunderGlyphs
 
 import android.app.Activity
+import android.view.animation.OvershootInterpolator
+import android.view.animation.DecelerateInterpolator
+import android.graphics.drawable.GradientDrawable
+import android.animation.ValueAnimator
+import android.animation.ArgbEvaluator
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -214,23 +219,75 @@ class QuickSettingsActivity : Activity() {
             "Cascade" to "A soft blurred wave from the top"
         )
         var cur = StatusKeys.int(contentResolver, StatusKeys.QS_MOTION, 1).coerceIn(0, 4)
-        val rows = ArrayList<TextView>()
-        fun paint() {
-            for ((i, t) in rows.withIndex()) {
-                t.text = (if (i == cur) "\u25CF  " else "\u25CB  ") + names[i].first + "\n      " + names[i].second
-                t.setTextColor(if (i == cur) pal.accent else pal.text)
-            }
-        }
+        val rows = ArrayList<(Boolean, Boolean) -> Unit>()
+        val colors = ArgbEvaluator()
+        fun mix(t: Float, from: Int, to: Int) = colors.evaluate(t, from, to) as Int
         for (i in names.indices) {
-            val t = TextView(this).apply {
-                textSize = 14f
-                setPadding(dp(4), dp(10), dp(4), dp(10))
-                setOnClickListener { if (put(StatusKeys.QS_MOTION, i)) { cur = i; paint() } }
+            val plate = GradientDrawable().apply { cornerRadius = dp(18).toFloat() }
+            val title = TextView(this).apply {
+                text = names[i].first
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
             }
-            rows.add(t)
-            box.addView(t, LinearLayout.LayoutParams(full, wrap))
+            val sub = TextView(this).apply {
+                text = names[i].second
+                textSize = 12f
+            }
+            val words = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(title)
+                addView(sub)
+            }
+            val tick = TextView(this).apply {
+                text = "\u2713"
+                textSize = 18f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(-1)
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = plate
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                addView(words, LinearLayout.LayoutParams(0, wrap, 1f))
+                addView(tick)
+            }
+            // t: 0 = plain row, 1 = blue row
+            var t = if (i == cur) 1f else 0f
+            var run: ValueAnimator? = null
+            fun draw(v: Float) {
+                t = v
+                val on = v.coerceIn(0f, 1f)
+                plate.setColor(mix(on, pal.accent and 0x00FFFFFF, pal.accent or (0xFF shl 24)))
+                title.setTextColor(mix(on, pal.text, -1))
+                sub.setTextColor(mix(on, pal.sub, 0xD9FFFFFF.toInt()))
+                words.translationX = dp(4) * v
+                tick.alpha = on
+                tick.scaleX = v; tick.scaleY = v
+            }
+            draw(t)
+            rows.add { on, bounce ->
+                run?.cancel()
+                run = ValueAnimator.ofFloat(t, if (on) 1f else 0f).apply {
+                    duration = if (on) 360L else 220L
+                    interpolator = if (on) OvershootInterpolator(2f) else DecelerateInterpolator()
+                    addUpdateListener { draw(it.animatedValue as Float) }
+                    start()
+                }
+                if (bounce) {
+                    row.scaleX = 0.95f; row.scaleY = 0.95f
+                    row.animate().scaleX(1f).scaleY(1f).setDuration(380L).setInterpolator(OvershootInterpolator(3f)).start()
+                }
+            }
+            row.setOnClickListener {
+                if (i != cur && put(StatusKeys.QS_MOTION, i)) {
+                    rows[cur](false, false)
+                    cur = i
+                    rows[i](true, true)
+                }
+            }
+            box.addView(row, LinearLayout.LayoutParams(full, wrap).apply { topMargin = if (i == 0) 0 else dp(4) })
         }
-        paint()
         return box
     }
 
