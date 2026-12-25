@@ -3007,6 +3007,7 @@ object ThunderSkin {
             val now = android.os.SystemClock.uptimeMillis()
             if (!held && now - (levelAt[spec] ?: 0L) > 250L) { levels[spec] = level(spec).coerceIn(0f, 1f); levelAt[spec] = now }
             val target = if (held) dragLevel else levels[spec] ?: 0f
+            if (!held && shown.containsKey(spec) && kotlin.math.abs(target - (shown[spec] ?: 0f)) > 0.05f) SliderFx.fire("tall:$spec", QsCfg.tap)
             val dt = (now - (stamp[spec] ?: now)).coerceIn(0L, 32L).toFloat()
             stamp[spec] = now
             val from = shown[spec] ?: 0f
@@ -3023,6 +3024,7 @@ object ThunderSkin {
             val v = (if (p.cell.w > p.cell.h) (x - r.left) / r.width() else (r.bottom - (y + scroll)) / r.height()).coerceIn(0f, 1f)
             levels[p.cell.spec] = v; levelAt[p.cell.spec] = android.os.SystemClock.uptimeMillis()
             dragLevel = v
+            SliderFx.fire("tall:${p.cell.spec}", QsCfg.tap)
             try {
                 if (p.cell.spec == Media.BRIGHT) Live.setBrightness(v.coerceAtLeast(0.04f), last)
                 else audio.setStreamVolume(3, Math.round(v * audio.getStreamMaxVolume(3)), 0)
@@ -3196,7 +3198,10 @@ object ThunderSkin {
             ccPath.reset(); ccPath.addRoundRect(b, rad, rad, Path.Direction.CW)
             c.clipPath(ccPath)
             pt.color = SliderArt.FILL
-            if (!iconOnly) { if (vertical) c.drawRect(b.left, b.bottom - b.height() * v, b.right, b.bottom, pt) else c.drawRect(b.left, b.top, b.left + b.width() * v, b.bottom, pt) }
+            if (!iconOnly) {
+                val edge = if (vertical) b.bottom - b.height() * v else b.left + b.width() * v
+                if (SliderFx.draw(c, "tall:$spec", b, edge, vertical, pt, if (bright) SliderArt.ORANGE else SliderArt.BLUE, d)) postInvalidateOnAnimation()
+            }
             c.restore()
             if (shine >= 1f) GlassFx.draw(c, b, rad, d)
             else if (shine > 0f) { val sv = c.saveLayerAlpha(b.left - d, b.top - d, b.right + d, b.bottom + d, (255 * shine).toInt()); GlassFx.draw(c, b, rad, d); c.restoreToCount(sv) }
@@ -3899,7 +3904,8 @@ object ThunderSkin {
         }
     }
 
-    /** A pill slider: kind 0 = brightness (trailing "A" = auto brightness), kind 1 = media volume (trailing bell = ringer / vibrate). [flat] = inside a card. */
+    /** A pill slider: kind 0 = brightness (trailing "A" = auto brightness), kind 1 = media volume (trailing bell = ringer / vibrate),
+     * v183: 2 = call, 3 = notification, 4 = alarm (the expanded rows, the level in % at the side). [flat] = inside a card. */
     private class SliderView(ctx: Context, private val pal: Pal, private val kind: Int = 0) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
         private val sp = ctx.resources.displayMetrics.scaledDensity
@@ -3911,12 +3917,20 @@ object ThunderSkin {
         private val lo = if (kind == 0) 0.04f else 0f
         private var value = 0.62f
         private var lastIdx = -1
+        private val stream = when (kind) { 2 -> 0; 3 -> 5; 4 -> 4; else -> 3 }
+        private val accent = when (kind) { 0 -> SliderArt.ORANGE; 2 -> 0xFF1FAF6B.toInt(); 3 -> 0xFF7A5CFF.toInt(); 4 -> 0xFFFF5A5F.toInt(); else -> SliderArt.BLUE }
+        private val fxKey = "pill:$kind"
+        private val trackRect = RectF()
+        private val clip = Path()
+        private var shown = 0f
+        private var shownAt = 0L
+        private var loaded = false
         private var onTrail = false
         var onExpand: ((String, RectF) -> Unit)? = null
         private var startX = 0f
         private var held = false
         private var moved = false
-        private val hold = Runnable { if (!moved) { held = true; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        private val hold = Runnable { if (!moved && kind < 2) { held = true; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             val at = IntArray(2); getLocationOnScreen(at)
             // v94: the card grows out of the TRACK only (not the side button), so it starts exactly on the pill you pressed
             onExpand?.invoke(if (kind == 0) Media.BRIGHT else Media.VOLUME, RectF(at[0].toFloat(), at[1].toFloat(), at[0] + trackR(), (at[1] + height).toFloat())) } }
@@ -3927,10 +3941,23 @@ object ThunderSkin {
         /** Reads the real value (brightness: a perceptual position, see [Live.brightness]; volume: the music stream). */
         fun reload() {
             if (busy) return
+            val old = value
             value = if (kind == 0) Live.brightness(context).coerceIn(lo, 1f) else try {
-                val mx = maxOf(1, am?.getStreamMaxVolume(3) ?: 15)
-                ((am?.getStreamVolume(3) ?: 0) / mx.toFloat()).coerceIn(0f, 1f)
+                val min = streamMin()
+                (((am?.getStreamVolume(stream) ?: 0) - min) / (streamMax(min) - min).toFloat()).coerceIn(0f, 1f)
             } catch (_: Throwable) { 0.5f }
+            // a hardware key or auto brightness moved it: the fill glides there with the effect
+            if (!loaded) { loaded = true; shown = value } else if (isShown && kotlin.math.abs(value - old) > 0.02f) SliderFx.fire(fxKey, QsCfg.tap)
+            invalidate()
+        }
+        private fun streamMin() = if (android.os.Build.VERSION.SDK_INT >= 28) try { am?.getStreamMinVolume(stream) ?: 0 } catch (_: Throwable) { 0 } else 0
+        private fun streamMax(min: Int) = maxOf(min + 1, am?.getStreamMaxVolume(stream) ?: 15)
+
+        /** The row just unfolded: the level fills up from empty. */
+        fun intro() {
+            reload()
+            shown = 0f; shownAt = 0L
+            SliderFx.fire(fxKey, QsCfg.tap)
             invalidate()
         }
         // v94: slimmer pills (was 52 / 56 dp)
@@ -3947,18 +3974,29 @@ object ThunderSkin {
             val r = h / 2f
             val tr = trackR()
             if (flat) { fill.color = SliderArt.TRACK; rect.set(0f, 0f, tr, h); ShadeGlass.under(c, rect, r, d); c.drawRoundRect(rect, r, r, fill) } else box.draw(c)
-            val fw = r * 2f + (tr - r * 2f) * value
+            val now = android.os.SystemClock.uptimeMillis()
+            val dt = if (shownAt == 0L) 16f else (now - shownAt).coerceIn(1L, 32L).toFloat()
+            shownAt = now
+            if (busy) shown = value else shown += (value - shown) * (1f - kotlin.math.exp(-dt / 110f))
+            if (kotlin.math.abs(value - shown) < 0.003f) { shown = value; shownAt = 0L } else postInvalidateOnAnimation()
+            val fw = r * 2f + (tr - r * 2f) * shown
             c.save()
-            rect.set(0f, 0f, tr, h); val clip = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
+            trackRect.set(0f, 0f, tr, h); clip.reset(); clip.addRoundRect(trackRect, r, r, Path.Direction.CW)
             c.clipPath(clip)
             fill.color = SliderArt.FILL
-            rect.set(0f, 0f, fw, h); c.drawRect(rect, fill) // flat level edge, the track clip rounds the ends
+            if (SliderFx.draw(c, fxKey, trackRect, fw, false, fill, accent, d)) postInvalidateOnAnimation()
             c.restore()
             // v94: white level on a frosted track, coloured icons (orange sun, blue speaker)
             val ic = h * 0.55f
             if (kind == 0) SliderArt.sun(c, ic, h / 2f, 19f * d, SliderArt.ORANGE)
-            else OemIcons.draw(c, 0, ic, h / 2f, 20f * d, SliderArt.BLUE, value)
-            if (flat) {
+            else OemIcons.draw(c, if (kind == 1) 0 else kind - 1, ic, h / 2f, 20f * d, accent, shown)
+            if (flat && kind >= 2) {
+                fill.color = SliderArt.TRACK
+                c.drawCircle(w - r, r, r, fill)
+                ink.color = SliderArt.ICON_OFF; ink.style = Paint.Style.FILL; ink.textAlign = Paint.Align.CENTER; ink.textSize = 12f * d; ink.typeface = face(true)
+                c.drawText(Math.round(value * 100).toString(), w - r, r + 4.3f * d, ink)
+                ink.textAlign = Paint.Align.LEFT
+            } else if (flat) {
                 // side button: white while active (auto brightness / ringer on), glass otherwise
                 val on = if (kind == 0) autoOn() else ringerNormal()
                 val inkCol = if (on) (if (kind == 0) SliderArt.BLUE else SliderArt.ORANGE) else SliderArt.ICON_OFF
@@ -3978,9 +4016,9 @@ object ThunderSkin {
         private fun apply(force: Boolean) {
             if (kind == 0) { Live.setBrightness(value, force); return }
             try {
-                val mx = maxOf(1, am?.getStreamMaxVolume(3) ?: 15)
-                val idx = Math.round(value * mx)
-                if (idx != lastIdx) { lastIdx = idx; am?.setStreamVolume(3, idx, 0) }
+                val min = streamMin()
+                val idx = min + Math.round(value * (streamMax(min) - min))
+                if (idx != lastIdx) { lastIdx = idx; am?.setStreamVolume(stream, idx, 0) }
             } catch (_: Throwable) {}
         }
 
@@ -3997,11 +4035,11 @@ object ThunderSkin {
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { busy = true; parent?.requestDisallowInterceptTouchEvent(true); onTrail = flat && e.x > trackR() }
+                MotionEvent.ACTION_DOWN -> { busy = true; lastIdx = -1; parent?.requestDisallowInterceptTouchEvent(true); onTrail = flat && e.x > trackR() }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { busy = false; parent?.requestDisallowInterceptTouchEvent(false) }
             }
             if (onTrail) {
-                if (e.actionMasked == MotionEvent.ACTION_UP) trailClick()
+                if (e.actionMasked == MotionEvent.ACTION_UP && kind < 2) { SliderFx.fire(fxKey, QsCfg.tap); trailClick() }
                 return true
             }
             when (e.actionMasked) {
@@ -4011,9 +4049,43 @@ object ThunderSkin {
             }
             if (held || (e.actionMasked == MotionEvent.ACTION_CANCEL && !moved)) return true
             value = ((e.x - height / 2f) / (trackR() - height)).coerceIn(lo, 1f)
+            SliderFx.fire(fxKey, QsCfg.tap)
             invalidate()
             if (e.actionMasked != MotionEvent.ACTION_CANCEL) apply(e.actionMasked == MotionEvent.ACTION_UP)
             return true
+        }
+    }
+
+    /** v183: the extra sliders; unfolds by height ([f] 0..1) and never draws outside it. */
+    private class Fold(ctx: Context) : LinearLayout(ctx) {
+        var f = 0f
+            set(v) { field = v; visibility = if (v <= 0f) View.GONE else View.VISIBLE; alpha = v; requestLayout() }
+        override fun onMeasure(w: Int, h: Int) {
+            super.onMeasure(w, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            setMeasuredDimension(measuredWidth, (measuredHeight * f).toInt())
+        }
+        override fun dispatchDraw(c: Canvas) {
+            c.save(); c.clipRect(0, 0, width, height); super.dispatchDraw(c); c.restore()
+        }
+    }
+
+    /** v183: the expand button of the slider card. A thin chevron under the pills (portrait), a round button beside them ([round], landscape). */
+    private class MoreHandle(ctx: Context) : View(ctx) {
+        private val d = ctx.resources.displayMetrics.density
+        private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val path = Path()
+        var f = 0f
+            set(v) { field = v; invalidate() }
+        var round = false
+            set(v) { field = v; invalidate() }
+        override fun onDraw(c: Canvas) {
+            val x = width / 2f; val y = height / 2f
+            if (round) { ink.style = Paint.Style.FILL; ink.color = SliderArt.TRACK; c.drawCircle(x, y, minOf(x, y), ink) }
+            ink.style = Paint.Style.STROKE; ink.color = SliderArt.ICON_OFF; ink.strokeWidth = 2.4f * d
+            ink.strokeCap = Paint.Cap.ROUND; ink.strokeJoin = Paint.Join.ROUND
+            val k = 3.5f * d * (1f - 2f * f) // points down, flips up when open
+            path.reset(); path.moveTo(x - 8f * d, y - k); path.lineTo(x, y + k); path.lineTo(x + 8f * d, y - k)
+            c.drawPath(path, ink)
         }
     }
 
@@ -4374,6 +4446,7 @@ object ThunderSkin {
                 c.restore()
             }
             c.restoreToCount(save)
+            if (SliderFx.running("tall:$spec") || (1 until streams.size).any { SliderFx.running("mini:$it") }) postInvalidateOnAnimation()
         }
 
         private val shape = Path()
@@ -4390,7 +4463,7 @@ object ThunderSkin {
             shape.reset(); shape.addRoundRect(r, rad, rad, Path.Direction.CW)
             c.clipPath(shape)
             pt.color = SliderArt.FILL
-            c.drawRect(r.left, r.bottom - r.height() * v, r.right, r.bottom, pt)
+            SliderFx.draw(c, "mini:$kind", r, r.bottom - r.height() * v, true, pt, SliderArt.BLUE, d)
             c.restore()
             GlassFx.draw(c, r, rad, d)
             val covered = RectF(r.left, r.bottom - r.height() * v, r.right, r.bottom)
@@ -4428,6 +4501,7 @@ object ThunderSkin {
             val r = cols[i]
             val v = ((r.bottom - y) / r.height()).coerceIn(0f, 1f)
             vals[i] = v; active = i
+            SliderFx.fire(if (i == 0) "tall:$spec" else "mini:$i", QsCfg.tap)
             try {
                 if (bright) Live.setBrightness(v.coerceAtLeast(0.04f), last) else setStream(streams[i], v)
             } catch (e: Throwable) { Log.w(TAG, "panel slider failed", e) }
@@ -5008,6 +5082,12 @@ object ThunderSkin {
         private val volume = SliderView(ctx, pal, 1)
         private val gridCard = Card(ctx, pal)
         private val sliderCard = Card(ctx, pal)
+        private val mainRow = LinearLayout(ctx)
+        private val fold = Fold(ctx)
+        private val extras = listOf(SliderView(ctx, pal, 2), SliderView(ctx, pal, 3), SliderView(ctx, pal, 4))
+        private val handle = MoreHandle(ctx)
+        private var moreOpen = false
+        private var moreAnim: android.animation.ValueAnimator? = null
         private val statusRow = StatusRow(ctx, pal)
         private val header = HeaderView(ctx, pal) { toggleEdit() }
         private val notif = NotifCard(ctx, pal)
@@ -5046,7 +5126,7 @@ object ThunderSkin {
             val sb = if (sbId > 0) ctx.resources.getDimensionPixelSize(sbId) else (28 * d).toInt()
             val side = (18 * d).toInt()
             content.orientation = LinearLayout.VERTICAL
-            for (g in listOf<ViewGroup>(this, sheet, content, qs, gridCard, sliderCard)) { g.clipChildren = false; g.clipToPadding = false }
+            for (g in listOf<ViewGroup>(this, sheet, content, qs, gridCard, sliderCard, mainRow)) { g.clipChildren = false; g.clipToPadding = false }
             content.setPadding(side, 0, side, (28 * d).toInt())
             sheet.addView(content, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             fun add(v: View, h: Int, top: Float) {
@@ -5065,8 +5145,15 @@ object ThunderSkin {
             qs.orientation = LinearLayout.VERTICAL
             gridCard.addView(grid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             qs.addView(gridCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            sliderCard.addView(slider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            sliderCard.addView(volume, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (8 * d).toInt() })
+            mainRow.gravity = android.view.Gravity.CENTER_VERTICAL
+            mainRow.addView(slider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            mainRow.addView(volume, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (8 * d).toInt() })
+            sliderCard.addView(mainRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            for (v in extras) fold.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            sliderCard.addView(fold, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            sliderCard.addView(handle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (24 * d).toInt()))
+            fold.f = 0f
+            handle.setOnClickListener { it.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); setMore(!moreOpen) }
             volume.visibility = View.GONE
             qs.addView(sliderCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() })
             parts.add(qs)
@@ -5090,6 +5177,7 @@ object ThunderSkin {
             seenCfg = QsCfg.stamp
             applyLayout()
             slider.reload(); volume.reload()
+            closeMore()
             Live.refresh()
             requestLayout()
         }
@@ -5116,15 +5204,10 @@ object ThunderSkin {
             sliderCard.styled = pills
             // v113: landscape is too short for two stacked pills (the card was squeezed and the volume pill hung out of it): one row, side by side
             val row = land && pills
-            sliderCard.orientation = if (row) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            for ((i, v) in listOf<View>(slider, volume).withIndex()) {
-                val lp = v.layoutParams as LinearLayout.LayoutParams
-                lp.width = if (row) 0 else ViewGroup.LayoutParams.MATCH_PARENT
-                lp.weight = if (row) 1f else 0f
-                lp.topMargin = if (i == 1 && !row) (8 * d).toInt() else 0
-                lp.marginStart = if (i == 1 && row) (12 * d).toInt() else 0
-                v.layoutParams = lp
-            }
+            if (!pills && moreOpen) closeMore()
+            placeSliders(row, pills)
+            // v183: no room for the tiles and all five sliders on a short screen: the tiles make way while the card is open
+            gridCard.visibility = if (moreOpen && resources.configuration.screenHeightDp < 740) View.GONE else View.VISIBLE
             grid.split = qsOnly
             grid.styled = styled
             grid.compact = single && styled && !editing
@@ -5146,6 +5229,69 @@ object ThunderSkin {
             }
             header.canEdit = !notifOnly
             header.editing = editing
+        }
+
+        /** Portrait: everything stacked, the chevron at the bottom. Landscape: pills side by side, the button at the end, the extras in one row. */
+        private fun placeSliders(row: Boolean, pills: Boolean) {
+            val gap = (8 * d).toInt()
+            val side = (12 * d).toInt()
+            val button = (40 * d).toInt()
+            handle.visibility = if (pills) View.VISIBLE else View.GONE
+            val home: ViewGroup = if (row) mainRow else sliderCard
+            if (handle.parent !== home) {
+                (handle.parent as? ViewGroup)?.removeView(handle)
+                home.addView(handle, LinearLayout.LayoutParams(0, 0))
+            }
+            handle.round = row
+            val hp = handle.layoutParams as LinearLayout.LayoutParams
+            hp.width = if (row) button else ViewGroup.LayoutParams.MATCH_PARENT
+            hp.height = if (row) button else (24 * d).toInt()
+            hp.marginStart = if (row) side else 0
+            hp.bottomMargin = if (row) 0 else -(8 * d).toInt()
+            handle.layoutParams = hp
+            fun lay(group: LinearLayout, views: List<View>, firstTop: Int) {
+                group.orientation = if (row) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+                for ((i, v) in views.withIndex()) {
+                    val lp = v.layoutParams as LinearLayout.LayoutParams
+                    lp.width = if (row) 0 else ViewGroup.LayoutParams.MATCH_PARENT
+                    lp.weight = if (row) 1f else 0f
+                    lp.topMargin = if (row) firstTop else if (i == 0) firstTop else gap
+                    lp.marginStart = if (row && i > 0) side else 0
+                    v.layoutParams = lp
+                }
+            }
+            lay(mainRow, listOf(slider, volume), 0)
+            lay(fold, extras, gap)
+            // the extra row ends where the two main pills end
+            val fp = fold.layoutParams as LinearLayout.LayoutParams
+            fp.marginEnd = if (row) button + side else 0
+            fold.layoutParams = fp
+            for (v in extras) v.flat = pills
+        }
+
+        private fun setMore(open: Boolean) {
+            if (open == moreOpen) return
+            moreOpen = open
+            // the rows of tiles fold first, there is no height for both
+            if (open && grid.compact && grid.open > 0f) settle(0f)
+            applyLayout()
+            if (open) for (v in extras) v.intro()
+            moreAnim?.cancel()
+            moreAnim = android.animation.ValueAnimator.ofFloat(fold.f, if (open) 1f else 0f).apply {
+                duration = 340L
+                interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+                addUpdateListener { fold.f = it.animatedValue as Float; handle.f = fold.f }
+                start()
+            }
+        }
+
+        /** Folded at once, no animation. */
+        private fun closeMore() {
+            moreOpen = false
+            moreAnim?.cancel()
+            fold.f = 0f
+            handle.f = 0f
+            gridCard.visibility = View.VISIBLE
         }
 
         /** v144: the notifications own the page (tiles and sliders folded away). */
@@ -5293,7 +5439,7 @@ object ThunderSkin {
             requestLayout()
         }
 
-        private val levelRedraw = Runnable { grid.levelsChanged(); slider.reload(); volume.reload() }
+        private val levelRedraw = Runnable { grid.levelsChanged(); slider.reload(); volume.reload(); if (moreOpen) for (v in extras) v.reload() }
 
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
@@ -5322,7 +5468,7 @@ object ThunderSkin {
             if (changedView !== this) return
             try {
                 val on = visibility == View.VISIBLE
-                if (!on) { dropPanel(); stopStage(); setStage(0f) }
+                if (!on) { dropPanel(); stopStage(); setStage(0f); if (moreOpen) { closeMore(); applyLayout() } }
                 Live.setShown(on)
                 grid.setActive(on)
                 if (!on && editing) { editing = false; grid.setEditing(false); applyLayout() }
@@ -5383,6 +5529,8 @@ object ThunderSkin {
         private val land get() = resources.displayMetrics.let { it.widthPixels > it.heightPixels }
         private fun setStage(v: Float) {
             grid.setOpen(v)
+            // the full tile rows were pulled open: the extra sliders fold (not while they are the reason the rows are closing)
+            if (moreOpen && grid.open > 0.5f && !(stageOn && stageTo == 0f)) { closeMore(); applyLayout() }
             // landscape has no height for both the full rows and the sliders
             if (land && grid.compact) sliderCard.visibility = if (grid.open > 0.5f) View.GONE else View.VISIBLE
         }
