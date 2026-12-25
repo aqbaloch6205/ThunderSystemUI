@@ -2,13 +2,21 @@ package com.thunder.systemui.hook
 
 import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.net.wifi.SupplicantState
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
 import android.provider.Settings
@@ -23,18 +31,22 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import kotlin.math.exp
 
 /**
+ * v178: the Wi-Fi card also holds Bluetooth (switch on top), has a refresh button, and connects inside itself: the tapped row
+ * rises into a sheet (password with its own keys, progress, details) and the card resizes with it.
+ *
  * v177: the expand card of the Wi-Fi and the mobile data tile, in the language of the media card and the sliders: the same
  * glass ([plate] / [shine] come from the skin), it grows out of its tile on a soft spring, what is active is solid white.
  */
 @Suppress("DEPRECATION", "MissingPermission")
 class NetPanel(
     context: Context,
-    private val wifi: Boolean,
+    spec: String,
     private val from: RectF,
     private val plate: (View, Canvas, RectF, Float) -> Unit,
     private val shine: (Canvas, RectF, Float) -> Unit,
@@ -42,6 +54,11 @@ class NetPanel(
 ) : ViewGroup(context) {
 
     private val d = resources.displayMetrics.density
+    /** The card of the mobile data tile has the SIMs; the other one has Wi-Fi and Bluetooth. */
+    private val mobile = !isWifi(spec) && !isBluetooth(spec)
+    private var wifi = isWifi(spec)
+    private val bt get() = !mobile && !wifi
+    private val adapter: BluetoothAdapter? = context.getSystemService(BluetoothManager::class.java)?.adapter
     private val wm = context.getSystemService(WifiManager::class.java)
     private val subs = context.getSystemService(SubscriptionManager::class.java)
     private val tm = context.getSystemService(TelephonyManager::class.java)
@@ -53,7 +70,9 @@ class NetPanel(
     private val header = Header(context)
     private val rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val scroll = ScrollView(context)
-    private val footer = Pill(context, if (wifi) "Wi-Fi settings" else "Mobile network settings") { settings() }
+    private val footer = Pill(context, { if (mobile) "Mobile network settings" else if (wifi) "Wi-Fi settings" else "Bluetooth settings" }) { settings() }
+    private val tabs = if (mobile) null else Tabs(context)
+    private val sheet = Sheet(context)
     private val made = HashMap<String, Row>()
     private var order = ""
 
@@ -65,6 +84,33 @@ class NetPanel(
     private var askedAt = 0L
     private var busy = ""
     private var busyAt = 0L
+
+    /** Card height glides to what the current page needs (0 = not measured yet). */
+    private var cardH = 0f
+    private var heightTo = 0f
+    private var heightAnim: ValueAnimator? = null
+    /** 0 = the list, 1 = the sheet over it. */
+    private var sp = 0f
+    private var sheetAnim: ValueAnimator? = null
+    private var spinUntil = 0L
+    private var listTouched = false
+    private var listening = false
+    /** Devices seen by the running Bluetooth search, by address. */
+    private val found = LinkedHashMap<String, BluetoothDevice>()
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            try {
+                if (i.action == BluetoothDevice.ACTION_FOUND) {
+                    val dev = i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) ?: return
+                    found[dev.address] = dev
+                }
+                removeCallbacks(refill)
+                postDelayed(refill, 150L)
+            } catch (t: Throwable) { Log.w("ThunderSkin", "net panel event failed", t) }
+        }
+    }
+    private val refill = Runnable { fill() }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -78,6 +124,7 @@ class NetPanel(
         clipChildren = false
         body.orientation = LinearLayout.VERTICAL
         body.addView(header, LinearLayout.LayoutParams(MATCH, dp(60f)))
+        tabs?.let { body.addView(it, LinearLayout.LayoutParams(MATCH, dp(42f)).apply { topMargin = dp(12f) }) }
         scroll.isVerticalScrollBarEnabled = false
         scroll.isVerticalFadingEdgeEnabled = true
         scroll.setFadingEdgeLength(dp(24f))
@@ -87,6 +134,8 @@ class NetPanel(
         body.addView(footer, LinearLayout.LayoutParams(MATCH, dp(48f)).apply { topMargin = dp(12f) })
         body.alpha = 0f
         addView(body)
+        sheet.visibility = View.GONE
+        addView(sheet)
     }
 
     override fun onMeasure(wSpec: Int, hSpec: Int) {
@@ -94,13 +143,36 @@ class NetPanel(
         val h = MeasureSpec.getSize(hSpec)
         setMeasuredDimension(w, h)
         val cw = minOf(w - dp(32f), dp(380f))
-        // header + footer + gaps, then as many rows as fit (the rest scrolls)
-        val count = maxOf(1, rows.childCount)
-        val list = minOf(dp(68f) * count, (h * 0.46f).toInt())
-        val ch = minOf(h - dp(32f), dp(60f + 14f + 12f + 48f + 32f) + list)
         val pad = dp(16f)
-        body.measure(MeasureSpec.makeMeasureSpec(cw - 2 * pad, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ch - 2 * pad, MeasureSpec.EXACTLY))
+        val max = h - dp(32f)
+        // header + tabs + footer + gaps, then as many rows as fit (the rest scrolls)
+        val extra = if (tabs == null) 0f else 54f
+        val count = maxOf(if (mobile) 1 else 4, rows.childCount)
+        val list = minOf(dp(68f) * count, (h * 0.46f).toInt())
+        val listH = minOf(max, dp(60f + extra + 14f + 12f + 48f + 32f) + list)
+        val want = (if (sheet.open) minOf(max, sheet.wanted()) else listH).toFloat()
+        if (cardH <= 0f || t < 0.99f) { cardH = want; heightTo = want } else if (want != heightTo) glideHeight(want)
+        val ch = minOf(max, cardH.toInt())
+        body.measure(exactly(cw - 2 * pad), exactly(listH - 2 * pad))
+        sheet.measure(exactly(cw - 2 * pad), exactly(maxOf(0, ch - 2 * pad)))
         card.set((w - cw) / 2f, (h - ch) / 2f, (w + cw) / 2f, (h + ch) / 2f)
+    }
+
+    private fun exactly(v: Int) = MeasureSpec.makeMeasureSpec(v, MeasureSpec.EXACTLY)
+
+    private fun glideHeight(to: Float) {
+        heightTo = to
+        heightAnim?.cancel()
+        heightAnim = ValueAnimator.ofFloat(cardH, to).apply {
+            duration = 440L
+            interpolator = EASE
+            addUpdateListener {
+                cardH = it.animatedValue as Float
+                requestLayout()
+                invalidate()
+            }
+            start()
+        }
     }
 
     override fun onLayout(changed: Boolean, l: Int, tp: Int, r: Int, b: Int) {
@@ -108,6 +180,18 @@ class NetPanel(
         val x = card.left.toInt() + pad
         val y = card.top.toInt() + pad
         body.layout(x, y, x + body.measuredWidth, y + body.measuredHeight)
+        // the list page keeps its own height; while the card is shorter than it, nothing may stick out below
+        body.clipBounds = android.graphics.Rect(0, -pad, body.measuredWidth, maxOf(0, card.height().toInt() - 2 * pad))
+        sheet.layout(x, y, x + sheet.measuredWidth, y + sheet.measuredHeight)
+    }
+
+    /** The shade's window must not take a swipe inside the card: the list scrolls, the shade stays. */
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { parent?.requestDisallowInterceptTouchEvent(true); listTouched = true }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> listTouched = false
+        }
+        return super.dispatchTouchEvent(e)
     }
 
     override fun onDraw(c: Canvas) {
@@ -123,7 +207,8 @@ class NetPanel(
     }
 
     fun open() {
-        if (wifi) scan()
+        listen()
+        if (!mobile) scan()
         post(tick)
         // the media card's spring
         post { run(1f, 620L, TimeInterpolator { p -> if (p >= 1f) 1f else 1f - exp(-7f * p) * (kotlin.math.cos(7f * p) + kotlin.math.sin(7f * p)) }) {} }
@@ -132,12 +217,22 @@ class NetPanel(
     fun close() {
         if (closing) return
         closing = true
+        heightAnim?.cancel()
+        sheetAnim?.cancel()
+        stopSearch()
+        sheet.animate().alpha(0f).setDuration(120L).start()
         run(0f, 380L, TimeInterpolator { p -> if (p >= 1f) 1f else (1f - (1f + 9f * p) * exp(-9f * p)) / 0.99877f }) { (parent as? ViewGroup)?.removeView(this) }
     }
 
     override fun onDetachedFromWindow() {
         removeCallbacks(tick)
+        removeCallbacks(refill)
         anim?.cancel()
+        heightAnim?.cancel()
+        sheetAnim?.cancel()
+        sheet.stop()
+        stopSearch()
+        if (listening) { listening = false; try { context.unregisterReceiver(receiver) } catch (_: Throwable) {} }
         super.onDetachedFromWindow()
     }
 
@@ -149,7 +244,7 @@ class NetPanel(
             addUpdateListener {
                 t = it.animatedValue as Float
                 val a = ((t - 0.5f) / 0.5f).coerceIn(0f, 1f)
-                body.alpha = a
+                body.alpha = a * (1f - sp)
                 body.translationY = (1f - a) * 18f * d
                 behind((1f - t).coerceIn(0f, 1f))
                 invalidate()
@@ -164,11 +259,64 @@ class NetPanel(
         return true
     }
 
-    private fun scan() { try { wm?.startScan() } catch (_: Throwable) {} }
+    private fun listen() {
+        if (mobile || listening) return
+        try {
+            val f = IntentFilter()
+            for (x in arrayOf(BluetoothDevice.ACTION_FOUND, BluetoothDevice.ACTION_BOND_STATE_CHANGED, BluetoothDevice.ACTION_ACL_CONNECTED,
+                BluetoothDevice.ACTION_ACL_DISCONNECTED, BluetoothAdapter.ACTION_STATE_CHANGED, BluetoothAdapter.ACTION_DISCOVERY_FINISHED,
+                WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)) f.addAction(x)
+            // exported: the Bluetooth process is not the system uid; these actions are protected broadcasts
+            context.registerReceiver(receiver, f, Context.RECEIVER_EXPORTED)
+            listening = true
+        } catch (t: Throwable) { Log.w("ThunderSkin", "net panel receiver failed", t) }
+    }
+
+    private fun scan() {
+        spinUntil = android.os.SystemClock.uptimeMillis() + if (bt) 12000L else 3500L
+        try {
+            if (wifi) wm?.startScan()
+            else if (bt && adapter?.isEnabled == true) { adapter.cancelDiscovery(); found.clear(); adapter.startDiscovery() }
+        } catch (t: Throwable) { Log.w("ThunderSkin", "scan failed", t) }
+        header.invalidate()
+    }
+
+    private fun stopSearch() { try { if (!mobile && adapter?.isDiscovering == true) adapter.cancelDiscovery() } catch (_: Throwable) {} }
+
+    private fun refresh() {
+        order = ""
+        made.clear()
+        rows.removeAllViews()
+        scroll.scrollTo(0, 0)
+        if (!mobile) scan() else spinUntil = android.os.SystemClock.uptimeMillis() + 900L
+        fill()
+    }
+
+    private fun scanning(): Boolean {
+        if (android.os.SystemClock.uptimeMillis() >= spinUntil) return false
+        return isOn()
+    }
+
+    private fun pick(toWifi: Boolean) {
+        if (mobile || toWifi == wifi) return
+        stopSearch()
+        wifi = toWifi
+        busy = ""
+        asked = -1
+        tabs?.move()
+        footer.invalidate()
+        val side = if (toWifi) -1f else 1f
+        scroll.animate().cancel()
+        scroll.animate().alpha(0f).translationX(-side * 40f * d).setStartDelay(0L).setDuration(110L).withEndAction {
+            refresh()
+            scroll.translationX = side * 40f * d
+            scroll.animate().alpha(1f).translationX(0f).setStartDelay(0L).setDuration(300L).setInterpolator(EASE).withEndAction(null).start()
+        }.start()
+    }
 
     private fun isOn(): Boolean {
         val real = try {
-            if (wifi) wm?.isWifiEnabled == true else dataTm()?.isDataEnabled == true
+            if (mobile) dataTm()?.isDataEnabled == true else if (wifi) wm?.isWifiEnabled == true else adapter?.isEnabled == true
         } catch (_: Throwable) { false }
         if (asked >= 0 && (real == (asked == 1) || android.os.SystemClock.uptimeMillis() - askedAt > 4000L)) asked = -1
         return if (asked >= 0) asked == 1 else real
@@ -181,34 +329,42 @@ class NetPanel(
 
     private fun toggle() {
         val want = !isOn()
-        val ok = if (wifi) call(wm, "setWifiEnabled", want) else call(dataTm(), "setDataEnabled", want)
+        val ok = if (mobile) call(dataTm(), "setDataEnabled", want) else if (wifi) call(wm, "setWifiEnabled", want)
+            else call(adapter, if (want) "enable" else "disable")
         if (!ok) return
         asked = if (want) 1 else 0
         askedAt = android.os.SystemClock.uptimeMillis()
-        if (wifi && want) postDelayed({ try { wm?.startScan() } catch (_: Throwable) {} }, 1200L)
+        if (!mobile && want) postDelayed({ if (!closing) scan() }, 1600L)
         fill()
     }
 
-    private class Item(val id: String, val name: String, val sub: String, val level: Int, val on: Boolean, val locked: Boolean, val tap: () -> Unit)
+    /** [info] is what the small button at the right end opens; null = no such button. */
+    private class Item(val id: String, val name: String, val sub: String, val level: Int, val on: Boolean, val locked: Boolean,
+                       val info: (() -> Unit)? = null, val kind: Int = 0, val tap: () -> Unit)
 
     private fun fill() {
         if (closing) return
         val on = isOn()
-        val items = try { if (wifi) networks(on) else sims(on) } catch (t: Throwable) {
+        var items = try { if (mobile) sims(on) else if (wifi) networks(on) else devices(on) } catch (t: Throwable) {
             Log.w("ThunderSkin", "net panel list failed", t)
             emptyList()
         }
-        if (busy.isNotEmpty() && (items.any { it.id == busy && it.on } || android.os.SystemClock.uptimeMillis() - busyAt > 9000L)) busy = ""
+        if (busy.isNotEmpty() && (items.any { it.id == busy && it.on } || android.os.SystemClock.uptimeMillis() - busyAt > 15000L)) busy = ""
         val active = items.firstOrNull { it.on }
         header.set(on, when {
             !on -> "Off"
             busy.isNotEmpty() -> "Connecting…"
             active != null -> active.name
-            else -> if (wifi) "Not connected" else "On"
+            else -> if (mobile) "On" else "Not connected"
         })
-        val key = items.joinToString("|") { it.id }
+        // rows keep their places while the signal changes; only what connects, or is new, moves
+        if (order.isNotEmpty()) {
+            val was = order.split('\n')
+            items = items.sortedWith(compareBy<Item> { if (it.on) 0 else 1 }.thenBy { val i = was.indexOf(it.id); if (i < 0) Int.MAX_VALUE else i })
+        }
+        val key = items.joinToString("\n") { it.id }
         val opening = order.isEmpty()
-        if (key != order || items.isEmpty()) {
+        if ((key != order && !listTouched) || items.isEmpty()) {
             order = key
             rows.removeAllViews()
             for ((i, item) in items.withIndex()) {
@@ -223,55 +379,180 @@ class NetPanel(
                         .setDuration(380L).setInterpolator(OvershootInterpolator(1.4f)).start()
                 }
             }
-            if (items.isEmpty()) rows.addView(Note(context, if (!wifi) "No SIM found" else if (on) "Searching for networks…" else "Wi-Fi is off"), LinearLayout.LayoutParams(MATCH, dp(60f)))
+            if (items.isEmpty()) rows.addView(Note(context, when {
+                mobile -> "No SIM found"
+                !on -> if (wifi) "Wi-Fi is off" else "Bluetooth is off"
+                wifi -> "Searching for networks…"
+                else -> if (scanning()) "Searching for devices…" else "No devices found, tap refresh"
+            }), LinearLayout.LayoutParams(MATCH, dp(60f)))
             requestLayout()
         } else for (item in items) made[item.id]?.set(item, true)
+        sheet.sync()
     }
+
+    private fun joined(): String {
+        val i = wm?.connectionInfo ?: return ""
+        if (i.supplicantState != SupplicantState.COMPLETED) return ""
+        return i.ssid.orEmpty().removeSurrounding("\"").takeIf { it != "<unknown ssid>" }.orEmpty()
+    }
+
+    private fun savedNetworks(): Map<String, Int> = try {
+        wm?.configuredNetworks.orEmpty().associate { it.SSID.orEmpty().removeSurrounding("\"") to it.networkId }
+    } catch (_: Throwable) { emptyMap() }
 
     private fun networks(on: Boolean): List<Item> {
         val w = wm ?: return emptyList()
         if (!on) return emptyList()
-        val joined = w.connectionInfo?.ssid.orEmpty().removeSurrounding("\"").takeIf { it != "<unknown ssid>" }.orEmpty()
-        val saved = try { w.configuredNetworks.orEmpty().associate { it.SSID.orEmpty().removeSurrounding("\"") to it.networkId } } catch (_: Throwable) { emptyMap() }
+        val here = joined()
+        val saved = savedNetworks()
         return w.scanResults.orEmpty()
             .filter { !it.SSID.isNullOrBlank() }
             .sortedByDescending { it.level }
             .distinctBy { it.SSID }
-            .sortedByDescending { if (it.SSID == joined) 2 else if (it.SSID in saved) 1 else 0 }
-            .take(20)
+            .sortedByDescending { if (it.SSID == here) 2 else if (it.SSID in saved) 1 else 0 }
+            .take(30)
             .map { r ->
                 val name = r.SSID.toString()
-                val caps = r.capabilities.orEmpty()
-                val locked = listOf("WPA", "WEP", "PSK", "SAE", "EAP").any { caps.contains(it) }
-                val here = name == joined
+                val net = Net(name, r.capabilities.orEmpty(), w.calculateSignalLevel(r.level).coerceIn(0, 4), r.level, r.frequency)
+                val active = name == here
                 val id = saved[name]
-                val sub = if (here) "Connected" else if (name == busy) "Connecting…" else if (id != null) "Saved" else if (locked) "Secured" else "Open"
-                Item(name, name, sub, w.calculateSignalLevel(r.level).coerceIn(0, 4), here, locked) {
+                val sub = if (active) "Connected" else if (name == busy) "Connecting…" else if (id != null) "Saved" else if (net.locked) "Secured" else "Open"
+                val row = { rowBounds(name) }
+                val info = if (active || id != null) ({ sheet.details(net, row()) }) else null
+                Item(name, name, sub, net.level, active, net.locked, info) {
                     when {
-                        here -> settings()
-                        id != null -> join(name, id)
-                        !locked -> {
-                            val c = WifiConfiguration()
-                            c.SSID = "\"$name\""
-                            c.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE)
-                            val added = w.addNetwork(c)
-                            if (added >= 0) join(name, added) else settings()
-                        }
-                        else -> settings()     // the password is typed in Settings
+                        active -> sheet.details(net, row())
+                        id != null -> sheet.connect(net, row(), id)
+                        net.unsupported -> settings()     // enterprise and WEP sign-in stays in Settings
+                        net.locked -> sheet.password(net, row())
+                        else -> sheet.connect(net, row(), add(net, ""), true)
                     }
                 }
             }
     }
 
-    private fun join(name: String, id: Int) {
+    private class Net(val name: String, val caps: String, val level: Int, val dbm: Int, val mhz: Int) {
+        val sae = caps.contains("SAE") && !caps.contains("PSK")
+        val psk = caps.contains("PSK") || caps.contains("SAE")
+        val unsupported = !psk && (caps.contains("EAP") || caps.contains("WEP"))
+        val locked = psk || unsupported
+        val owe = !locked && caps.contains("OWE") && !caps.contains("OWE_TRANSITION")
+        val security = when {
+            sae -> "WPA3"
+            caps.contains("SAE") -> "WPA2 / WPA3"
+            psk -> "WPA2"
+            caps.contains("EAP") -> "Enterprise"
+            caps.contains("WEP") -> "WEP"
+            owe -> "Enhanced open"
+            else -> "Open"
+        }
+    }
+
+    /** Saves the network and gives its id, or -1. */
+    private fun add(net: Net, pass: String): Int = try {
+        val c = WifiConfiguration()
+        c.SSID = "\"${net.name}\""
+        when {
+            net.sae -> c.setSecurityParams(WifiConfiguration.SECURITY_TYPE_SAE)
+            net.psk -> c.setSecurityParams(WifiConfiguration.SECURITY_TYPE_PSK)
+            net.owe -> c.setSecurityParams(WifiConfiguration.SECURITY_TYPE_OWE)
+            else -> c.setSecurityParams(WifiConfiguration.SECURITY_TYPE_OPEN)
+        }
+        // 64 hex digits are the key itself, anything else is a passphrase and goes in quotes
+        if (net.psk) c.preSharedKey = if (!net.sae && pass.length == 64 && pass.all { it in "0123456789abcdefABCDEF" }) pass else "\"$pass\""
+        wm?.addNetwork(c) ?: -1
+    } catch (t: Throwable) { Log.w("ThunderSkin", "add network failed: ${t.javaClass.simpleName}"); -1 }
+
+    private fun join(name: String, id: Int): Boolean {
         busy = name
         busyAt = android.os.SystemClock.uptimeMillis()
-        fill()
-        try {
+        return try {
             wm?.disconnect()
-            wm?.enableNetwork(id, true)
+            val ok = wm?.enableNetwork(id, true) == true
             wm?.reconnect()
-        } catch (t: Throwable) { Log.w("ThunderSkin", "join failed", t) }
+            ok
+        } catch (t: Throwable) { Log.w("ThunderSkin", "join failed", t); false }
+    }
+
+    // ---- Bluetooth ----
+
+    private fun linked(dev: BluetoothDevice) = invoke(dev, "isConnected") == true
+
+    private fun nameOf(dev: BluetoothDevice): String? = try { dev.alias ?: dev.name } catch (_: Throwable) { null }
+
+    /** 0 = other, 1 = audio, 2 = phone, 3 = computer, 4 = keyboard / mouse, 5 = watch */
+    private fun kindOf(dev: BluetoothDevice) = when (try { dev.bluetoothClass?.majorDeviceClass } catch (_: Throwable) { null }) {
+        BluetoothClass.Device.Major.AUDIO_VIDEO -> 1
+        BluetoothClass.Device.Major.PHONE -> 2
+        BluetoothClass.Device.Major.COMPUTER -> 3
+        BluetoothClass.Device.Major.PERIPHERAL -> 4
+        BluetoothClass.Device.Major.WEARABLE -> 5
+        else -> 0
+    }
+
+    private fun devices(on: Boolean): List<Item> {
+        val a = adapter ?: return emptyList()
+        if (!on) return emptyList()
+        val bonded = a.bondedDevices.orEmpty()
+        val paired = bonded.map { it.address }.toSet()
+        val near = found.values.filter { it.address !in paired && !nameOf(it).isNullOrBlank() }
+        return (bonded.sortedByDescending { if (linked(it)) 1 else 0 } + near).take(30).map { dev ->
+            val address = dev.address
+            val mine = address in paired
+            val here = mine && linked(dev)
+            val battery = if (here) (invoke(dev, "getBatteryLevel") as? Int ?: -1) else -1
+            val sub = when {
+                here -> "Connected" + if (battery >= 0) " · $battery% battery" else ""
+                busy == address -> if (mine) "Connecting…" else "Pairing…"
+                mine -> "Paired"
+                else -> "Tap to pair"
+            }
+            val name = nameOf(dev) ?: address
+            val info = if (mine) ({ sheet.details(dev, rowBounds(address)) }) else null
+            Item(address, name, sub, 0, here, false, info, kindOf(dev)) {
+                if (here) sheet.details(dev, rowBounds(address)) else sheet.connect(dev, rowBounds(address))
+            }
+        }
+    }
+
+    /** Pairs first when needed, then connects all profiles. */
+    private fun link(dev: BluetoothDevice) {
+        busy = dev.address
+        busyAt = android.os.SystemClock.uptimeMillis()
+        try {
+            adapter?.cancelDiscovery()
+            spinUntil = 0L
+            if (dev.bondState == BluetoothDevice.BOND_BONDED) call(dev, "connect") else dev.createBond()
+        } catch (t: Throwable) { Log.w("ThunderSkin", "bluetooth connect failed", t) }
+    }
+
+    /** Where the row of [id] sits inside the card's padding, so the sheet can rise out of it. */
+    private fun rowBounds(id: String): RectF {
+        val row = made[id] ?: return RectF(0f, 0f, body.width.toFloat(), 60f * d)
+        val top = (scroll.top + row.top - scroll.scrollY).toFloat()
+        return RectF(0f, top, row.width.toFloat(), top + row.height)
+    }
+
+    private fun showSheet(show: Boolean) {
+        sheetAnim?.cancel()
+        if (show) { sheet.visibility = View.VISIBLE; sheet.alpha = 1f } else body.visibility = View.VISIBLE
+        sheetAnim = ValueAnimator.ofFloat(sp, if (show) 1f else 0f).apply {
+            duration = 440L
+            interpolator = EASE
+            addUpdateListener {
+                sp = it.animatedValue as Float
+                body.alpha = (1f - sp * 1.8f).coerceAtLeast(0f)
+                body.scaleX = 1f - 0.05f * sp
+                body.scaleY = body.scaleX
+                sheet.invalidate()
+                if (it.animatedFraction >= 1f) {
+                    // the hidden list must not take touches beside a shorter card
+                    if (sheet.open) body.visibility = View.INVISIBLE else { sheet.visibility = View.GONE; fill() }
+                }
+            }
+            start()
+        }
+        requestLayout()
     }
 
     private fun sims(on: Boolean): List<Item> {
@@ -308,7 +589,7 @@ class NetPanel(
 
     private fun settings() {
         try {
-            val action = if (wifi) Settings.ACTION_WIFI_SETTINGS else Settings.ACTION_NETWORK_OPERATOR_SETTINGS
+            val action = if (mobile) Settings.ACTION_NETWORK_OPERATOR_SETTINGS else if (wifi) Settings.ACTION_WIFI_SETTINGS else Settings.ACTION_BLUETOOTH_SETTINGS
             context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             call(context.getSystemService("statusbar"), "collapsePanels")
             close()
@@ -324,6 +605,11 @@ class NetPanel(
             true
         } catch (t: Throwable) { Log.w("ThunderSkin", "$name failed: ${t.cause ?: t}"); false }
     }
+
+    /** Like [call], but gives what the method returned (null when it failed). */
+    private fun invoke(o: Any, name: String): Any? = try {
+        o.javaClass.methods.firstOrNull { it.name == name && it.parameterTypes.isEmpty() }?.invoke(o)
+    } catch (_: Throwable) { null }
 
     private fun buzz(v: View) = v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     private fun dp(v: Float) = (v * d).toInt()
@@ -387,7 +673,7 @@ class NetPanel(
     /** Signal as Wi-Fi arcs or as SIM bars; the missing part stays faint. */
     private fun signal(c: Canvas, p: Paint, cx: Float, cy: Float, level: Int, color: Int) {
         val faint = (color and 0x00FFFFFF) or 0x45000000
-        if (wifi) {
+        if (!mobile) {
             p.style = Paint.Style.STROKE
             p.strokeCap = Paint.Cap.ROUND
             p.strokeWidth = 2.4f * d
@@ -411,17 +697,26 @@ class NetPanel(
         }
     }
 
-    /** Round power button (white when on), the name and what is active. */
+    /** Name and what is active, the refresh button and the round power button (white when on). */
     private inner class Header(context: Context) : Touch(context) {
         private val glow = Glide(this)
         private var sub = ""
+        private var downX = 0f
+        private var turn = 0f
         fun set(on: Boolean, s: String) {
             sub = s
             glow.go(if (on) 1f else 0f, width > 0)
             invalidate()
         }
 
-        override fun hit() = toggle()
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) downX = e.x
+            // only the two round buttons react
+            if (e.actionMasked == MotionEvent.ACTION_DOWN && downX < width - 116f * d) return false
+            return super.onTouchEvent(e)
+        }
+
+        override fun hit() { if (downX > width - 58f * d) toggle() else refresh() }
 
         override fun onDraw(c: Canvas) {
             val h = height.toFloat()
@@ -440,9 +735,64 @@ class NetPanel(
             pt.color = mix(Color.WHITE, BLUE, g)
             c.drawArc(cx - 10f * d, h / 2f - 9f * d, cx + 10f * d, h / 2f + 11f * d, -60f, 300f, false, pt)
             c.drawLine(cx, h / 2f - 12f * d, cx, h / 2f - 1f * d, pt)
-            val room = width - 2f * rad - 24f * d
-            text(c, if (wifi) "Wi-Fi" else "Mobile data", 6f * d, h / 2f - 3f * d, room, 22f, INK, true)
+            // refresh: the arrow turns while a search runs
+            val rx = cx - rad - 32f * d
+            val small = 22f * d
+            r.set(rx - small, h / 2f - small, rx + small, h / 2f + small)
+            pt.style = Paint.Style.FILL
+            pt.color = 0x26FFFFFF
+            c.drawCircle(rx, h / 2f, small, pt)
+            shine(c, r, small)
+            val spinning = scanning()
+            turn = if (spinning) (android.os.SystemClock.uptimeMillis() % 1000L) * 0.36f else 0f
+            c.save()
+            c.rotate(turn, rx, h / 2f)
+            pt.style = Paint.Style.STROKE
+            pt.strokeWidth = 2.2f * d
+            pt.color = INK
+            val a = 8.5f * d
+            c.drawArc(rx - a, h / 2f - a, rx + a, h / 2f + a, 20f, 300f, false, pt)
+            val tx = rx + a * 0.766f
+            val ty = h / 2f - a * 0.643f
+            c.drawLine(tx, ty, tx + 0.5f * d, ty - 5.5f * d, pt)
+            c.drawLine(tx, ty, tx - 5.5f * d, ty - 0.5f * d, pt)
+            c.restore()
+            if (spinning) postInvalidateOnAnimation()
+            val room = width - 2f * rad - 70f * d
+            text(c, if (mobile) "Mobile data" else if (wifi) "Wi-Fi" else "Bluetooth", 6f * d, h / 2f - 3f * d, room, 22f, INK, true)
             text(c, sub, 6f * d, h / 2f + 19f * d, room, 13f, 0xB3F4F6FA.toInt(), false)
+        }
+    }
+
+    /** The Wi-Fi | Bluetooth switch: a white thumb slides to the chosen side. */
+    private inner class Tabs(context: Context) : Touch(context) {
+        private val at = Glide(this)
+        private var downX = 0f
+        init { at.go(if (wifi) 0f else 1f, false) }
+        fun move() = at.go(if (wifi) 0f else 1f, true)
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_UP) downX = e.x
+            return super.onTouchEvent(e)
+        }
+
+        override fun hit() = pick(downX < width / 2f)
+
+        override fun onDraw(c: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val rad = h / 2f
+            pt.style = Paint.Style.FILL
+            pt.color = 0x1FFFFFFF
+            r.set(0f, 0f, w, h)
+            c.drawRoundRect(r, rad, rad, pt)
+            val half = w / 2f
+            val x = at.v * half
+            r.set(x + 3f * d, 3f * d, x + half - 3f * d, h - 3f * d)
+            pt.color = 0xF5FFFFFF.toInt()
+            c.drawRoundRect(r, rad, rad, pt)
+            text(c, "Wi-Fi", half / 2f, h / 2f + 5f * d, half, 14f, mix(DARK, INK, at.v), true, true)
+            text(c, "Bluetooth", half * 1.5f, h / 2f + 5f * d, half, 14f, mix(INK, DARK, at.v), true, true)
         }
     }
 
@@ -456,7 +806,16 @@ class NetPanel(
             invalidate()
         }
 
-        override fun hit() { item?.tap?.invoke() }
+        private var downX = 0f
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_UP) downX = e.x
+            return super.onTouchEvent(e)
+        }
+
+        override fun hit() {
+            val i = item ?: return
+            if (i.info != null && downX > width - 52f * d) i.info.invoke() else i.tap.invoke()
+        }
 
         override fun onDraw(c: Canvas) {
             val i = item ?: return
@@ -472,12 +831,20 @@ class NetPanel(
             val cx = 31f * d
             pt.color = mix(0x2EFFFFFF, BLUE, g)
             c.drawCircle(cx, h / 2f, 21f * d, pt)
-            signal(c, pt, cx, h / 2f, i.level, Color.WHITE)
+            if (bt) glyph(c, pt, cx, h / 2f, i.kind, Color.WHITE) else signal(c, pt, cx, h / 2f, i.level, Color.WHITE)
             val ink = mix(INK, 0xFF151A24.toInt(), g)
             val x = 63f * d
-            text(c, i.name, x, h / 2f - 3f * d, w - x - 46f * d, 15f, ink, true)
-            text(c, i.sub, x, h / 2f + 16f * d, w - x - 46f * d, 12f, (ink and 0x00FFFFFF) or 0xA6000000.toInt(), false)
-            val ex = w - 28f * d
+            val tail = if (i.info != null) 82f * d else 46f * d
+            text(c, i.name, x, h / 2f - 3f * d, w - x - tail, 15f, ink, true)
+            text(c, i.sub, x, h / 2f + 16f * d, w - x - tail, 12f, (ink and 0x00FFFFFF) or 0xA6000000.toInt(), false)
+            var ex = w - 28f * d
+            if (i.info != null) {
+                // three dots: details
+                pt.style = Paint.Style.FILL
+                pt.color = ink
+                for (k in -1..1) c.drawCircle(ex, h / 2f + k * 6f * d, 1.9f * d, pt)
+                ex -= 34f * d
+            }
             pt.style = Paint.Style.STROKE
             pt.strokeWidth = 2.2f * d
             pt.strokeCap = Paint.Cap.ROUND
@@ -506,7 +873,7 @@ class NetPanel(
         override fun onDraw(c: Canvas) = text(c, words, width / 2f, height / 2f + 5f * d, width.toFloat(), 14f, 0xB3F4F6FA.toInt(), false, true)
     }
 
-    private inner class Pill(context: Context, private val words: String, private val act: () -> Unit) : Touch(context) {
+    private inner class Pill(context: Context, private val words: () -> String, private val act: () -> Unit) : Touch(context) {
         override fun hit() = act()
         override fun onDraw(c: Canvas) {
             r.set(d, d, width - d, height - d)
@@ -515,15 +882,485 @@ class NetPanel(
             pt.color = 0x26FFFFFF
             c.drawRoundRect(r, rad, rad, pt)
             shine(c, r, rad)
-            text(c, words, width / 2f, height / 2f + 5f * d, width.toFloat(), 14f, INK, true, true)
+            text(c, words(), width / 2f, height / 2f + 5f * d, width.toFloat(), 14f, INK, true, true)
+        }
+    }
+
+    /**
+     * The page over the list: password with its own keys (the shade's window gets no keyboard), progress, or details.
+     * Its top pill starts where the tapped row was and rises into place.
+     */
+    private inner class Sheet(context: Context) : View(context) {
+        private val pt = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        private val r = RectF()
+        private val path = Path()
+        var open = false
+            private set
+        private var mode = PASSWORD
+        private var net: Net? = null
+        private var dev: BluetoothDevice? = null
+        private val start = RectF()
+        private val pass = StringBuilder()
+        private var shown = false
+        private var shift = false
+        private var symbols = false
+        private var error = ""
+        private var netId = -1
+        /** The network was saved by this attempt: forgotten again if it fails. */
+        private var fresh = false
+        private var since = 0L
+        private var doneAt = 0L
+        private var shakeAt = 0L
+        /** This attempt started by pairing; connecting is asked once the bond is there. */
+        private var pairing = false
+        private var asked = false
+
+        private inner class Key(val box: RectF, val label: String, val act: () -> Unit)
+        private val keys = ArrayList<Key>()
+        private var down: Key? = null
+
+        private val watch = object : Runnable {
+            override fun run() {
+                if (!open || mode != CONNECTING) return
+                check()
+                if (mode == CONNECTING) postDelayed(this, 500L)
+            }
+        }
+        private val leave = Runnable { dismiss() }
+        private val repeat = object : Runnable {
+            override fun run() {
+                if (down?.label != DELETE || pass.isEmpty()) return
+                pass.deleteCharAt(pass.length - 1)
+                invalidate()
+                postDelayed(this, 70L)
+            }
+        }
+
+        fun wanted(): Int = dp(32f) + dp(when (mode) {
+            PASSWORD -> 456f
+            DETAILS -> if (dev != null) 300f else 396f
+            else -> 280f
+        })
+
+        private fun begin(m: Int, from: RectF) {
+            stop()
+            mode = m
+            start.set(from)
+            error = ""
+            doneAt = 0L
+            down = null
+            if (!open) { open = true; showSheet(true) } else requestLayout()
+            invalidate()
+        }
+
+        fun password(n: Net, from: RectF) {
+            net = n; dev = null; netId = -1; fresh = false
+            pass.setLength(0); shown = false; shift = false; symbols = false
+            begin(PASSWORD, from)
+        }
+
+        fun details(n: Net, from: RectF) { net = n; dev = null; begin(DETAILS, from) }
+        fun details(x: BluetoothDevice, from: RectF) { dev = x; net = null; begin(DETAILS, from) }
+
+        fun connect(n: Net, from: RectF, id: Int, added: Boolean = false) {
+            net = n; dev = null; netId = id
+            fresh = added
+            begin(CONNECTING, from)
+            attempt()
+        }
+
+        fun connect(x: BluetoothDevice, from: RectF) {
+            dev = x; net = null
+            begin(CONNECTING, from)
+            attempt()
+        }
+
+        private fun attempt() {
+            since = android.os.SystemClock.uptimeMillis()
+            val n = net
+            val x = dev
+            if (n != null) { if (netId < 0 || !join(n.name, netId)) { fail("Could not save this network"); return } }
+            else if (x != null) {
+                pairing = x.bondState != BluetoothDevice.BOND_BONDED
+                asked = !pairing
+                link(x)
+            }
+            postDelayed(watch, 500L)
+        }
+
+        private fun check() {
+            val n = net
+            val x = dev
+            val waited = android.os.SystemClock.uptimeMillis() - since
+            val bonded = x != null && x.bondState == BluetoothDevice.BOND_BONDED
+            if (x != null && bonded && !asked) { asked = true; call(x, "connect") }
+            // some devices (another phone) pair but keep no connection: pairing alone is the success then
+            val ok = if (n != null) joined() == n.name else x != null && (linked(x) || (pairing && bonded && waited > 15000L))
+            if (ok) {
+                mode = DONE
+                busy = ""
+                doneAt = android.os.SystemClock.uptimeMillis()
+                performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                postDelayed(leave, 1100L)
+                fill()
+            } else if (n != null && waited > 15000L) fail(if (n.locked) "Could not connect. Check the password" else "Could not connect")
+            // pairing waits for the person to answer the system's own dialog
+            else if (x != null && waited > 30000L) fail("Could not connect. Is the device on and near?")
+            invalidate()
+        }
+
+        private fun fail(why: String) {
+            removeCallbacks(watch)
+            busy = ""
+            val n = net
+            if (n != null && fresh && netId >= 0) try { wm?.removeNetwork(netId) } catch (_: Throwable) {}
+            performHapticFeedback(HapticFeedbackConstants.REJECT)
+            mode = if (n != null && n.psk) PASSWORD else FAILED
+            error = why
+            shakeAt = android.os.SystemClock.uptimeMillis()
+            requestLayout()
+            invalidate()
+        }
+
+        fun dismiss() {
+            if (!open) return
+            stop()
+            open = false
+            pass.setLength(0)
+            showSheet(false)
+        }
+
+        fun stop() {
+            removeCallbacks(watch)
+            removeCallbacks(leave)
+            removeCallbacks(repeat)
+        }
+
+        /** The list was read again: details may have changed under us. */
+        fun sync() { if (open) invalidate() }
+
+        private fun submit() {
+            val n = net ?: return
+            if (pass.length < 8) return
+            fresh = n.name !in savedNetworks()
+            netId = add(n, pass.toString())
+            mode = CONNECTING
+            error = ""
+            requestLayout()
+            attempt()
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    down = keys.lastOrNull { it.box.contains(e.x, e.y) }
+                    if (down != null) buzz(this)
+                    if (down?.label == DELETE) postDelayed(repeat, 420L)
+                }
+                MotionEvent.ACTION_UP -> {
+                    removeCallbacks(repeat)
+                    val k = down
+                    down = null
+                    if (k != null && k.box.contains(e.x, e.y)) k.act()
+                }
+                MotionEvent.ACTION_CANCEL -> { removeCallbacks(repeat); down = null }
+            }
+            invalidate()
+            return true
+        }
+
+        private fun words(c: Canvas, s: String, x: Float, y: Float, room: Float, size: Float, color: Int, bold: Boolean, centre: Boolean) {
+            pt.style = Paint.Style.FILL
+            pt.textSize = size * d
+            pt.color = color
+            pt.typeface = Typeface.create(if (bold) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+            pt.textAlign = if (centre) Paint.Align.CENTER else Paint.Align.LEFT
+            c.drawText(TextUtils.ellipsize(s, pt, maxOf(0f, room), TextUtils.TruncateAt.END).toString(), x, y, pt)
+        }
+
+        private fun fade(color: Int, a: Float) = (color and 0x00FFFFFF) or ((Color.alpha(color) * a.coerceIn(0f, 1f)).toInt() shl 24)
+
+        /** A rounded key or button, drawn and remembered for touches. */
+        private fun button(c: Canvas, box: RectF, label: String, a: Float, solid: Boolean, size: Float, enabled: Boolean = true, act: () -> Unit) {
+            val held = down?.label == label
+            val rad = minOf(box.height() / 2f, if (box.height() > 46f * d) box.height() / 2f else 12f * d)
+            pt.style = Paint.Style.FILL
+            pt.color = fade(if (solid) 0xF5FFFFFF.toInt() else if (held) 0x55FFFFFF else 0x24FFFFFF, if (enabled) a else a * 0.4f)
+            c.drawRoundRect(box, rad, rad, pt)
+            val ink = fade(if (solid) DARK else INK, if (enabled) a else a * 0.6f)
+            val cx = box.centerX()
+            val cy = box.centerY()
+            if (label == DELETE || label == SHIFT) {
+                pt.style = Paint.Style.STROKE
+                pt.strokeWidth = 2f * d
+                pt.strokeCap = Paint.Cap.ROUND
+                pt.color = ink
+                path.reset()
+                if (label == DELETE) {
+                    path.moveTo(cx - 10f * d, cy); path.lineTo(cx - 4f * d, cy - 7f * d); path.lineTo(cx + 9f * d, cy - 7f * d)
+                    path.lineTo(cx + 9f * d, cy + 7f * d); path.lineTo(cx - 4f * d, cy + 7f * d); path.close()
+                    path.moveTo(cx - 1f * d, cy - 3f * d); path.lineTo(cx + 5f * d, cy + 3f * d)
+                    path.moveTo(cx + 5f * d, cy - 3f * d); path.lineTo(cx - 1f * d, cy + 3f * d)
+                } else {
+                    path.moveTo(cx, cy - 8f * d); path.lineTo(cx + 8f * d, cy); path.lineTo(cx + 4f * d, cy); path.lineTo(cx + 4f * d, cy + 7f * d)
+                    path.lineTo(cx - 4f * d, cy + 7f * d); path.lineTo(cx - 4f * d, cy); path.lineTo(cx - 8f * d, cy); path.close()
+                    if (shift) pt.style = Paint.Style.FILL_AND_STROKE
+                }
+                c.drawPath(path, pt)
+            } else words(c, label, cx, cy + size * 0.36f * d, box.width(), size, ink, size < 17f, true)
+            if (enabled && a > 0.9f) keys.add(Key(RectF(box).apply { inset(-2.5f * d, -3f * d) }, label, act))
+        }
+
+        override fun onDraw(c: Canvas) {
+            keys.clear()
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val p = sp
+            val now = android.os.SystemClock.uptimeMillis()
+            // the row rises into the title
+            r.set(start.left, start.top * (1f - p), start.right + (w - start.right) * p, start.top * (1f - p) + 60f * d)
+            val rad = r.height() / 2f
+            pt.style = Paint.Style.FILL
+            pt.color = fade(0x1FFFFFFF, p * 2f)
+            c.drawRoundRect(r, rad, rad, pt)
+            val top = r.top
+            val icon = r.left + 31f * d
+            val mid = top + 30f * d
+            val n = net
+            val x = dev
+            pt.color = fade(BLUE, p * 2f)
+            c.drawCircle(icon, mid, 21f * d, pt)
+            if (p > 0.05f) if (x != null) glyph(c, pt, icon, mid, kindOf(x), fade(Color.WHITE, p * 2f))
+                else signal(c, pt, icon, mid, n?.level ?: 0, fade(Color.WHITE, p * 2f))
+            val name = n?.name ?: x?.let { nameOf(it) ?: it.address } ?: ""
+            val here = if (n != null) joined() == n.name else x != null && linked(x)
+            words(c, name, r.left + 63f * d, mid - 3f * d, r.width() - 118f * d, 16f, fade(INK, p * 2f), true, false)
+            words(c, if (here) "Connected" else n?.security ?: "Bluetooth", r.left + 63f * d, mid + 16f * d, r.width() - 118f * d, 12f, fade(0xB3F4F6FA.toInt(), p * 2f), false, false)
+            // close: back to the list
+            val bx = r.right - 30f * d
+            pt.style = Paint.Style.STROKE
+            pt.strokeWidth = 2.2f * d
+            pt.strokeCap = Paint.Cap.ROUND
+            pt.color = fade(INK, p * 2f - 1f)
+            val k = 6f * d
+            c.drawLine(bx - k, mid - k, bx + k, mid + k, pt)
+            c.drawLine(bx + k, mid - k, bx - k, mid + k, pt)
+            if (p > 0.9f && open) keys.add(Key(RectF(bx - 24f * d, mid - 24f * d, bx + 24f * d, mid + 24f * d), "close") { dismiss() })
+
+            val a = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            if (a <= 0f) return
+            c.save()
+            val rise = (1f - a) * 36f * d
+            c.translate(0f, rise)
+            when (mode) {
+                PASSWORD -> drawPassword(c, w, h, a, now)
+                DETAILS -> drawDetails(c, w, h, a, here)
+                else -> drawProgress(c, w, h, a, now)
+            }
+            c.restore()
+        }
+
+        private fun drawPassword(c: Canvas, w: Float, h: Float, a: Float, now: Long) {
+            val since = now - shakeAt
+            val shake = if (since < 420L) (kotlin.math.sin(since / 22.0) * 9.0 * (1.0 - since / 420.0)).toFloat() * d else 0f
+            val top = 72f * d
+            r.set(shake, top, w + shake, top + 50f * d)
+            pt.style = Paint.Style.FILL
+            pt.color = fade(0x26FFFFFF, a)
+            c.drawRoundRect(r, 18f * d, 18f * d, pt)
+            val room = w - 92f * d
+            val text = if (pass.isEmpty()) "Password" else if (shown) pass.toString() else "•".repeat(pass.length)
+            pt.textSize = 17f * d
+            pt.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            // the end of a long password stays in view
+            var from = 0
+            while (from < text.length - 1 && pt.measureText(text, from, text.length) > room) from++
+            val tail = text.substring(from)
+            words(c, tail, 18f * d + shake, top + 31f * d, room + 4f * d, 17f, fade(if (pass.isEmpty()) 0x80F4F6FA.toInt() else INK, a), false, false)
+            val caret = 18f * d + shake + if (pass.isEmpty()) -5f * d else pt.measureText(tail) + 3f * d
+            if (now % 1000L < 550L) {
+                pt.color = fade(Color.WHITE, a)
+                c.drawRect(caret, top + 15f * d, caret + 1.8f * d, top + 36f * d, pt)
+            }
+            r.set(w - 66f * d, top + 8f * d, w - 8f * d, top + 42f * d)
+            button(c, r, if (shown) "Hide" else "Show", a, false, 12f) { shown = !shown }
+            words(c, if (error.isNotEmpty()) error else "At least 8 characters", w / 2f, top + 68f * d, w, 12f,
+                fade(if (error.isNotEmpty()) 0xFFFF8A80.toInt() else 0x99F4F6FA.toInt(), a), false, true)
+
+            // keys: they shrink on a short screen (landscape)
+            val keysTop = top + 80f * d
+            val joinH = 48f * d
+            val rowH = minOf(48f * d, (h - keysTop - joinH - 8f * d) / 5f)
+            val gap = 5f * d
+            val digits = "1234567890"
+            val lines = if (symbols) listOf("!@#$%^&*()", "-_=+[]{}\\|", ";:'\",.<>/?") else listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+            val unit = w / 10f
+            fun key(left: Float, line: Int, width: Float, label: String, act: () -> Unit) {
+                r.set(left + 2f * d, keysTop + line * rowH + gap / 2f, left + width - 2f * d, keysTop + (line + 1) * rowH - gap / 2f)
+                button(c, r, label, a, false, if (label.length > 1) 13f else 18f, true, act)
+            }
+            fun type(ch: Char) {
+                if (pass.length >= 64) return
+                pass.append(ch)
+                error = ""
+                shift = false
+            }
+            for ((i, ch) in digits.withIndex()) key(i * unit, 0, unit, ch.toString()) { type(ch) }
+            for ((l, s) in lines.withIndex()) {
+                val letters = !symbols && l == 2
+                val inset = if (letters) 1.5f * unit else (w - s.length * unit) / 2f
+                for ((i, ch) in s.withIndex()) {
+                    val shownCh = if (shift && !symbols) ch.uppercaseChar() else ch
+                    key(inset + i * unit, l + 1, unit, shownCh.toString()) { type(shownCh) }
+                }
+                if (letters) {
+                    key(0f, 3, 1.5f * unit, SHIFT) { shift = !shift }
+                    key(w - 1.5f * unit, 3, 1.5f * unit, DELETE) { if (pass.isNotEmpty()) pass.deleteCharAt(pass.length - 1) }
+                }
+            }
+            key(0f, 4, 2.2f * unit, if (symbols) "ABC" else "#+=") { symbols = !symbols }
+            key(2.2f * unit, 4, if (symbols) 5.6f * unit else 7.8f * unit, "space") { type(' ') }
+            if (symbols) key(7.8f * unit, 4, 2.2f * unit, DELETE) { if (pass.isNotEmpty()) pass.deleteCharAt(pass.length - 1) }
+            r.set(0f, h - joinH + d, w, h - d)
+            button(c, r, "Connect", a, pass.length >= 8, 15f, pass.length >= 8) { submit() }
+            if (since < 420L) postInvalidateOnAnimation() else postInvalidateDelayed(250L)
+        }
+
+        /** A turning ring while it connects; it closes and draws a tick when it did. */
+        private fun drawProgress(c: Canvas, w: Float, h: Float, a: Float, now: Long) {
+            val cx = w / 2f
+            val cy = 72f * d + (h - 72f * d - 52f * d) / 2f - 10f * d
+            val rr = 34f * d
+            val done = if (mode == DONE) ((now - doneAt) / 420f).coerceIn(0f, 1f) else 0f
+            pt.style = Paint.Style.STROKE
+            pt.strokeCap = Paint.Cap.ROUND
+            pt.strokeWidth = 4f * d
+            pt.color = fade(0x26FFFFFF, a)
+            c.drawCircle(cx, cy, rr, pt)
+            pt.color = fade(if (mode == FAILED) 0xFFFF8A80.toInt() else Color.WHITE, a)
+            if (mode == CONNECTING) c.drawArc(cx - rr, cy - rr, cx + rr, cy + rr, (now % 1100L) / 1100f * 360f, 100f, false, pt)
+            else c.drawArc(cx - rr, cy - rr, cx + rr, cy + rr, -90f, if (mode == DONE) 360f * done else 360f, false, pt)
+            if (mode == DONE) {
+                val q = (done * 2f - 0.6f).coerceIn(0f, 1f)
+                path.reset()
+                path.moveTo(cx - 14f * d, cy + d)
+                val first = (q * 2f).coerceAtMost(1f)
+                path.lineTo(cx - 14f * d + 10f * d * first, cy + d + 10f * d * first)
+                val second = (q * 2f - 1f).coerceAtLeast(0f)
+                if (second > 0f) path.lineTo(cx - 4f * d + 19f * d * second, cy + 11f * d - 21f * d * second)
+                if (q > 0f) c.drawPath(path, pt)
+            } else if (mode == FAILED) {
+                c.drawLine(cx, cy - 13f * d, cx, cy + 4f * d, pt)
+                c.drawPoint(cx, cy + 13f * d, pt)
+            }
+            val say = when {
+                mode == DONE -> dev?.let { if (linked(it)) "Connected" else "Paired" } ?: "Connected"
+                mode == FAILED -> error
+                dev?.bondState != null && dev?.bondState != BluetoothDevice.BOND_BONDED -> "Pairing… confirm on both devices"
+                else -> "Connecting…"
+            }
+            words(c, say, cx, cy + rr + 30f * d, w, 14f, fade(INK, a), true, true)
+            if (mode != DONE) {
+                r.set(0f, h - 47f * d, w, h - d)
+                button(c, r, if (mode == FAILED) "Back" else "Cancel", a, false, 14f) {
+                    val n = net
+                    if (mode == CONNECTING && n != null && fresh && netId >= 0) try { wm?.removeNetwork(netId) } catch (_: Throwable) {}
+                    busy = ""
+                    dismiss()
+                }
+            }
+            if (mode == CONNECTING || (mode == DONE && done < 1f)) postInvalidateOnAnimation()
+        }
+
+        private fun drawDetails(c: Canvas, w: Float, h: Float, a: Float, here: Boolean) {
+            val n = net
+            val x = dev
+            val facts = ArrayList<Pair<String, String>>()
+            if (n != null) {
+                val info = if (here) wm?.connectionInfo else null
+                facts.add("Signal" to "${arrayOf("Very weak", "Weak", "Fair", "Good", "Excellent")[n.level]} · ${info?.rssi ?: n.dbm} dBm")
+                facts.add("Band" to if (n.mhz >= 5925) "6 GHz" else if (n.mhz >= 4900) "5 GHz" else "2.4 GHz")
+                facts.add("Security" to n.security)
+                if (info != null) {
+                    if (info.linkSpeed > 0) facts.add("Link speed" to "${info.linkSpeed} Mbps")
+                    val ip = info.ipAddress
+                    if (ip != 0) facts.add("IP address" to "${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.${ip shr 24 and 255}")
+                }
+            } else if (x != null) {
+                val battery = if (here) invoke(x, "getBatteryLevel") as? Int ?: -1 else -1
+                if (battery >= 0) facts.add("Battery" to "$battery%")
+                facts.add("Status" to if (here) "Connected" else "Paired")
+                facts.add("Address" to x.address)
+            }
+            var y = 92f * d
+            val step = minOf(34f * d, (h - 72f * d - 112f * d) / maxOf(1, facts.size))
+            for ((label, value) in facts) {
+                words(c, label, 8f * d, y, w / 2f, 13f, fade(0x99F4F6FA.toInt(), a), false, false)
+                pt.textSize = 14f * d
+                val room = w * 0.62f
+                words(c, value, w - 8f * d - minOf(room, pt.measureText(value)), y, room + d, 14f, fade(INK, a), true, false)
+                y += step
+            }
+            r.set(0f, h - 103f * d, w, h - 57f * d)
+            button(c, r, if (here) "Disconnect" else "Connect", a, !here, 15f) {
+                if (n != null) {
+                    val id = savedNetworks()[n.name]
+                    if (here) {
+                        // disabled so the phone does not join it again at once; "Connect" turns it back on
+                        try { if (id != null) wm?.disableNetwork(id); wm?.disconnect() } catch (_: Throwable) {}
+                        dismiss()
+                    } else if (id != null) { netId = id; fresh = false; mode = CONNECTING; requestLayout(); attempt() }
+                } else if (x != null) {
+                    if (here) { call(x, "disconnect"); dismiss() } else { mode = CONNECTING; requestLayout(); attempt() }
+                }
+            }
+            val half = (w - 8f * d) / 2f
+            r.set(0f, h - 47f * d, half, h - d)
+            button(c, r, "Forget", a, false, 14f) {
+                if (n != null) savedNetworks()[n.name]?.let { try { wm?.removeNetwork(it) } catch (_: Throwable) {} }
+                else if (x != null) call(x, "removeBond")
+                busy = ""
+                order = ""
+                dismiss()
+            }
+            r.set(w - half, h - 47f * d, w, h - d)
+            button(c, r, "Settings", a, false, 14f) { settings() }
+        }
+    }
+
+    /** What a Bluetooth device is, or the Bluetooth mark. */
+    private fun glyph(c: Canvas, p: Paint, cx: Float, cy: Float, kind: Int, color: Int) {
+        p.style = Paint.Style.STROKE
+        p.strokeCap = Paint.Cap.ROUND
+        p.strokeWidth = 2.1f * d
+        p.color = color
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float) = c.drawLine(cx + x1 * d, cy + y1 * d, cx + x2 * d, cy + y2 * d, p)
+        fun box(l: Float, t: Float, r: Float, b: Float, k: Float) = c.drawRoundRect(cx + l * d, cy + t * d, cx + r * d, cy + b * d, k * d, k * d, p)
+        when (kind) {
+            1 -> { c.drawArc(cx - 9f * d, cy - 9f * d, cx + 9f * d, cy + 9f * d, 180f, 180f, false, p); box(-10f, 0f, -5f, 8f, 2f); box(5f, 0f, 10f, 8f, 2f) }
+            2 -> { box(-6f, -10f, 6f, 10f, 2.5f); line(-2f, 7f, 2f, 7f) }
+            3 -> { box(-8f, -8f, 8f, 4f, 2f); line(-11f, 8f, 11f, 8f) }
+            4 -> { box(-7f, -10f, 7f, 10f, 7f); line(0f, -10f, 0f, -3f) }
+            5 -> { box(-7f, -7f, 7f, 7f, 4f); line(-3f, -10f, 3f, -10f); line(-3f, 10f, 3f, 10f) }
+            else -> { line(0f, -10f, 0f, 10f); line(0f, -10f, 5.5f, -5f); line(5.5f, -5f, -5.5f, 5f); line(0f, 10f, 5.5f, 5f); line(5.5f, 5f, -5.5f, -5f) }
         }
     }
 
     companion object {
         private const val BLUE = 0xFF2F6BFF.toInt()
         private const val INK = 0xFFF4F6FA.toInt()
+        private const val DARK = 0xFF151A24.toInt()
+        private const val PASSWORD = 0
+        private const val CONNECTING = 1
+        private const val DONE = 2
+        private const val FAILED = 3
+        private const val DETAILS = 4
+        private const val DELETE = "delete"
+        private const val SHIFT = "shift"
+        private val EASE = PathInterpolator(0.2f, 0f, 0f, 1f)
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         fun isWifi(spec: String) = spec == "wifi" || spec == "internet"
-        fun handles(spec: String) = isWifi(spec) || spec == "cell" || spec == "data"
+        fun isBluetooth(spec: String) = spec == "bt" || spec == "bluetooth"
+        fun handles(spec: String) = isWifi(spec) || isBluetooth(spec) || spec == "cell" || spec == "data"
     }
 }

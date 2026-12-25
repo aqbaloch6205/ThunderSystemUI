@@ -5048,7 +5048,7 @@ object ThunderSkin {
         private fun showPanel(spec: String, from: RectF) {
             if (panel?.parent != null) return
             try {
-                val p: View = if (NetPanel.handles(spec)) NetPanel(context, NetPanel.isWifi(spec), from, ::netPlate, { c, r, rad -> GlassFx.draw(c, r, rad, d) }) { behind(it) } else if (spec == Media.SPEC) MediaPanel(context, pal, from) { behind(it) } else Panel(context, pal, grid, spec, from) { behind(it) }
+                val p: View = if (NetPanel.handles(spec)) NetPanel(context, spec, from, ::netPlate, { c, r, rad -> GlassFx.draw(c, r, rad, d) }) { behind(it) } else if (spec == Media.SPEC) MediaPanel(context, pal, from) { behind(it) } else Panel(context, pal, grid, spec, from) { behind(it) }
                 panel = p
                 addView(p, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 if (p is NetPanel) p.open() else if (p is MediaPanel) p.open() else (p as Panel).open()

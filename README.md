@@ -27,6 +27,11 @@ chosen with the floating **Signal / Wi-Fi** switch (each has its own list, see b
 Stock (0) means SystemUI is untouched. Needs `WRITE_SETTINGS`: platform key, or on a test install the page opens
 "Modify system settings" once.
 
+## Wi-Fi / Bluetooth card (`hook/NetPanel.kt`, v178)
+Long-press the Wi-Fi or Bluetooth tile in the Thunder shade. Switch on top, refresh button, scrolling list. Tapping a row opens a
+sheet inside the card: password (own keys, the shade window gets no system keyboard), progress, details (disconnect / forget).
+Enterprise and WEP networks still go to Settings. Runs inside SystemUI and uses its permissions.
+
 ## SystemUI side
 `smali/` has the patch for the A17 SystemUI smali (4 one-line call changes + one new `ThunderHooks.smali`), see
 `smali/README.md`. The drawing code is Kotlin in this app (`SignalArt.kt`, `hook/SysUiBridge.kt`,
