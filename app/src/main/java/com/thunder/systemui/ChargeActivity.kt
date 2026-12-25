@@ -82,6 +82,7 @@ class ChargeActivity : Activity() {
         grid.addView(label("Style", 16f, pal.text, true).apply { setPadding(dp(8), 0, 0, dp(10)) })
         var row: LinearLayout? = null
         for (i in ChargeArt.NAMES.indices) {
+            if (i == 16) grid.addView(label("S Tier \u2726 Premium", 16f, pal.text, true).apply { setPadding(dp(8), dp(18), 0, 0) })
             if (i % 4 == 0) {
                 row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 grid.addView(row, LinearLayout.LayoutParams(full, wrap).apply { topMargin = if (i == 0) 0 else dp(10) })

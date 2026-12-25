@@ -49,5 +49,11 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- Charging animation page: styles and preview -->
+        <activity
+            android:name=".ChargeActivity"
+            android:exported="false"
+            android:theme="@style/Theme.SystemUi" />
     </application>
 </manifest>
