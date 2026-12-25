@@ -5048,11 +5048,20 @@ object ThunderSkin {
         private fun showPanel(spec: String, from: RectF) {
             if (panel?.parent != null) return
             try {
-                val p: View = if (NetPanel.handles(spec)) NetPanel(context, NetPanel.isWifi(spec), from) { behind(it) } else if (spec == Media.SPEC) MediaPanel(context, pal, from) { behind(it) } else Panel(context, pal, grid, spec, from) { behind(it) }
+                val p: View = if (NetPanel.handles(spec)) NetPanel(context, NetPanel.isWifi(spec), from, ::netPlate, { c, r, rad -> GlassFx.draw(c, r, rad, d) }) { behind(it) } else if (spec == Media.SPEC) MediaPanel(context, pal, from) { behind(it) } else Panel(context, pal, grid, spec, from) { behind(it) }
                 panel = p
                 addView(p, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 if (p is NetPanel) p.open() else if (p is MediaPanel) p.open() else (p as Panel).open()
             } catch (t: Throwable) { behind(1f); Log.w(TAG, "panel failed", t) }
+        }
+        /** v177: the glass of the other expand cards, for [NetPanel]. */
+        private val netPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private fun netPlate(host: View, c: Canvas, r: RectF, rad: Float) {
+            ShadeGlass.host = host
+            ShadeGlass.under(c, r, rad, d)
+            netPaint.color = pal.glass
+            c.drawRoundRect(r, rad, rad, netPaint)
+            GlassFx.draw(c, r, rad, d)
         }
         private fun dropPanel() { panel?.let { removeView(it) }; panel = null; behind(1f) }
 
