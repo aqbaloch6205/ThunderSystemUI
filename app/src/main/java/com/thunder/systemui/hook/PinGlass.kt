@@ -10,6 +10,7 @@ import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.widget.ImageView
 import java.util.WeakHashMap
 
 /** Glass look for the stock PIN screen. Only backgrounds change: PIN check, face unlock and Emergency stay stock. `thunder_pin_glass`, default 0. */
@@ -18,6 +19,9 @@ internal object PinGlass {
     private val hooked = WeakHashMap<View, Boolean>()
     private val stock = WeakHashMap<View, Drawable?>()
     private val ours = WeakHashMap<View, Drawable>()
+    private val unhinted = WeakHashMap<View, Boolean>()
+    private val arrows = WeakHashMap<View, Drawable?>()
+    private val ticks = WeakHashMap<View, Drawable>()
 
     /** Hooked from KeyguardPINView.onFinishInflate. */
     fun install(pin: View) {
@@ -25,7 +29,11 @@ internal object PinGlass {
         val layout = ViewTreeObserver.OnGlobalLayoutListener {
             try {
                 val on = Settings.System.getInt(pin.context.contentResolver, KEY, 0) != 0
-                walk(pin, on, pin.resources.getIdentifier("pinEntry", "id", pin.context.packageName))
+                val entry = pin.resources.getIdentifier("pinEntry", "id", pin.context.packageName)
+                walk(pin, on, entry)
+                if (entry != 0) pin.findViewById<View>(entry)?.let { placeholders(it, on) }
+                val enter = pin.resources.getIdentifier("key_enter", "id", pin.context.packageName)
+                if (enter != 0) (pin.findViewById<View>(enter) as? ImageView)?.let { tick(it, on) }
             } catch (t: Throwable) { Log.w("ThunderPin", "sync", t) }
         }
         pin.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -33,6 +41,55 @@ internal object PinGlass {
             override fun onViewDetachedFromWindow(v: View) { v.viewTreeObserver.removeOnGlobalLayoutListener(layout) }
         })
         if (pin.isAttachedToWindow) pin.viewTreeObserver.addOnGlobalLayoutListener(layout)
+    }
+
+    /** The hollow placeholder dots come from the "hinting" shape view: switch to the plain one while the box is empty. */
+    private fun placeholders(v: View, on: Boolean) {
+        val hinting = field(v, "mIsPinHinting") as? Boolean ?: return
+        if ((field(v, "mText") as? String).orEmpty().isNotEmpty()) return
+        if (on && hinting) unhinted[v] = true
+        val want = if (on && hinting) false else if (!on && unhinted.remove(v) != null) true else return
+        v.javaClass.getMethod("setIsPinHinting", Boolean::class.javaPrimitiveType).invoke(v, want)
+    }
+
+    private fun field(o: Any, name: String): Any? {
+        var cls: Class<*>? = o.javaClass
+        while (cls != null) {
+            try { return cls.getDeclaredField(name).apply { isAccessible = true }.get(o) } catch (_: NoSuchFieldException) { cls = cls.superclass }
+        }
+        return null
+    }
+
+    /** A tick on the enter key instead of the stock arrow. */
+    private fun tick(v: ImageView, on: Boolean) {
+        if (on) {
+            val mine = ticks.getOrPut(v) { Tick(v.resources.displayMetrics.density) }
+            if (v.drawable !== mine) {
+                if (!arrows.containsKey(v)) arrows[v] = v.drawable
+                v.setImageDrawable(mine)
+            }
+        } else if (arrows.containsKey(v)) {
+            v.setImageDrawable(arrows.remove(v))
+            ticks.remove(v)
+        }
+    }
+
+    private class Tick(private val d: Float) : Drawable() {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 2.6f * d; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = Color.WHITE
+        }
+        private val path = Path()
+        override fun getIntrinsicWidth() = (28 * d).toInt()
+        override fun getIntrinsicHeight() = (28 * d).toInt()
+        override fun draw(c: Canvas) {
+            val x = bounds.exactCenterX()
+            val y = bounds.exactCenterY()
+            path.reset(); path.moveTo(x - 10 * d, y); path.lineTo(x - 3 * d, y + 7 * d); path.lineTo(x + 11 * d, y - 7 * d)
+            c.drawPath(path, p)
+        }
+        override fun setAlpha(alpha: Int) { p.alpha = alpha }
+        override fun setColorFilter(filter: ColorFilter?) { p.colorFilter = filter }
+        @Deprecated("") override fun getOpacity() = PixelFormat.TRANSLUCENT
     }
 
     private fun walk(v: View, on: Boolean, entry: Int) {
@@ -66,22 +123,20 @@ internal object PinGlass {
 
         override fun draw(c: Canvas) {
             val b = bounds
-            val w = if (circle) minOf(b.width(), b.height()).toFloat() else minOf(b.width().toFloat(), 280 * d)
+            val w = if (circle) minOf(b.width(), b.height()).toFloat() else minOf(b.width().toFloat(), 320 * d)
             val h = if (circle) w else minOf(b.height().toFloat(), 58 * d)
             r.set(b.exactCenterX() - w / 2f, b.exactCenterY() - h / 2f, b.exactCenterX() + w / 2f, b.exactCenterY() + h / 2f)
             r.inset(d, d)
-            val round = r.height() / 2f
+            val round = if (circle) r.height() / 2f else 14 * d
             p.style = Paint.Style.FILL
-            p.color = Color.WHITE
-            p.alpha = fade
-            p.shader = LinearGradient(r.left, r.top, r.left, r.bottom, 0x33FFFFFF, 0x14FFFFFF, Shader.TileMode.CLAMP)
+            p.color = 0x22FFFFFF
+            p.alpha = 0x22 * fade / 255
             c.drawRoundRect(r, round, round, p)
             p.style = Paint.Style.STROKE
-            p.strokeWidth = 1.2f * d
-            p.alpha = fade
-            p.shader = LinearGradient(r.left, r.top, r.right, r.bottom, intArrayOf(0xB3FFFFFF.toInt(), 0x14FFFFFF, 0x66FFFFFF), null, Shader.TileMode.CLAMP)
+            p.strokeWidth = d
+            p.color = 0x30FFFFFF
+            p.alpha = 0x30 * fade / 255
             c.drawRoundRect(r, round, round, p)
-            p.shader = null
         }
 
         private var fade = 255
