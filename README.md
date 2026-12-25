@@ -27,8 +27,8 @@ chosen with the floating **Signal / Wi-Fi** switch (each has its own list, see b
 Stock (0) means SystemUI is untouched. Needs `WRITE_SETTINGS`: platform key, or on a test install the page opens
 "Modify system settings" once.
 
-## Wi-Fi / Bluetooth card (`hook/NetPanel.kt`, v179)
-Single tap on Bluetooth, long-press on Wi-Fi, in the Thunder shade. Switch on top, refresh button, scrolling list. Tapping a row opens a
+## Wi-Fi / Bluetooth / Hotspot card (`hook/NetPanel.kt`, `hook/Hotspot.kt`, v181)
+Single tap on Bluetooth, long-press on Wi-Fi or Hotspot, in the Thunder shade. Switch on top, refresh button, scrolling list. Tapping a row opens a
 sheet inside the card: password (the phone keyboard; the card takes FLAG_ALT_FOCUSABLE_IM off the shade window while typing), progress, details (disconnect / forget).
 Enterprise and WEP networks still go to Settings. Runs inside SystemUI and uses its permissions.
 

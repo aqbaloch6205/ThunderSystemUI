@@ -48,6 +48,8 @@ import android.widget.ScrollView
 import kotlin.math.exp
 
 /**
+ * v181: a third tab, the hotspot: switch, name, password and who is connected.
+ *
  * v178: the Wi-Fi card also holds Bluetooth (switch on top), has a refresh button, and connects inside itself: the tapped row
  * rises into a sheet (password with the phone's keyboard, progress, details) and the card resizes with it.
  *
@@ -66,9 +68,14 @@ class NetPanel(
 
     private val d = resources.displayMetrics.density
     /** The card of the mobile data tile has the SIMs; the other one has Wi-Fi and Bluetooth. */
-    private val mobile = !isWifi(spec) && !isBluetooth(spec)
-    private var wifi = isWifi(spec)
-    private val bt get() = !mobile && !wifi
+    private val mobile = !isWifi(spec) && !isBluetooth(spec) && !isHotspot(spec)
+    /** The tab shown: Wi-Fi, Bluetooth or hotspot. */
+    private var page = if (isBluetooth(spec)) BT_PAGE else if (isHotspot(spec)) HOT_PAGE else WIFI_PAGE
+    private val wifi get() = !mobile && page == WIFI_PAGE
+    private val bt get() = !mobile && page == BT_PAGE
+    private val hot get() = !mobile && page == HOT_PAGE
+    private val ap = Hotspot(context) { post { fill() } }
+    private var passShown = false
     private val adapter: BluetoothAdapter? = context.getSystemService(BluetoothManager::class.java)?.adapter
     private val wm = context.getSystemService(WifiManager::class.java)
     private val subs = context.getSystemService(SubscriptionManager::class.java)
@@ -81,7 +88,7 @@ class NetPanel(
     private val header = Header(context)
     private val rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val scroll = ScrollView(context)
-    private val footer = Pill(context, { if (mobile) "Mobile network settings" else if (wifi) "Wi-Fi settings" else "Bluetooth settings" }) { settings() }
+    private val footer = Pill(context, { if (mobile) "Mobile network settings" else if (wifi) "Wi-Fi settings" else if (bt) "Bluetooth settings" else "Hotspot settings" }) { settings() }
     private val tabs = if (mobile) null else Tabs(context)
     private val sheet = Sheet(context)
     private val field = EditText(context)
@@ -342,7 +349,7 @@ class NetPanel(
     fun open() {
         viewTreeObserver.addOnPreDrawListener(watchKeys)
         listen()
-        if (!mobile) scan()
+        if (!mobile) { ap.watch(); scan() }
         post(tick)
         // the media card's spring
         post { run(1f, 620L, TimeInterpolator { p -> if (p >= 1f) 1f else 1f - exp(-7f * p) * (kotlin.math.cos(7f * p) + kotlin.math.sin(7f * p)) }) {} }
@@ -369,6 +376,7 @@ class NetPanel(
         sheetAnim?.cancel()
         sheet.stop()
         stopSearch()
+        ap.unwatch()
         if (listening) { listening = false; try { context.unregisterReceiver(receiver) } catch (_: Throwable) {} }
         super.onDetachedFromWindow()
     }
@@ -402,7 +410,7 @@ class NetPanel(
             val f = IntentFilter()
             for (x in arrayOf(BluetoothDevice.ACTION_FOUND, BluetoothDevice.ACTION_BOND_STATE_CHANGED, BluetoothDevice.ACTION_ACL_CONNECTED,
                 BluetoothDevice.ACTION_ACL_DISCONNECTED, BluetoothAdapter.ACTION_STATE_CHANGED, BluetoothAdapter.ACTION_DISCOVERY_FINISHED,
-                WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)) f.addAction(x)
+                WifiManager.SCAN_RESULTS_AVAILABLE_ACTION, "android.net.wifi.WIFI_AP_STATE_CHANGED")) f.addAction(x)
             // exported: the Bluetooth process is not the system uid; these actions are protected broadcasts
             context.registerReceiver(receiver, f, Context.RECEIVER_EXPORTED)
             listening = true
@@ -410,7 +418,7 @@ class NetPanel(
     }
 
     private fun scan() {
-        spinUntil = android.os.SystemClock.uptimeMillis() + if (bt) 12000L else 3500L
+        spinUntil = android.os.SystemClock.uptimeMillis() + if (bt) 12000L else if (hot) 900L else 3500L
         try {
             if (wifi) wm?.startScan()
             else if (bt && adapter?.isEnabled == true) { adapter.cancelDiscovery(); found.clear(); adapter.startDiscovery() }
@@ -434,15 +442,16 @@ class NetPanel(
         return isOn()
     }
 
-    private fun pick(toWifi: Boolean) {
-        if (mobile || toWifi == wifi) return
+    private fun pick(to: Int) {
+        if (mobile || to == page) return
         stopSearch()
-        wifi = toWifi
+        val side = if (to < page) -1f else 1f
+        page = to
         busy = ""
         asked = -1
+        passShown = false
         tabs?.move()
         footer.invalidate()
-        val side = if (toWifi) -1f else 1f
         scroll.animate().cancel()
         scroll.animate().alpha(0f).translationX(-side * 40f * d).setStartDelay(0L).setDuration(110L).withEndAction {
             refresh()
@@ -453,7 +462,7 @@ class NetPanel(
 
     private fun isOn(): Boolean {
         val real = try {
-            if (mobile) dataTm()?.isDataEnabled == true else if (wifi) wm?.isWifiEnabled == true else adapter?.isEnabled == true
+            if (mobile) dataTm()?.isDataEnabled == true else if (wifi) wm?.isWifiEnabled == true else if (hot) ap.isOn() else adapter?.isEnabled == true
         } catch (_: Throwable) { false }
         if (asked >= 0 && (real == (asked == 1) || android.os.SystemClock.uptimeMillis() - askedAt > 4000L)) asked = -1
         return if (asked >= 0) asked == 1 else real
@@ -467,7 +476,10 @@ class NetPanel(
     private fun toggle() {
         val want = !isOn()
         val ok = if (mobile) call(dataTm(), "setDataEnabled", want) else if (wifi) call(wm, "setWifiEnabled", want)
+            else if (hot) { if (want) ap.start() else ap.stop() }
             else call(adapter, if (want) "enable" else "disable")
+        // no way to switch it from here: the settings page has the switch
+        if (!ok && hot) settings()
         if (!ok) return
         asked = if (want) 1 else 0
         askedAt = android.os.SystemClock.uptimeMillis()
@@ -482,20 +494,23 @@ class NetPanel(
     private fun fill() {
         if (closing) return
         val on = isOn()
-        var items = try { if (mobile) sims(on) else if (wifi) networks(on) else devices(on) } catch (t: Throwable) {
+        if (hot && ap.failed) asked = -1
+        var items = try { if (mobile) sims(on) else if (wifi) networks(on) else if (hot) hotspot(on) else devices(on) } catch (t: Throwable) {
             Log.w("ThunderSkin", "net panel list failed", t)
             emptyList()
         }
         if (busy.isNotEmpty() && (items.any { it.id == busy && it.on } || android.os.SystemClock.uptimeMillis() - busyAt > 15000L)) busy = ""
         val active = items.firstOrNull { it.on }
         header.set(on, when {
+            hot && ap.failed -> "Could not start"
             !on -> "Off"
+            hot -> if (ap.clients.size == 1) "1 device connected" else if (ap.clients.isEmpty()) "On" else "${ap.clients.size} devices connected"
             busy.isNotEmpty() -> "Connecting…"
             active != null -> active.name
             else -> if (mobile) "On" else "Not connected"
         })
         // rows keep their places while the signal changes; only what connects, or is new, moves
-        if (order.isNotEmpty()) {
+        if (order.isNotEmpty() && !hot) {
             val was = order.split('\n')
             items = items.sortedWith(compareBy<Item> { if (it.on) 0 else 1 }.thenBy { val i = was.indexOf(it.id); if (i < 0) Int.MAX_VALUE else i })
         }
@@ -518,6 +533,7 @@ class NetPanel(
             }
             if (items.isEmpty()) rows.addView(Note(context, when {
                 mobile -> "No SIM found"
+                hot -> "Hotspot is not available"
                 !on -> if (wifi) "Wi-Fi is off" else "Bluetooth is off"
                 wifi -> "Searching for networks…"
                 else -> if (scanning()) "Searching for devices…" else "No devices found, tap refresh"
@@ -525,6 +541,37 @@ class NetPanel(
             requestLayout()
         } else for (item in items) made[item.id]?.set(item, true)
         sheet.sync()
+    }
+
+    // ---- hotspot ----
+
+    private fun hotspot(on: Boolean): List<Item> {
+        val name = ap.name()
+        if (name.isEmpty()) return emptyList()
+        val pass = ap.password()
+        val rows = ArrayList<Item>()
+        rows.add(Item("ap-name", name, "Name · tap to change", 4, false, false, null, K_NAME) { sheet.edit(true, rowBounds("ap-name")) })
+        val secret = if (pass.isEmpty()) "No password" else if (passShown) pass else "•".repeat(minOf(pass.length, 12))
+        val eye: (() -> Unit)? = if (pass.isEmpty()) null else ({ passShown = !passShown; fill() })
+        rows.add(Item("ap-pass", secret, "Password · tap to change" + if (eye != null) ", dots to show" else "", 4, false, false, eye, K_KEY) {
+            sheet.edit(false, rowBounds("ap-pass"))
+        })
+        if (on) for (x in ap.clients) {
+            val label = x.name.ifEmpty { "Device" }
+            rows.add(Item("ap-${x.mac}", label, listOf(x.address, x.mac).filter { it.isNotEmpty() }.joinToString(" · "), 4, false, false, null, K_PHONE) {})
+        }
+        return rows
+    }
+
+    /** Saves and, when it runs, starts it again so the change takes. */
+    private fun saveHotspot(name: String, pass: String): Boolean {
+        if (!ap.save(name, pass)) return false
+        if (ap.isOn() && ap.stop()) {
+            asked = 1
+            askedAt = android.os.SystemClock.uptimeMillis()
+            postDelayed({ if (!closing) ap.start() }, 1200L)
+        }
+        return true
     }
 
     private fun joined(): String {
@@ -726,7 +773,8 @@ class NetPanel(
 
     private fun settings() {
         try {
-            val action = if (mobile) Settings.ACTION_NETWORK_OPERATOR_SETTINGS else if (wifi) Settings.ACTION_WIFI_SETTINGS else Settings.ACTION_BLUETOOTH_SETTINGS
+            val action = if (mobile) Settings.ACTION_NETWORK_OPERATOR_SETTINGS else if (wifi) Settings.ACTION_WIFI_SETTINGS
+                else if (hot) "android.settings.TETHER_SETTINGS" else Settings.ACTION_BLUETOOTH_SETTINGS
             context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             call(context.getSystemService("statusbar"), "collapsePanels")
             close()
@@ -896,7 +944,7 @@ class NetPanel(
             c.restore()
             if (spinning) postInvalidateOnAnimation()
             val room = width - 2f * rad - 70f * d
-            text(c, if (mobile) "Mobile data" else if (wifi) "Wi-Fi" else "Bluetooth", 6f * d, h / 2f - 3f * d, room, 22f, INK, true)
+            text(c, if (mobile) "Mobile data" else if (wifi) "Wi-Fi" else if (bt) "Bluetooth" else "Hotspot", 6f * d, h / 2f - 3f * d, room, 22f, INK, true)
             text(c, sub, 6f * d, h / 2f + 19f * d, room, 13f, 0xB3F4F6FA.toInt(), false)
         }
     }
@@ -905,15 +953,15 @@ class NetPanel(
     private inner class Tabs(context: Context) : Touch(context) {
         private val at = Glide(this)
         private var downX = 0f
-        init { at.go(if (wifi) 0f else 1f, false) }
-        fun move() = at.go(if (wifi) 0f else 1f, true)
+        init { at.go(page.toFloat(), false) }
+        fun move() = at.go(page.toFloat(), true)
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             if (e.actionMasked == MotionEvent.ACTION_UP) downX = e.x
             return super.onTouchEvent(e)
         }
 
-        override fun hit() = pick(downX < width / 2f)
+        override fun hit() = pick((downX / (width / 3f)).toInt().coerceIn(0, 2))
 
         override fun onDraw(c: Canvas) {
             val w = width.toFloat()
@@ -923,13 +971,15 @@ class NetPanel(
             pt.color = 0x1FFFFFFF
             r.set(0f, 0f, w, h)
             c.drawRoundRect(r, rad, rad, pt)
-            val half = w / 2f
-            val x = at.v * half
-            r.set(x + 3f * d, 3f * d, x + half - 3f * d, h - 3f * d)
+            val part = w / 3f
+            val x = at.v * part
+            r.set(x + 3f * d, 3f * d, x + part - 3f * d, h - 3f * d)
             pt.color = 0xF5FFFFFF.toInt()
             c.drawRoundRect(r, rad, rad, pt)
-            text(c, "Wi-Fi", half / 2f, h / 2f + 5f * d, half, 14f, mix(DARK, INK, at.v), true, true)
-            text(c, "Bluetooth", half * 1.5f, h / 2f + 5f * d, half, 14f, mix(INK, DARK, at.v), true, true)
+            for ((i, label) in arrayOf("Wi-Fi", "Bluetooth", "Hotspot").withIndex()) {
+                val lit = (1f - kotlin.math.abs(at.v - i)).coerceIn(0f, 1f)
+                text(c, label, part * (i + 0.5f), h / 2f + 5f * d, part, 13f, mix(INK, DARK, lit), true, true)
+            }
         }
     }
 
@@ -968,7 +1018,7 @@ class NetPanel(
             val cx = 31f * d
             pt.color = mix(0x2EFFFFFF, BLUE, g)
             c.drawCircle(cx, h / 2f, 21f * d, pt)
-            if (bt) glyph(c, pt, cx, h / 2f, i.kind, Color.WHITE) else signal(c, pt, cx, h / 2f, i.level, Color.WHITE)
+            if (bt || hot) glyph(c, pt, cx, h / 2f, i.kind, Color.WHITE) else signal(c, pt, cx, h / 2f, i.level, Color.WHITE)
             val ink = mix(INK, 0xFF151A24.toInt(), g)
             val x = 63f * d
             val tail = if (i.info != null) 82f * d else 46f * d
@@ -1061,8 +1111,27 @@ class NetPanel(
             }
         }
         private val leave = Runnable { dismiss() }
+        /** Hotspot editing: the name (true) or the password. */
+        private var editName = false
+
+        fun edit(name: Boolean, from: RectF) {
+            net = null; dev = null; editName = name; shown = name
+            field.hint = if (name) "Hotspot name" else "Password"
+            field.filters = arrayOf(InputFilter.LengthFilter(if (name) 32 else 63))
+            field.setText(if (name) ap.name() else ap.password())
+            field.transformationMethod = if (name) null else PasswordTransformationMethod.getInstance()
+            field.setSelection(field.text.length)
+            field.alpha = 0f
+            begin(EDIT, from)
+        }
+
+        private fun ready(): Boolean {
+            val v = field.text.toString()
+            return if (mode != EDIT) v.length >= 8 else if (editName) v.isNotBlank() else v.isEmpty() || v.length >= 8
+        }
+
         fun wanted(): Int = dp(32f) + dp(when (mode) {
-            PASSWORD -> 244f
+            PASSWORD, EDIT -> 244f
             DETAILS -> if (dev != null) 300f else 396f
             else -> 280f
         })
@@ -1075,12 +1144,14 @@ class NetPanel(
             doneAt = 0L
             down = null
             if (!open) { open = true; showSheet(true) } else requestLayout()
-            keyboard(m == PASSWORD)
+            keyboard(m == PASSWORD || m == EDIT)
             invalidate()
         }
 
         fun password(n: Net, from: RectF) {
             net = n; dev = null; netId = -1; fresh = false
+            field.hint = "Password"
+            field.filters = arrayOf(InputFilter.LengthFilter(64))
             field.setText(""); shown = false
             field.transformationMethod = PasswordTransformationMethod.getInstance()
             field.alpha = 0f
@@ -1174,6 +1245,18 @@ class NetPanel(
         }
 
         fun submit() {
+            if (mode == EDIT) {
+                if (!ready()) return
+                val v = field.text.toString()
+                val ok = if (editName) saveHotspot(v.trim(), ap.password()) else saveHotspot(ap.name(), v)
+                if (ok) { performHapticFeedback(HapticFeedbackConstants.CONFIRM); dismiss() }
+                else {
+                    error = "Could not save. Use Hotspot settings"
+                    shakeAt = android.os.SystemClock.uptimeMillis()
+                    invalidate()
+                }
+                return
+            }
             val n = net ?: return
             val pass = field.text.toString()
             if (mode != PASSWORD || pass.length < 8) return
@@ -1245,12 +1328,14 @@ class NetPanel(
             val x = dev
             pt.color = fade(BLUE, p * 2f)
             c.drawCircle(icon, mid, 21f * d, pt)
-            if (p > 0.05f) if (x != null) glyph(c, pt, icon, mid, kindOf(x), fade(Color.WHITE, p * 2f))
+            val editing = mode == EDIT
+            if (p > 0.05f) if (editing) glyph(c, pt, icon, mid, if (editName) K_NAME else K_KEY, fade(Color.WHITE, p * 2f))
+                else if (x != null) glyph(c, pt, icon, mid, kindOf(x), fade(Color.WHITE, p * 2f))
                 else signal(c, pt, icon, mid, n?.level ?: 0, fade(Color.WHITE, p * 2f))
-            val name = n?.name ?: x?.let { nameOf(it) ?: it.address } ?: ""
+            val name = if (editing) (if (editName) "Hotspot name" else "Hotspot password") else n?.name ?: x?.let { nameOf(it) ?: it.address } ?: ""
             val here = if (n != null) joined() == n.name else x != null && linked(x)
             words(c, name, r.left + 63f * d, mid - 3f * d, r.width() - 118f * d, 16f, fade(INK, p * 2f), true, false)
-            words(c, if (here) "Connected" else n?.security ?: "Bluetooth", r.left + 63f * d, mid + 16f * d, r.width() - 118f * d, 12f, fade(0xB3F4F6FA.toInt(), p * 2f), false, false)
+            words(c, if (editing) "Hotspot" else if (here) "Connected" else n?.security ?: "Bluetooth", r.left + 63f * d, mid + 16f * d, r.width() - 118f * d, 12f, fade(0xB3F4F6FA.toInt(), p * 2f), false, false)
             // close: back to the list
             val bx = r.right - 30f * d
             pt.style = Paint.Style.STROKE
@@ -1268,7 +1353,7 @@ class NetPanel(
             val rise = (1f - a) * 36f * d
             c.translate(0f, rise)
             when (mode) {
-                PASSWORD -> drawPassword(c, w, h, a, now)
+                PASSWORD, EDIT -> drawPassword(c, w, h, a, now)
                 DETAILS -> drawDetails(c, w, h, a, here)
                 else -> drawProgress(c, w, h, a, now)
             }
@@ -1287,20 +1372,22 @@ class NetPanel(
             field.alpha = a
             field.translationX = shake
             field.translationY = (1f - a) * 36f * d
+            val isName = mode == EDIT && editName
             r.set(w - 66f * d, top + 10f * d, w - 8f * d, top + 44f * d)
-            button(c, r, if (shown) "Hide" else "Show", a, false, 12f) {
+            if (!isName) button(c, r, if (shown) "Hide" else "Show", a, false, 12f) {
                 shown = !shown
                 val at = field.selectionEnd
                 field.transformationMethod = if (shown) null else PasswordTransformationMethod.getInstance()
                 field.setSelection(at.coerceIn(0, field.text.length))
             }
-            words(c, if (error.isNotEmpty()) error else "At least 8 characters", w / 2f, top + 73f * d, w, 12f,
+            val tip = if (isName) "The name other devices see" else if (mode == EDIT) "At least 8 characters, empty = open" else "At least 8 characters"
+            words(c, if (error.isNotEmpty()) error else tip, w / 2f, top + 73f * d, w, 12f,
                 fade(if (error.isNotEmpty()) 0xFFFF8A80.toInt() else 0x99F4F6FA.toInt(), a), false, true)
-            val ready = field.text.length >= 8
+            val ready = ready()
             // on a very short screen the keyboard's Done key is the button
             if (h >= 196f * d) {
                 r.set(0f, h - 48f * d, w, h - d)
-                button(c, r, "Connect", a, ready, 15f, ready) { submit() }
+                button(c, r, if (mode == EDIT) "Save" else "Connect", a, ready, 15f, ready) { submit() }
             }
             if (since < 420L) postInvalidateOnAnimation()
         }
@@ -1420,6 +1507,8 @@ class NetPanel(
             2 -> { box(-6f, -10f, 6f, 10f, 2.5f); line(-2f, 7f, 2f, 7f) }
             3 -> { box(-8f, -8f, 8f, 4f, 2f); line(-11f, 8f, 11f, 8f) }
             4 -> { box(-7f, -10f, 7f, 10f, 7f); line(0f, -10f, 0f, -3f) }
+            K_NAME -> { line(0f, 1f, 0f, 9f); c.drawCircle(cx, cy - 2f * d, 2.2f * d, p); c.drawArc(cx - 7f * d, cy - 9f * d, cx + 7f * d, cy + 5f * d, 135f, 270f, false, p) }
+            K_KEY -> { c.drawCircle(cx - 4f * d, cy, 4.5f * d, p); line(0.5f, 0f, 10f, 0f); line(10f, 0f, 10f, 5f); line(6f, 0f, 6f, 4f) }
             5 -> { box(-7f, -7f, 7f, 7f, 4f); line(-3f, -10f, 3f, -10f); line(-3f, 10f, 3f, 10f) }
             else -> { line(0f, -10f, 0f, 10f); line(0f, -10f, 5.5f, -5f); line(5.5f, -5f, -5.5f, 5f); line(0f, 10f, 5.5f, 5f); line(5.5f, 5f, -5.5f, -5f) }
         }
@@ -1434,10 +1523,18 @@ class NetPanel(
         private const val DONE = 2
         private const val FAILED = 3
         private const val DETAILS = 4
+        private const val EDIT = 5
+        private const val WIFI_PAGE = 0
+        private const val BT_PAGE = 1
+        private const val HOT_PAGE = 2
+        private const val K_PHONE = 2
+        private const val K_NAME = 6
+        private const val K_KEY = 7
         private val EASE = PathInterpolator(0.2f, 0f, 0f, 1f)
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         fun isWifi(spec: String) = spec == "wifi" || spec == "internet"
         fun isBluetooth(spec: String) = spec == "bt" || spec == "bluetooth"
-        fun handles(spec: String) = isWifi(spec) || isBluetooth(spec) || spec == "cell" || spec == "data"
+        fun isHotspot(spec: String) = spec == "hotspot"
+        fun handles(spec: String) = isWifi(spec) || isBluetooth(spec) || isHotspot(spec) || spec == "cell" || spec == "data"
     }
 }
