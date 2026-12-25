@@ -8,6 +8,9 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.provider.Settings
 import android.text.Layout
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
@@ -18,7 +21,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import java.util.WeakHashMap
 
-/** Glass look and layout for the stock PIN screen. PIN check, face unlock and the Emergency action stay stock. `thunder_pin_glass`, default 0. */
+/** Glass look and layout for the stock PIN and password screens. PIN check, face unlock and the Emergency action stay stock. `thunder_pin_glass`, default 0. */
 internal object PinGlass {
     const val KEY = "thunder_pin_glass"
     private val hooked = WeakHashMap<View, Boolean>()
@@ -39,8 +42,12 @@ internal object PinGlass {
     /** Dark theme: smoked glass, white content. Light theme: thin frost, ink content. */
     private fun ink(night: Boolean) = if (night) Color.WHITE else 0xFF15171A.toInt()
 
-    /** Hooked from KeyguardPINView.onFinishInflate. */
+    /** Hooked from KeyguardInputView.onFinishInflate (all bouncer views) and KeyguardPINView.onFinishInflate. */
     fun install(pin: View) {
+        val screen = pin.javaClass.simpleName
+        val password = screen == "KeyguardPasswordView"
+        // pattern and SIM screens stay stock
+        if (!password && screen != "KeyguardPINView") return
         if (hooked.put(pin, true) != null) return
         // Pre-draw, not global layout: whatever SystemUI changes is corrected before the frame is shown.
         val ids = HashMap<String, Int>()
@@ -51,16 +58,20 @@ internal object PinGlass {
         val draw = ViewTreeObserver.OnPreDrawListener {
             try {
                 val on = Settings.System.getInt(pin.context.contentResolver, KEY, 0) != 0
-                val entry = find("pinEntry")
+                val entry = find(if (password) "passwordEntry" else "pinEntry")
                 val night = pin.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
                 // theme switched: build the glass again (the stock backgrounds stay saved)
                 if (themed.put(pin, night) == !night) ours.keys.toList().forEach { ours.remove(it) }
                 walk(pin, on, night, entry, find("emergency_call_button"))
                 (find("key_enter") as? ImageView)?.let { tick(it, on, night) }
-                if (entry != null) ownDots(entry, on, night)
+                // the password field draws its own dots and letters: only their colour changes
+                if (entry != null) {
+                    if (!password) ownDots(entry, on, night)
+                    else if (on) content(entry, ink(night))
+                }
                 if (pin is ViewGroup) {
-                    arrange(pin, on, entry, find("key1"))
-                    ownTitle(pin, on, entry)
+                    if (!password) arrange(pin, on, entry, find("key1"))
+                    ownTitle(pin, on, night, entry, password)
                 }
             } catch (t: Throwable) { Log.w("ThunderPin", "sync", t) }
             true
@@ -168,7 +179,7 @@ internal object PinGlass {
                     if (!stock.containsKey(v)) stock[v] = v.background
                     setBack(v, mine)
                 }
-                if (pill) {
+                if (pill || v === entry) {
                     // the theme's tint would paint the glass solid grey again
                     if (v.backgroundTintList != null) {
                         if (!tints.containsKey(v)) tints[v] = v.backgroundTintList
@@ -247,7 +258,7 @@ internal object PinGlass {
     }
 
     /** Stock title hidden; its text (also "Wrong PIN" and countdowns) is redrawn just above the box. */
-    private fun ownTitle(pin: ViewGroup, on: Boolean, entry: View?) {
+    private fun ownTitle(pin: ViewGroup, on: Boolean, night: Boolean, entry: View?, tag: Boolean) {
         val stockViews = stockMessages(pin)
         stockViews.forEach { veil(it, on) }
         if (!on || entry == null || stockViews.isEmpty() || entry.height == 0) {
@@ -259,10 +270,14 @@ internal object PinGlass {
         val text = stockViews.filter { it.isShown }.map { it.text.toString().trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
         val boxTop = place(pin, entry).exactCenterY() - minOf(entry.height.toFloat(), 58 * d) / 2f
         title.setBounds(0, 0, pin.width, pin.height)
+        title.style(tag, night)
         title.show(text, boxTop - 24 * d)
     }
 
-    /** White with a soft shadow: readable on the blurred wallpaper in both themes. */
+    /**
+     * PIN: white with a soft shadow. Password (tag): the text sits on a frosted tag in the theme's colours,
+     * because the keyboard screen is often pale and white text gets lost there.
+     */
     private class Title(private val d: Float, size: Float) : Drawable() {
         private val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE; textSize = size; setShadowLayer(6 * d, 0f, d, 0xB0000000.toInt())
@@ -271,11 +286,29 @@ internal object PinGlass {
         private var bottom = 0f
         private var lines: StaticLayout? = null
 
+        private val back = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var tag = false
+
+        fun style(frost: Boolean, night: Boolean) {
+            val text = if (frost && !night) 0xFF15171A.toInt() else Color.WHITE
+            val fill = if (night) 0x66000000 else 0x99FFFFFF.toInt()
+            if (tag == frost && p.color == text && back.color == fill) return
+            tag = frost
+            p.color = text
+            back.color = fill
+            if (frost) p.clearShadowLayer() else p.setShadowLayer(6 * d, 0f, d, 0xB0000000.toInt())
+            invalidateSelf()
+        }
+
         fun show(t: String, b: Float) {
             val wide = (bounds.width() - 48 * d).toInt().coerceAtLeast(1)
             if (t == text && b == bottom && lines?.width == wide) return
             text = t; bottom = b
-            lines = StaticLayout.Builder.obtain(t, 0, t.length, p, wide).setAlignment(Layout.Alignment.ALIGN_CENTER).build()
+            // lines after the first are the smaller hint
+            val styled = SpannableString(t)
+            val second = t.indexOf('\n')
+            if (second >= 0) styled.setSpan(RelativeSizeSpan(0.78f), second + 1, t.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            lines = StaticLayout.Builder.obtain(styled, 0, styled.length, p, wide).setAlignment(Layout.Alignment.ALIGN_CENTER).build()
             invalidateSelf()
         }
 
@@ -283,6 +316,14 @@ internal object PinGlass {
             val l = lines ?: return
             c.save()
             c.translate(24 * d, bottom - l.height)
+            if (tag) {
+                var most = 0f
+                for (i in 0 until l.lineCount) most = maxOf(most, l.getLineWidth(i))
+                if (most > 0f) {
+                    val half = most / 2f + 18 * d
+                    c.drawRoundRect(l.width / 2f - half, -8 * d, l.width / 2f + half, l.height + 8 * d, 20 * d, 20 * d, back)
+                }
+            }
             l.draw(c)
             c.restore()
         }

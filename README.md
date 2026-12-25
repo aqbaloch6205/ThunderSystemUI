@@ -391,3 +391,7 @@ Glass PIN screen follows the system theme: smoked glass with white content (dark
 ## v209 (app only, versionCode 209)
 Glass PIN screen: thinner frost in light theme; stock dots and title hidden, own dots (typed digits only) and own title above the box.
 Not compiled locally, not tested on a device.
+
+## v210 (versionCode 210)
+Glass password screen. Needs one SystemUI smali line: `KeyguardInputView.onFinishInflate` calls `ThunderHooks->pin`.
+Not compiled locally, not tested on a device.
