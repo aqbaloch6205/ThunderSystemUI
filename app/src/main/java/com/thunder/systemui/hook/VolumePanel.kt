@@ -66,7 +66,7 @@ object VolumePanel {
         val res = ctx.resources
         val d = res.displayMetrics.density
         val land = res.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        lp.height = (minOf(340, res.configuration.screenHeightDp - 48) * d).toInt()
+        lp.height = (minOf(310, res.configuration.screenHeightDp - 48) * d).toInt()
         lp.y = if (land) 0 else (-36 * d).toInt()
     }
 
@@ -77,9 +77,9 @@ object VolumePanel {
         visible(false)
     }
 
-    private const val COL = 56   // dp, one slider
-    private const val SLIM = 52  // dp, one slider inside the card
-    private const val STEP = 68  // dp, slider to slider
+    private const val COL = 50   // dp, one slider
+    private const val SLIM = 46  // dp, one slider inside the card
+    private const val STEP = 62  // dp, slider to slider
     private const val PAD = 16   // dp, card edge
     private const val CARD = PAD * 2 + STEP * 3 + SLIM
     private const val HEAD = 48  // dp, card title
@@ -174,7 +174,7 @@ object VolumePanel {
                 val root = View::class.java.getMethod("getViewRootImpl").invoke(this)!!
                 val b = root.javaClass.getMethod("createBackgroundBlurDrawable").invoke(root) as Drawable
                 b.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType).invoke(b, (28 * d).toInt())
-                b.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType).invoke(b, 28 * d)
+                b.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType).invoke(b, 25 * d)
                 blur = b
             } catch (t: Throwable) { Log.w("ThunderVolume", "no blur", t) }
         }
@@ -210,7 +210,7 @@ object VolumePanel {
             val w = mix(COL * d, CARD * d)
             val x = fromEdge(0f, w)
             card.set(x, 0f, x + w, mix(pillBottom(), height.toFloat()))
-            val r = 28 * d
+            val r = 25 * d
             blur?.let { it.setBounds(card.left.toInt(), 0, card.right.toInt(), card.bottom.toInt()); it.draw(c) }
             p.style = Paint.Style.FILL
             val alpha = if (blur != null) mix(0x40.toFloat(), 0xA6.toFloat()) else mix(0xD9.toFloat(), 0xF2.toFloat())
@@ -266,7 +266,7 @@ object VolumePanel {
             c.drawRoundRect(x + d / 2, pill.top + d / 2, x + w - d / 2, pill.bottom - d / 2, r, r, p)
 
             val iy = pill.bottom - r
-            ThunderSkin.OemIcons.draw(c, kind, x + r, iy, 22 * d, if (top < iy) accent else Color.WHITE, col.value)
+            ThunderSkin.OemIcons.draw(c, kind, x + r, iy, 20 * d, if (top < iy) accent else Color.WHITE, col.value)
             if (f > 0f) label(c, name(col.stream), x + r, pill.bottom + 18 * d, 12f, f, false)
             if (layer0 >= 0) c.restoreToCount(layer0)
             if (col.slosh > 0.03f || abs(col.value - col.shown) > 0.002f) postInvalidateOnAnimation()

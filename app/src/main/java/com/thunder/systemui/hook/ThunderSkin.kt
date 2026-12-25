@@ -338,6 +338,8 @@ object ThunderSkin {
                 }
             } else {
                 var h = sendToPanel(rv, panel, e, false)
+                // v186: a slider keeps its whole drag, the shade must not move with it
+                if (a == MotionEvent.ACTION_DOWN && s.holdingSlider()) disallowIntercept = true
                 if (a == MotionEvent.ACTION_DOWN && !h) { rootOwns = true; h = rv.onTouchEvent(e) }
                 handled = h
             }
@@ -2170,6 +2172,7 @@ object ThunderSkin {
         private var pressed: Cell? = null
 
         private var sliding = false
+        val holdingSlider get() = mode == 6
         private val sliderHold = Runnable {
             if (mode != 6 || sliding) return@Runnable
             mode = 0
@@ -3196,7 +3199,8 @@ object ThunderSkin {
             ccPath.reset(); ccPath.addRoundRect(b, rad, rad, Path.Direction.CW)
             c.clipPath(ccPath)
             pt.color = SliderArt.FILL
-            if (!iconOnly) { if (vertical) c.drawRect(b.left, b.bottom - b.height() * v, b.right, b.bottom, pt) else c.drawRect(b.left, b.top, b.left + b.width() * v, b.bottom, pt) }
+            val wave = (if (colored) "grid:" else "panel:") + spec
+            if (!iconOnly && SliderWave.draw(c, wave, b, if (vertical) b.bottom - b.height() * v else b.left + b.width() * v, v, vertical, SliderArt.FILL, d)) postInvalidateOnAnimation()
             c.restore()
             if (shine >= 1f) GlassFx.draw(c, b, rad, d)
             else if (shine > 0f) { val sv = c.saveLayerAlpha(b.left - d, b.top - d, b.right + d, b.bottom + d, (255 * shine).toInt()); GlassFx.draw(c, b, rad, d); c.restoreToCount(sv) }
@@ -3707,7 +3711,7 @@ object ThunderSkin {
                     if (editing || scrollable || paged) parent?.requestDisallowInterceptTouchEvent(true)
                     if (!editing && hitKind == 1 && isSlider(placed[hitP].cell.spec)) {
                         mode = 6; sliding = false; parent?.requestDisallowInterceptTouchEvent(true)
-                        dragLevel = shown[placed[hitP].cell.spec] ?: 0f; postDelayed(sliderHold, ViewConfiguration.getLongPressTimeout().toLong()); return true
+                        dragLevel = shown[placed[hitP].cell.spec] ?: 0f; postDelayed(sliderHold, ViewConfiguration.getLongPressTimeout() + 150L); return true
                     }
                     if (hitKind == 0) { if (!scrollable && !editing && !paged) return false; mode = 1; return true }
                     if (hitKind == 3) { mode = 4; sel = placed[hitP].cell; sizeX = rects[hitP].left; sizeY = rects[hitP].top; performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); invalidate(); return true }
@@ -3724,7 +3728,7 @@ object ThunderSkin {
                     val dx = e.x - lastX
                     lastX = e.x
                     when (mode) {
-                        6 -> if (sliding || Math.hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > slop) {
+                        6 -> if (sliding || Math.hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > 3f * d) {
                             sliding = true; removeCallbacks(sliderHold); slide(e.x, e.y, false)
                         }
                         5 -> { pageX = (pageX - dx).coerceIn(0f, (pages - 1) * width.toFloat()); invalidate() }
@@ -3951,8 +3955,8 @@ object ThunderSkin {
             c.save()
             rect.set(0f, 0f, tr, h); val clip = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
             c.clipPath(clip)
-            fill.color = SliderArt.FILL
-            rect.set(0f, 0f, fw, h); c.drawRect(rect, fill) // flat level edge, the track clip rounds the ends
+            rect.set(0f, 0f, tr, h)
+            if (SliderWave.draw(c, "pill:$kind", rect, fw, value, false, SliderArt.FILL, d)) postInvalidateOnAnimation()
             c.restore()
             // v94: white level on a frosted track, coloured icons (orange sun, blue speaker)
             val ic = h * 0.55f
@@ -4005,8 +4009,8 @@ object ThunderSkin {
                 return true
             }
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { startX = e.x; held = false; moved = false; postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong()); return true }
-                MotionEvent.ACTION_MOVE -> { if (!moved && kotlin.math.abs(e.x - startX) < 8f * d) return true; moved = true; removeCallbacks(hold) }
+                MotionEvent.ACTION_DOWN -> { startX = e.x; held = false; moved = false; postDelayed(hold, ViewConfiguration.getLongPressTimeout() + 150L); return true }
+                MotionEvent.ACTION_MOVE -> { if (!moved && kotlin.math.abs(e.x - startX) < 3f * d) return true; moved = true; removeCallbacks(hold) }
                 else -> removeCallbacks(hold)
             }
             if (held || (e.actionMasked == MotionEvent.ACTION_CANCEL && !moved)) return true
@@ -4333,6 +4337,7 @@ object ThunderSkin {
             if (f > 0.3f) GlassFx.draw(c, box, rad, d)
             // inset and shine start at 0: the first / last frame matches the real slider underneath pixel for pixel
             grid.drawTall(c, cur, spec, false, vals[0], cur.height() > cur.width(), false, 0.09f * f, f, false)
+            if (SliderWave.moving("panel:$spec")) postInvalidateOnAnimation()
             val a = ((f - 0.55f) / 0.45f).coerceIn(0f, 1f)
             if (a <= 0f) return
             val save = c.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * a).toInt())
@@ -4389,8 +4394,7 @@ object ThunderSkin {
             c.save()
             shape.reset(); shape.addRoundRect(r, rad, rad, Path.Direction.CW)
             c.clipPath(shape)
-            pt.color = SliderArt.FILL
-            c.drawRect(r.left, r.bottom - r.height() * v, r.right, r.bottom, pt)
+            if (SliderWave.draw(c, "mini:$kind", r, r.bottom - r.height() * v, v, true, SliderArt.FILL, d)) postInvalidateOnAnimation()
             c.restore()
             GlassFx.draw(c, r, rad, d)
             val covered = RectF(r.left, r.bottom - r.height() * v, r.right, r.bottom)
@@ -4944,6 +4948,7 @@ object ThunderSkin {
             private var startOpen = 0f
             private var onQs = false
             private var pulling = false
+            private var onSlider = false
             private var vt: android.view.VelocityTracker? = null
             private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
@@ -4958,6 +4963,7 @@ object ThunderSkin {
                         vt?.recycle(); vt = android.view.VelocityTracker.obtain()
                         vt?.addMovement(e)
                         pass(e)
+                        onSlider = holdingSlider()
                         // open: a swipe up on the tiles folds them, it must not close the shade
                         if (startOpen >= 1f && onQs) parent?.requestDisallowInterceptTouchEvent(true)
                         return true
@@ -4966,7 +4972,7 @@ object ThunderSkin {
                         vt?.addMovement(e)
                         val dx = e.x - startX
                         val dy = e.y - startY
-                        if (!pulling && Math.abs(dy) > touchSlop && Math.abs(dy) > Math.abs(dx) * 1.3f &&
+                        if (!pulling && !onSlider && Math.abs(dy) > touchSlop && Math.abs(dy) > Math.abs(dx) * 1.3f &&
                             ((dy > 0f && startOpen < 1f) || (dy < 0f && startOpen > 0f && onQs))) {
                             pulling = true
                             startY = e.y
@@ -5436,6 +5442,9 @@ object ThunderSkin {
             else { v.translationY = y; v.alpha = motion.alpha(p) }
         }
 
+
+        /** True from the finger going down on any slider until it lifts. */
+        fun holdingSlider() = grid.holdingSlider || slider.busy || volume.busy
 
         /** The finger moved (route): the drop follows it even while the shade height stays. */
         fun follow(x: Float) {
