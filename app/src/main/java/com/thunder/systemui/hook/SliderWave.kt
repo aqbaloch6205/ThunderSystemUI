@@ -18,6 +18,9 @@ internal object SliderWave {
 
     fun moving(key: Any) = (states[key]?.slosh ?: 0f) > 0.03f
 
+    /** Starts a slosh even when the value did not change (panel opens, key press at min / max). */
+    fun poke(key: Any, value: Float) { states[key] = State(value, 1f, SystemClock.uptimeMillis()) }
+
     /**
      * Draws the level of [track] up to [edge] (the y of its top when [vertical], else the x of its end). The canvas must already be
      * clipped to the track outline. [value] (0..1) is what starts the wave. Returns true while the owner has to keep redrawing.

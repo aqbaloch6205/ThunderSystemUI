@@ -141,6 +141,7 @@ object VolumePanel {
                 cols = (listOf(s) + others).map { n -> cols.firstOrNull { it.stream == n } ?: Col(n) }
             }
             cols.forEach { read(it) }
+            SliderWave.poke("vol:$s", cols[0].value)
             animate().translationX(0f).alpha(1f).setDuration(220).withEndAction(null).start()
             armHide()
             invalidate()
@@ -165,7 +166,7 @@ object VolumePanel {
             anim?.cancel()
             if (open) {
                 setWide(true)
-                for (col in cols.drop(1)) { read(col); col.shown = 0f; col.slosh = 1f }
+                for (col in cols.drop(1)) { read(col); col.shown = 0f; SliderWave.poke("vol:${col.stream}", col.value) }
             }
             anim = ValueAnimator.ofFloat(f, if (open) 1f else 0f).apply {
                 duration = 320L
@@ -287,9 +288,9 @@ object VolumePanel {
             val top = pill.bottom - pill.height() * col.shown
             clip.reset(); clip.addRoundRect(pill, r, r, Path.Direction.CW)
             c.save(); c.clipPath(clip)
-            p.color = 0xF7FFFFFF.toInt()
-            c.drawRect(x, top, x + w, pill.bottom, p)
+            val waving = SliderWave.draw(c, "vol:${col.stream}", pill, top, col.value, true, 0xF7FFFFFF.toInt(), d)
             c.restore()
+            if (waving) postInvalidateOnAnimation()
 
             // glass rim
             p.style = Paint.Style.STROKE; p.strokeWidth = d; p.color = 0x40FFFFFF
