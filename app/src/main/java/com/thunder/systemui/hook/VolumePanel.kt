@@ -224,14 +224,26 @@ object VolumePanel {
             val r = 25 * d
             blur?.let { it.setBounds(card.left.toInt(), 0, card.right.toInt(), card.bottom.toInt()); it.draw(c) }
             p.style = Paint.Style.FILL
-            val alpha = if (blur == null) mix(0xD9.toFloat(), 0xF2.toFloat()) else if (light) mix(0x8C.toFloat(), 0xC7.toFloat()) else mix(0x40.toFloat(), 0xA6.toFloat())
+            val alpha = if (blur == null) mix(0xD9.toFloat(), 0xF2.toFloat()) else if (light) mix(0x4D.toFloat(), 0x66.toFloat()) else mix(0x33.toFloat(), 0x59.toFloat())
             p.color = tint(alpha.toInt())
             c.drawRoundRect(card, r, r, p)
+            shine(c, card, r)
             if (f > 0f) {
-                p.style = Paint.Style.STROKE; p.strokeWidth = d; p.color = (((0x33 * f).toInt()) shl 24) or ink
-                c.drawRoundRect(card.left + d / 2, d / 2, card.right - d / 2, card.bottom - d / 2, r, r, p)
                 label(c, "Volume", card.centerX(), 30 * d, 16f, f, true)
             }
+        }
+
+        /** Glass depth: light falling from the top left and a rim that is bright where it catches it. */
+        private fun shine(c: Canvas, r: RectF, rad: Float) {
+            p.style = Paint.Style.FILL; p.color = Color.BLACK
+            p.shader = LinearGradient(r.left, r.top, r.left + r.width() * 0.6f, r.top + r.height() * 0.7f,
+                intArrayOf(0x4DFFFFFF, 0x0DFFFFFF, 0x00FFFFFF), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+            c.drawRoundRect(r, rad, rad, p)
+            p.style = Paint.Style.STROKE; p.strokeWidth = 1.4f * d
+            p.shader = LinearGradient(r.left, r.top, r.right, r.bottom,
+                intArrayOf(0xCCFFFFFF.toInt(), 0x26FFFFFF, 0x1AFFFFFF, 0x80FFFFFF.toInt()), floatArrayOf(0f, 0.35f, 0.7f, 1f), Shader.TileMode.CLAMP)
+            c.drawRoundRect(r.left + d / 2, r.top + d / 2, r.right - d / 2, r.bottom - d / 2, rad, rad, p)
+            p.shader = null
         }
 
         private fun tint(alpha: Int) = (alpha shl 24) or (if (light) 0xEEF0F5 else 0x202430)
@@ -245,14 +257,8 @@ object VolumePanel {
                 glass.setBounds(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
                 glass.draw(c)
             }
-            p.style = Paint.Style.FILL
-            val closed = if (glass == null) 0xD9 else if (light) 0x8C else 0x40
-            p.color = tint((closed * (1f - f)).toInt())
+            p.style = Paint.Style.FILL; p.color = 0xF2FFFFFF.toInt()
             c.drawRoundRect(r, rad, rad, p)
-            p.color = (((0x1F * f).toInt()) shl 24) or ink
-            c.drawRoundRect(r, rad, rad, p)
-            p.style = Paint.Style.STROKE; p.strokeWidth = d; p.color = if (light) 0x26000000 else 0x4DFFFFFF
-            c.drawRoundRect(r.left + d / 2, r.top + d / 2, r.right - d / 2, r.bottom - d / 2, rad, rad, p)
         }
 
         private fun label(c: Canvas, text: String, x: Float, y: Float, sp: Float, alpha: Float, bold: Boolean, rgb: Int = ink) {
@@ -271,39 +277,29 @@ object VolumePanel {
             val r = w / 2f
             pill.set(x, trackTop(), x + w, trackBottom())
             val layer0 = if (i == 0) -1 else c.saveLayerAlpha(x, pill.top, x + w, pill.bottom + 24 * d, (255 * f).toInt())
-            // the track inside the card
+            // the track: a dim well so the white level stands out on light and dark glass
             p.style = Paint.Style.FILL
-            p.color = (((0x26 * f).toInt()) shl 24) or ink
+            p.color = if (light) 0x33101828 else 0x40000000
             c.drawRoundRect(pill, r, r, p)
 
             val kind = when (family(col.stream)) { 0 -> 1; 5 -> 2; 4 -> 3; else -> 0 }
-            val accent = when (kind) { 1 -> 0xFF1FAF6B.toInt(); 2 -> 0xFF7A5CFF.toInt(); 3 -> 0xFFFF5A5F.toInt(); else -> 0xFF2F7BFF.toInt() }
             col.shown += (col.value - col.shown) * 0.28f
-            col.slosh *= 0.94f
             val top = pill.bottom - pill.height() * col.shown
-            val amp = 5 * d * col.slosh * (if (col.shown > 0.01f && col.shown < 0.99f) 1f else 0f)
             clip.reset(); clip.addRoundRect(pill, r, r, Path.Direction.CW)
             c.save(); c.clipPath(clip)
-            for (layer in 0..1) {
-                wave.reset(); wave.moveTo(x, pill.bottom)
-                for (n in 0..16) wave.lineTo(x + w * n / 16f, top + amp * sin(phase * (1 + layer * 0.4f) + n * 0.42f + layer * 2.2f + i))
-                wave.lineTo(x + w, pill.bottom); wave.close()
-                // white level on dark glass; on light glass the stream colour, white would not show
-                val level = if (light) accent else Color.WHITE
-                p.color = ((if (layer == 0) 0x66 else 0xF2) shl 24) or (level and 0xFFFFFF)
-                c.drawPath(wave, p)
-            }
+            p.color = 0xF7FFFFFF.toInt()
+            c.drawRect(x, top, x + w, pill.bottom, p)
             c.restore()
 
             // glass rim
-            p.style = Paint.Style.STROKE; p.strokeWidth = d; p.color = if (light) 0x26000000 else 0x4DFFFFFF
+            p.style = Paint.Style.STROKE; p.strokeWidth = d; p.color = 0x40FFFFFF
             c.drawRoundRect(x + d / 2, pill.top + d / 2, x + w - d / 2, pill.bottom - d / 2, r, r, p)
 
             val iy = pill.bottom - r
-            ThunderSkin.OemIcons.draw(c, kind, x + r, iy, 20 * d, if (top < iy) (if (light) Color.WHITE else accent) else (0xFF shl 24) or ink, col.value)
+            ThunderSkin.OemIcons.draw(c, kind, x + r, iy, 20 * d, if (top < iy) 0xFF171B24.toInt() else Color.WHITE, col.value)
             if (f > 0f) label(c, name(col.stream), x + r, pill.bottom + 18 * d, 12f, f, false)
             if (layer0 >= 0) c.restoreToCount(layer0)
-            if (col.slosh > 0.03f || abs(col.value - col.shown) > 0.002f) postInvalidateOnAnimation()
+            if (abs(col.value - col.shown) > 0.002f) postInvalidateOnAnimation()
         }
 
         /** A button: a circle under the pill when closed, half of the card's bottom row when open. */
@@ -328,7 +324,7 @@ object VolumePanel {
             place(ringerBtn, pillBottom() + 36 * d, 24f, 0)
             plate(c, ringerBtn, ringerBlur)
             // vibrate / silent: the glass stays, the bell turns orange
-            val bellInk = if (normal) (0xFF shl 24) or ink else 0xFFFFA32B.toInt()
+            val bellInk = if (normal) 0xFF171B24.toInt() else 0xFFF57C00.toInt()
             val x = ringerBtn.centerX() - mix(0f, 30 * d)
             val cy = ringerBtn.centerY()
             ThunderSkin.OemIcons.draw(c, 2, x, cy, 20 * d, bellInk)
@@ -341,11 +337,11 @@ object VolumePanel {
             plate(c, expandBtn, expandBlur)
             val ex = expandBtn.centerX() - mix(0f, 30 * d)
             val ey = expandBtn.centerY()
-            p.style = Paint.Style.STROKE; p.strokeWidth = 2.4f * d; p.strokeCap = Paint.Cap.ROUND; p.color = (0xFF shl 24) or ink
+            p.style = Paint.Style.STROKE; p.strokeWidth = 2.4f * d; p.strokeCap = Paint.Cap.ROUND; p.color = 0xFF171B24.toInt()
             val k = 3.5f * d * (1f - 2f * f) * (if (right_) -1f else 1f)
             c.drawLine(ex - k, ey - 7 * d, ex + k, ey, p)
             c.drawLine(ex + k, ey, ex - k, ey + 7 * d, p)
-            if (f > 0f) label(c, "Less", expandBtn.centerX() + 8 * d, ey + 5 * d, 14f, f, true)
+            if (f > 0f) label(c, "Less", expandBtn.centerX() + 8 * d, ey + 5 * d, 14f, f, true, 0x171B24)
         }
 
         private var startY = 0f
