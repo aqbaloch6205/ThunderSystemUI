@@ -48,12 +48,6 @@ internal class SysGlyph(ctx: Context, private val kind: String, tint: Int = Colo
                 c.drawRoundRect(3f, 3.5f, 21f, 20.5f, 4f, 4f, line)
                 c.drawRoundRect(8f, 6.5f, 16f, 9.5f, 1.5f, 1.5f, solid)
             }
-            "charge" -> {
-                c.drawPath(Path().apply {
-                    moveTo(13.5f, 3f); lineTo(5.5f, 13.5f); lineTo(11.5f, 13.5f)
-                    lineTo(10.5f, 21f); lineTo(18.5f, 10.5f); lineTo(12.5f, 10.5f); close()
-                }, line)
-            }
             "nav" -> {
                 c.drawRoundRect(3f, 5f, 21f, 19f, 4f, 4f, line)
                 c.drawLine(8.5f, 16f, 15.5f, 16f, line)
