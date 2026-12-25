@@ -14,7 +14,7 @@ import android.util.Log
 import android.view.*
 import java.util.Random
 
-/** v194: Thunder charging, particles that build the percentage, shown for a few seconds on plug-in. Tap to close. thunder_charge_anim 0 = off. */
+/** v195: frosted background. Thunder charging, particles that build the percentage, shown for a few seconds on plug-in. Tap to close. thunder_charge_anim 0 = off. */
 @SuppressLint("StaticFieldLeak")
 internal object ChargeAnim {
     private var view: ChargeView? = null
@@ -41,7 +41,8 @@ internal object ChargeAnim {
             if (app.getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL) return
             val lp = WindowManager.LayoutParams(-1, -1, 2020,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                    WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
                 PixelFormat.TRANSLUCENT)
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             lp.fitInsetsTypes = 0
@@ -59,8 +60,8 @@ internal object ChargeAnim {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         private var bits = emptyList<Bit>()
         private var buffers = Array(3) { FloatArray(0) }
-        private val left = Path()
-        private val right = Path()
+        private val edgeL = Path()
+        private val edgeR = Path()
         private val piece = Path()
         private var born = 0L
         private var closedAt = 0L
@@ -115,11 +116,27 @@ internal object ChargeAnim {
             bits = out
             buffers = Array(3) { g -> FloatArray(2 * out.count { it.group == g }) }
             val r = 40 * d
-            for ((path, x) in listOf(left to 0f, right to w.toFloat())) {
+            for ((path, x) in listOf(edgeL to 0f, edgeR to w.toFloat())) {
                 val dir = if (x == 0f) 1 else -1
                 path.reset(); path.moveTo(w / 2f, h.toFloat()); path.lineTo(x + dir * r, h.toFloat())
                 path.quadTo(x, h.toFloat(), x, h - r); path.lineTo(x, r); path.quadTo(x, 0f, x + dir * r, 0f); path.lineTo(w / 2f, 0f)
             }
+        }
+
+        private var radiusNow = -1
+
+        /** Blur behind the window, faded with the animation. false = the system has window blur off. */
+        private fun frost(amount: Float): Boolean {
+            val wm = context.getSystemService(WindowManager::class.java)
+            if (!wm.isCrossWindowBlurEnabled) return false
+            val radius = (amount * 16).toInt() * (3 * d).toInt() // 16 steps, not a layout update every frame
+            val lp = layoutParams as? WindowManager.LayoutParams ?: return false
+            if (radius != radiusNow) {
+                radiusNow = radius
+                lp.blurBehindRadius = radius
+                try { wm.updateViewLayout(this, lp) } catch (_: Throwable) {}
+            }
+            return true
         }
 
         private fun fade(c: Int, a: Float) = (c and 0xFFFFFF) or ((255 * a.coerceIn(0f, 1f)).toInt() shl 24)
@@ -145,11 +162,19 @@ internal object ChargeAnim {
             val cx = w / 2f
             val cy = h * 0.43f
             val size = minOf(w * 0.34f, h * 0.2f)
-            c.drawColor(fade(0x000000, ease(t / 0.35f) * (1f - ease(out))))
+            // frosted glass: the screen stays visible, blurred and lightly tinted
+            val shownAmount = ease(t / 0.45f) * (1f - ease(out))
+            val blurred = frost(shownAmount)
+            c.drawColor(fade(0x0A0F1A, (if (blurred) 0.38f else 0.82f) * shownAmount))
+            // a soft shade behind the number keeps it readable over bright wallpapers
+            p.style = Paint.Style.FILL; p.color = Color.BLACK
+            p.shader = RadialGradient(cx, cy, w * 0.75f, fade(0x000000, 0.45f * shownAmount), 0, Shader.TileMode.CLAMP)
+            c.drawCircle(cx, cy, w * 0.75f, p)
+            p.shader = null
 
             // two comets of light leave the port and race round the screen edges
             val head = ease(t / 1.3f)
-            for (path in listOf(left, right)) {
+            for (path in listOf(edgeL, edgeR)) {
                 val m = PathMeasure(path, false)
                 piece.reset(); m.getSegment(0f, m.length * head, piece, true)
                 line(3 * d, fade(color, 0.22f * stay)); c.drawPath(piece, p)
