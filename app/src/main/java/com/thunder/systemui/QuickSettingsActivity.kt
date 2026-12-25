@@ -95,12 +95,7 @@ class QuickSettingsActivity : Activity() {
             StatusKeys.SHADE_SINGLE
         ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
-        col.addView(toggleCard(
-            "QS open motion",
-            "On: tiles, sliders and cards fly in from the side your finger pulls, one after another. Off: the sheet slides down as before.",
-            StatusKeys.int(contentResolver, StatusKeys.QS_MOTION, 1) != 0,
-            StatusKeys.QS_MOTION
-        ), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
+        col.addView(motionCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
         curStyle = QsStyles.clamp(StatusKeys.int(contentResolver, StatusKeys.QS_STYLE, QsStyles.VIVO))
         col.addView(styleCard(), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
@@ -195,6 +190,50 @@ class QuickSettingsActivity : Activity() {
     }
 
     /** The "Tile style" card: a preview chip per style, tap = apply (live, no restart). */
+    /** v171: the open motion of the shade, one row per choice. */
+    private fun motionCard(): LinearLayout {
+        val full = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = FrostDrawable(this@QuickSettingsActivity, pal.night, 28)
+            setPadding(dp(16), dp(16), dp(16), dp(12))
+        }
+        box.addView(TextView(this).apply {
+            text = "QS open motion"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.text)
+            setPadding(dp(4), 0, 0, dp(6))
+        })
+        val names = arrayOf(
+            "Off" to "The sheet slides down",
+            "Fly in" to "Tiles and cards fly in from your finger",
+            "Water drop" to "The panel pours down and follows your finger",
+            "Bloom" to "Comes into focus with blur and fade",
+            "Cascade" to "A soft blurred wave from the top"
+        )
+        var cur = StatusKeys.int(contentResolver, StatusKeys.QS_MOTION, 1).coerceIn(0, 4)
+        val rows = ArrayList<TextView>()
+        fun paint() {
+            for ((i, t) in rows.withIndex()) {
+                t.text = (if (i == cur) "\u25CF  " else "\u25CB  ") + names[i].first + "\n      " + names[i].second
+                t.setTextColor(if (i == cur) pal.accent else pal.text)
+            }
+        }
+        for (i in names.indices) {
+            val t = TextView(this).apply {
+                textSize = 14f
+                setPadding(dp(4), dp(10), dp(4), dp(10))
+                setOnClickListener { if (put(StatusKeys.QS_MOTION, i)) { cur = i; paint() } }
+            }
+            rows.add(t)
+            box.addView(t, LinearLayout.LayoutParams(full, wrap))
+        }
+        paint()
+        return box
+    }
+
     private fun styleCard(): LinearLayout {
         val full = ViewGroup.LayoutParams.MATCH_PARENT
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT

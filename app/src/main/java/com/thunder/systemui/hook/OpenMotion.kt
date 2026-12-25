@@ -56,6 +56,9 @@ class OpenMotion(private val density: Float, private val screenWidth: () -> Floa
         Choreographer.getInstance().postFrameCallback(frame)
     }
 
+    /** The spring right now, without any delay (the AGSL styles). */
+    fun current(): Float = value
+
     /** Jump there without motion (shade closed, rotation). */
     fun snap(f: Float) {
         running = false

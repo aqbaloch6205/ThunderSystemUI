@@ -306,6 +306,7 @@ object ThunderSkin {
         val a = e.actionMasked
         if (s != null && lastOn) try { s.watch(e) } catch (t: Throwable) { Log.w(TAG, "watch failed", t) }
         if (a == MotionEvent.ACTION_DOWN) { lastDownX = e.rawX; holdUntil = 0L }
+        if (s != null && lastOn && (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE)) s.follow(e.rawX)
         if (a == MotionEvent.ACTION_DOWN) {
             gated = lastOn && s != null && s.visibility == View.VISIBLE && s.isAttachedToWindow
             rootOwns = false
@@ -1138,8 +1139,8 @@ object ThunderSkin {
         var bigTop = true
         var glass = true
         var panelGlass = false
-        /** v116: "QS open motion" switch. */
-        var motion = true
+        /** v116 / v171: QS open motion: 0 off, 1 fly in, 2 water drop, 3 bloom, 4 cascade. */
+        var motion = 1
         var glassType = 0
         /** v97: the stock shade blur gate is open (device supports it, cross window blur on, not switched off by the ROM's Blur tile / developer option). */
         var sysBlur = true
@@ -1173,7 +1174,7 @@ object ThunderSkin {
             val gt = StatusKeys.int(cr, StatusKeys.QS_GLASS_TYPE, 0)
             if (pg != panelGlass || gt != glassType) { panelGlass = pg; glassType = gt; stamp++ }
             ShadeGlass.enabled = panelGlass
-            val om = StatusKeys.int(cr, StatusKeys.QS_MOTION, 1) != 0
+            val om = StatusKeys.int(cr, StatusKeys.QS_MOTION, 1).coerceIn(0, 4)
             if (om != motion) { motion = om; stamp++ }
             if (blurState(c)) stamp++
             TileColors.read(cr)
@@ -5062,6 +5063,7 @@ object ThunderSkin {
 
         override fun onDetachedFromWindow() {
             motion.snap(0f)
+            liquid.clear()
             Live.setShown(false)
             try { if (editing) { editing = false; grid.setEditing(false) }; grid.setActive(false) } catch (_: Throwable) {}
             Live.removeLevel(levelRedraw)
@@ -5188,8 +5190,29 @@ object ThunderSkin {
             else { v.translationY = y; v.alpha = motion.alpha(p) }
         }
 
+        private val liquid = OpenLiquid(d)
+        private var fingerX = 0f
+        private val chase = Runnable { applyMotion() }
+
+        /** The finger moved (route): the drop follows it even while the shade height stays. */
+        fun follow(x: Float) {
+            fingerX = x
+            if (QsCfg.motion == 2 && openF > 0f && openF < 0.995f) applyMotion()
+        }
+
         private fun applyMotion() {
-            if (!QsCfg.motion) return
+            if (QsCfg.motion == 0) return
+            if (QsCfg.motion > 1) {
+                val p = motion.current()
+                val drop = QsCfg.motion == 2
+                // the drop pours the whole panel; the other two leave the sheet to fade behind the content
+                sheet.fade = if (drop) 255 else (255 * smooth(openF / 0.25f)).toInt()
+                liquid.apply(if (drop) sheet else content, QsCfg.motion, p, if (fingerX > 0f) fingerX else motion.touchX)
+                // one pending frame at most
+                removeCallbacks(chase)
+                if (liquid.chasing) postOnAnimation(chase)
+                return
+            }
             sheet.fade = (255 * smooth(openF / 0.25f)).toInt()
             sheet.translationY = 0f
             content.translationY = 0f
@@ -5207,6 +5230,7 @@ object ThunderSkin {
 
         /** Switch off (also while the shade is open): everything back where setExpansion expects it. */
         private fun restMotion() {
+            liquid.clear()
             sheet.fade = 255
             headerY = 0f
             for (v in listOf<View>(statusRow, header, notif, sliderCard)) { v.translationX = 0f; v.scaleX = 1f; v.scaleY = 1f }
@@ -5221,13 +5245,25 @@ object ThunderSkin {
 
         fun setExpansion(f: Float) {
             openF = f
-            if (QsCfg.motion) {
+            if (QsCfg.motion == 1) {
+                if (grid.motion == null) restMotion()
                 grid.motion = motion
                 motion.to(f)
                 applyMotion()
                 return
             }
-            if (grid.motion != null) { grid.motion = null; motion.snap(f); restMotion(); grid.invalidate() }
+            if (QsCfg.motion > 1) {
+                if (grid.motion != null) { grid.motion = null; restMotion(); grid.invalidate() }
+                sheet.translationY = 0f
+                content.translationY = 0f
+                qs.alpha = 1f; qs.translationY = 0f
+                for (v in parts) if (v !== header) { v.alpha = 1f; v.translationY = 0f }
+                headerIn = 1f; headerY = 0f; placeHeader()
+                motion.to(f)
+                applyMotion()
+                return
+            }
+            grid.motion = null; motion.snap(f); restMotion(); grid.invalidate()
             val h = if (height > 0) height.toFloat() else resources.displayMetrics.heightPixels.toFloat()
             sheet.translationY = -(1f - f) * h
             content.translationY = (1f - f) * h * 0.10f
