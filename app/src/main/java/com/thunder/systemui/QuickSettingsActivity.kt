@@ -94,6 +94,13 @@ class QuickSettingsActivity : Activity() {
         ), LinearLayout.LayoutParams(full, wrap))
 
         col.addView(toggleCard(
+            "Thunder power menu",
+            "On: glass power slider, drag up to restart, down to power off. Off: the stock menu.",
+            StatusKeys.int(contentResolver, "thunder_power_menu", 1) != 0,
+            "thunder_power_menu"
+        ), LinearLayout.LayoutParams(full, wrap).apply { bottomMargin = dp(12) })
+
+        col.addView(toggleCard(
             "Single shade",
             "On: one panel, quick settings on top and notifications below. Off: split, a pull from the left half opens only notifications, a pull from the right half opens only quick settings.",
             StatusKeys.int(contentResolver, StatusKeys.SHADE_SINGLE, 1) != 0,

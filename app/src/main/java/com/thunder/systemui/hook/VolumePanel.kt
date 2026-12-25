@@ -22,6 +22,7 @@ import kotlin.math.sin
  * v184: an expand button that shows the other volume sliders. Runs inside SystemUI.
  * v185: expanded = one glass card (title, four named sliders, two buttons); no tile tap effects on the sliders.
  * Bridge op "volume", controller, stream: true = shown here (the smali skips the stock dialog).
+ * v187: follows the dark / light theme, sits higher, the two buttons are glass like the pill.
  * thunder_volume_panel 0 = stock; thunder_volume_side 0 = left (default), 1 = right.
  */
 @SuppressLint("StaticFieldLeak")
@@ -61,13 +62,14 @@ object VolumePanel {
         v.translationX = from; v.alpha = 0f; v.slide = from
     }
 
-    /** Height and place for the orientation: portrait sits a little high, landscape is centred and as tall as the screen allows. */
+    /** Height and place for the orientation: portrait sits up by the volume keys like stock, landscape is centred and as tall as the screen allows. */
     private fun fit(ctx: Context, lp: WindowManager.LayoutParams) {
         val res = ctx.resources
         val d = res.displayMetrics.density
         val land = res.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         lp.height = (minOf(310, res.configuration.screenHeightDp - 48) * d).toInt()
-        lp.y = if (land) 0 else (-36 * d).toInt()
+        val room = maxOf(0, (res.configuration.screenHeightDp - minOf(310, res.configuration.screenHeightDp - 48)) / 2 - 24)
+        lp.y = if (land) 0 else (-minOf(130, room) * d).toInt()
     }
 
     private fun remove(v: PanelView) {
@@ -101,6 +103,8 @@ object VolumePanel {
         private val ringerBtn = RectF()
         private val expandBtn = RectF()
         private var blur: Drawable? = null
+        private var ringerBlur: Drawable? = null
+        private var expandBlur: Drawable? = null
         private val clip = Path()
         private val wave = Path()
         /** The first is the stream of the key press, the rest are the expanded ones. */
@@ -111,6 +115,10 @@ object VolumePanel {
         private var f = 0f
         private var anim: ValueAnimator? = null
         var right_ = false
+        /** v187: the panel follows the system dark / light theme. */
+        private val light get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
+        /** Text, icons and lines on the glass, without alpha. */
+        private val ink get() = if (light) 0x171B24 else 0xFFFFFF
         var slide = 0f
         private val hide = Runnable { dismiss() }
 
@@ -169,19 +177,21 @@ object VolumePanel {
             }
         }
 
-        private fun makeBlur() {
-            try { // real backdrop blur, SystemUI may use it
-                val root = View::class.java.getMethod("getViewRootImpl").invoke(this)!!
-                val b = root.javaClass.getMethod("createBackgroundBlurDrawable").invoke(root) as Drawable
-                b.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType).invoke(b, (28 * d).toInt())
-                b.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType).invoke(b, 25 * d)
-                blur = b
-            } catch (t: Throwable) { Log.w("ThunderVolume", "no blur", t) }
+        private fun newBlur(): Drawable? = try { // real backdrop blur, SystemUI may use it
+            val root = View::class.java.getMethod("getViewRootImpl").invoke(this)!!
+            val b = root.javaClass.getMethod("createBackgroundBlurDrawable").invoke(root) as Drawable
+            b.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType).invoke(b, (28 * d).toInt())
+            corner(b, 25 * d)
+            b
+        } catch (t: Throwable) { Log.w("ThunderVolume", "no blur", t); null }
+
+        private fun corner(b: Drawable, r: Float) {
+            try { b.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType).invoke(b, r) } catch (_: Throwable) {}
         }
 
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
-            makeBlur()
+            blur = newBlur(); ringerBlur = newBlur(); expandBlur = newBlur()
         }
 
         override fun onDetachedFromWindow() { removeCallbacks(hide); anim?.cancel(); super.onDetachedFromWindow() }
@@ -190,6 +200,7 @@ object VolumePanel {
             super.onConfigurationChanged(newConfig)
             val lp = layoutParams as? WindowManager.LayoutParams ?: return
             fit(context, lp)
+            invalidate()
             try { context.getSystemService(WindowManager::class.java).updateViewLayout(this, lp) } catch (_: Throwable) {}
         }
 
@@ -213,17 +224,38 @@ object VolumePanel {
             val r = 25 * d
             blur?.let { it.setBounds(card.left.toInt(), 0, card.right.toInt(), card.bottom.toInt()); it.draw(c) }
             p.style = Paint.Style.FILL
-            val alpha = if (blur != null) mix(0x40.toFloat(), 0xA6.toFloat()) else mix(0xD9.toFloat(), 0xF2.toFloat())
-            p.color = (alpha.toInt() shl 24) or 0x202430
+            val alpha = if (blur == null) mix(0xD9.toFloat(), 0xF2.toFloat()) else if (light) mix(0x8C.toFloat(), 0xC7.toFloat()) else mix(0x40.toFloat(), 0xA6.toFloat())
+            p.color = tint(alpha.toInt())
             c.drawRoundRect(card, r, r, p)
             if (f > 0f) {
-                p.style = Paint.Style.STROKE; p.strokeWidth = d; p.color = (((0x33 * f).toInt()) shl 24) or 0xFFFFFF
+                p.style = Paint.Style.STROKE; p.strokeWidth = d; p.color = (((0x33 * f).toInt()) shl 24) or ink
                 c.drawRoundRect(card.left + d / 2, d / 2, card.right - d / 2, card.bottom - d / 2, r, r, p)
                 label(c, "Volume", card.centerX(), 30 * d, 16f, f, true)
             }
         }
 
-        private fun label(c: Canvas, text: String, x: Float, y: Float, sp: Float, alpha: Float, bold: Boolean, rgb: Int = 0xFFFFFF) {
+        private fun tint(alpha: Int) = (alpha shl 24) or (if (light) 0xEEF0F5 else 0x202430)
+
+        /** A button plate with the same glass as the pill; inside the open card it fades to a flat plate (the card already blurs). */
+        private fun plate(c: Canvas, r: RectF, glass: Drawable?) {
+            val rad = r.height() / 2
+            if (glass != null && f < 1f) {
+                corner(glass, rad)
+                glass.alpha = (255 * (1f - f)).toInt()
+                glass.setBounds(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
+                glass.draw(c)
+            }
+            p.style = Paint.Style.FILL
+            val closed = if (glass == null) 0xD9 else if (light) 0x8C else 0x40
+            p.color = tint((closed * (1f - f)).toInt())
+            c.drawRoundRect(r, rad, rad, p)
+            p.color = (((0x1F * f).toInt()) shl 24) or ink
+            c.drawRoundRect(r, rad, rad, p)
+            p.style = Paint.Style.STROKE; p.strokeWidth = d; p.color = if (light) 0x26000000 else 0x4DFFFFFF
+            c.drawRoundRect(r.left + d / 2, r.top + d / 2, r.right - d / 2, r.bottom - d / 2, rad, rad, p)
+        }
+
+        private fun label(c: Canvas, text: String, x: Float, y: Float, sp: Float, alpha: Float, bold: Boolean, rgb: Int = ink) {
             p.style = Paint.Style.FILL
             p.color = ((255 * alpha).toInt().coerceIn(0, 255) shl 24) or rgb
             p.textSize = sp * d
@@ -241,9 +273,11 @@ object VolumePanel {
             val layer0 = if (i == 0) -1 else c.saveLayerAlpha(x, pill.top, x + w, pill.bottom + 24 * d, (255 * f).toInt())
             // the track inside the card
             p.style = Paint.Style.FILL
-            p.color = (((0x26 * f).toInt()) shl 24) or 0xFFFFFF
+            p.color = (((0x26 * f).toInt()) shl 24) or ink
             c.drawRoundRect(pill, r, r, p)
 
+            val kind = when (family(col.stream)) { 0 -> 1; 5 -> 2; 4 -> 3; else -> 0 }
+            val accent = when (kind) { 1 -> 0xFF1FAF6B.toInt(); 2 -> 0xFF7A5CFF.toInt(); 3 -> 0xFFFF5A5F.toInt(); else -> 0xFF2F7BFF.toInt() }
             col.shown += (col.value - col.shown) * 0.28f
             col.slosh *= 0.94f
             val top = pill.bottom - pill.height() * col.shown
@@ -254,19 +288,19 @@ object VolumePanel {
                 wave.reset(); wave.moveTo(x, pill.bottom)
                 for (n in 0..16) wave.lineTo(x + w * n / 16f, top + amp * sin(phase * (1 + layer * 0.4f) + n * 0.42f + layer * 2.2f + i))
                 wave.lineTo(x + w, pill.bottom); wave.close()
-                p.color = if (layer == 0) 0x66FFFFFF else 0xF2FFFFFF.toInt()
+                // white level on dark glass; on light glass the stream colour, white would not show
+                val level = if (light) accent else Color.WHITE
+                p.color = ((if (layer == 0) 0x66 else 0xF2) shl 24) or (level and 0xFFFFFF)
                 c.drawPath(wave, p)
             }
             c.restore()
-            val kind = when (family(col.stream)) { 0 -> 1; 5 -> 2; 4 -> 3; else -> 0 }
-            val accent = when (kind) { 1 -> 0xFF1FAF6B.toInt(); 2 -> 0xFF7A5CFF.toInt(); 3 -> 0xFFFF5A5F.toInt(); else -> 0xFF2F7BFF.toInt() }
 
             // glass rim
-            p.style = Paint.Style.STROKE; p.strokeWidth = d; p.color = 0x4DFFFFFF
+            p.style = Paint.Style.STROKE; p.strokeWidth = d; p.color = if (light) 0x26000000 else 0x4DFFFFFF
             c.drawRoundRect(x + d / 2, pill.top + d / 2, x + w - d / 2, pill.bottom - d / 2, r, r, p)
 
             val iy = pill.bottom - r
-            ThunderSkin.OemIcons.draw(c, kind, x + r, iy, 20 * d, if (top < iy) accent else Color.WHITE, col.value)
+            ThunderSkin.OemIcons.draw(c, kind, x + r, iy, 20 * d, if (top < iy) (if (light) Color.WHITE else accent) else (0xFF shl 24) or ink, col.value)
             if (f > 0f) label(c, name(col.stream), x + r, pill.bottom + 18 * d, 12f, f, false)
             if (layer0 >= 0) c.restoreToCount(layer0)
             if (col.slosh > 0.03f || abs(col.value - col.shown) > 0.002f) postInvalidateOnAnimation()
@@ -292,23 +326,22 @@ object VolumePanel {
             val mode = am.ringerMode
             val normal = mode == AudioManager.RINGER_MODE_NORMAL
             place(ringerBtn, pillBottom() + 36 * d, 24f, 0)
-            p.style = Paint.Style.FILL; p.color = if (normal) 0xD9282C38.toInt() else 0xF2FFFFFF.toInt()
-            c.drawRoundRect(ringerBtn, ringerBtn.height() / 2, ringerBtn.height() / 2, p)
-            val ink = if (normal) Color.WHITE else 0xFFFFA32B.toInt()
+            plate(c, ringerBtn, ringerBlur)
+            // vibrate / silent: the glass stays, the bell turns orange
+            val bellInk = if (normal) (0xFF shl 24) or ink else 0xFFFFA32B.toInt()
             val x = ringerBtn.centerX() - mix(0f, 30 * d)
             val cy = ringerBtn.centerY()
-            ThunderSkin.OemIcons.draw(c, 2, x, cy, 20 * d, ink)
-            if (!normal) { p.style = Paint.Style.STROKE; p.strokeWidth = 2 * d; p.color = ink; c.drawLine(x - 9 * d, cy - 9 * d, x + 9 * d, cy + 9 * d, p) }
+            ThunderSkin.OemIcons.draw(c, 2, x, cy, 20 * d, bellInk)
+            if (!normal) { p.style = Paint.Style.STROKE; p.strokeWidth = 2 * d; p.color = bellInk; c.drawLine(x - 9 * d, cy - 9 * d, x + 9 * d, cy + 9 * d, p) }
             if (f > 0f) label(c, if (normal) "Ring" else if (mode == AudioManager.RINGER_MODE_VIBRATE) "Vibrate" else "Silent",
-                ringerBtn.centerX() + 12 * d, cy + 5 * d, 14f, f, true, ink and 0xFFFFFF)
+                ringerBtn.centerX() + 12 * d, cy + 5 * d, 14f, f, true, bellInk and 0xFFFFFF)
 
             // expand button: the chevron points where the card will go
             place(expandBtn, pillBottom() + 88 * d, 20f, 1)
-            p.style = Paint.Style.FILL; p.color = 0xD9282C38.toInt()
-            c.drawRoundRect(expandBtn, expandBtn.height() / 2, expandBtn.height() / 2, p)
+            plate(c, expandBtn, expandBlur)
             val ex = expandBtn.centerX() - mix(0f, 30 * d)
             val ey = expandBtn.centerY()
-            p.style = Paint.Style.STROKE; p.strokeWidth = 2.4f * d; p.strokeCap = Paint.Cap.ROUND; p.color = Color.WHITE
+            p.style = Paint.Style.STROKE; p.strokeWidth = 2.4f * d; p.strokeCap = Paint.Cap.ROUND; p.color = (0xFF shl 24) or ink
             val k = 3.5f * d * (1f - 2f * f) * (if (right_) -1f else 1f)
             c.drawLine(ex - k, ey - 7 * d, ex + k, ey, p)
             c.drawLine(ex + k, ey, ex - k, ey + 7 * d, p)

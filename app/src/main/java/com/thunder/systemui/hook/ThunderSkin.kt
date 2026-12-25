@@ -3711,7 +3711,7 @@ object ThunderSkin {
                     if (editing || scrollable || paged) parent?.requestDisallowInterceptTouchEvent(true)
                     if (!editing && hitKind == 1 && isSlider(placed[hitP].cell.spec)) {
                         mode = 6; sliding = false; parent?.requestDisallowInterceptTouchEvent(true)
-                        dragLevel = shown[placed[hitP].cell.spec] ?: 0f; postDelayed(sliderHold, ViewConfiguration.getLongPressTimeout() + 150L); return true
+                        dragLevel = shown[placed[hitP].cell.spec] ?: 0f; postDelayed(sliderHold, 260L); return true
                     }
                     if (hitKind == 0) { if (!scrollable && !editing && !paged) return false; mode = 1; return true }
                     if (hitKind == 3) { mode = 4; sel = placed[hitP].cell; sizeX = rects[hitP].left; sizeY = rects[hitP].top; performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); invalidate(); return true }
@@ -3728,7 +3728,7 @@ object ThunderSkin {
                     val dx = e.x - lastX
                     lastX = e.x
                     when (mode) {
-                        6 -> if (sliding || Math.hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > 3f * d) {
+                        6 -> if (sliding || Math.hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > 6f * d) {
                             sliding = true; removeCallbacks(sliderHold); slide(e.x, e.y, false)
                         }
                         5 -> { pageX = (pageX - dx).coerceIn(0f, (pages - 1) * width.toFloat()); invalidate() }
@@ -4009,8 +4009,8 @@ object ThunderSkin {
                 return true
             }
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { startX = e.x; held = false; moved = false; postDelayed(hold, ViewConfiguration.getLongPressTimeout() + 150L); return true }
-                MotionEvent.ACTION_MOVE -> { if (!moved && kotlin.math.abs(e.x - startX) < 3f * d) return true; moved = true; removeCallbacks(hold) }
+                MotionEvent.ACTION_DOWN -> { startX = e.x; held = false; moved = false; postDelayed(hold, 260L); return true }
+                MotionEvent.ACTION_MOVE -> { if (!moved && kotlin.math.abs(e.x - startX) < 6f * d) return true; moved = true; removeCallbacks(hold) }
                 else -> removeCallbacks(hold)
             }
             if (held || (e.actionMasked == MotionEvent.ACTION_CANCEL && !moved)) return true

@@ -366,6 +366,11 @@ The tile tap effect (`hook/SliderFx.kt`, `thunder_qs_tap`) plays on the levels; 
 - Expanded panel is one glass card: title, four named sliders, ringer and close buttons.
 - Tile tap effects removed from the sliders (`SliderFx.kt` deleted); `thunder_qs_tap` now affects tiles only.
 
+## v187: slider hold, volume panel look
+- Shade sliders open their card after a 260 ms hold (was the system long press + 150 ms); 6 dp of finger jitter allowed.
+- Volume panel follows the dark / light theme (light: the level takes the stream colour), sits higher, and its
+  ringer and expand buttons are blurred glass like the pill.
+
 ## v186: slider wave and drag
 
 - Volume panel a bit smaller.
