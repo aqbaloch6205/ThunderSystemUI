@@ -376,3 +376,7 @@ The tile tap effect (`hook/SliderFx.kt`, `thunder_qs_tap`) plays on the levels; 
 - Volume panel a bit smaller.
 - `hook/SliderWave.kt`: the liquid wave on the shade brightness and volume sliders.
 - A touch that starts on a slider stays with it; long press needs a still finger.
+
+## Charging animation (v196, `ChargeActivity`, `hook/ChargeArt.kt`)
+`thunder_charge_anim` 0 / 1 (default 1). `thunder_charge_style`: 0 Particles (default), 1 Liquid, 2 Neon ring, 3 Bolt, 4 Bubbles, 5 Warp, 6 Aurora, 7 Cells. Ids are append-only.
+`ChargeArt` draws for both the SystemUI overlay (`ChargeAnim`) and the page preview. Restart SystemUI once after updating.

@@ -16,9 +16,10 @@ internal class ChargeArt(ctx: Context, val style: Int) {
         const val KEY_ON = "thunder_charge_anim"       // 0 / 1, default 1
         const val KEY_STYLE = "thunder_charge_style"   // index in NAMES, ids are append only
         const val PARTICLES = 0
-        val NAMES = arrayOf("Particles", "Liquid", "Neon ring", "Bolt", "Bubbles", "Warp", "Aurora", "Cells",
-            "Color flow", "Origin orb", "Hyper beam", "Island", "Chai", "Matrix", "Rocket", "Disco",
-            "Titanium", "Halo", "Horizon", "Champagne", "Crystal")
+        val NAMES = arrayOf("Particles", "", "", "", "", "", "", "", "", "", "", "", "Chai", "", "Rocket", "", "", "", "", "", "",
+            "Vortex", "Prism", "Toxic drip", "Gulu", "Eclipse")
+        /** Removed styles keep their ids (blank name) and fall back to Particles. */
+        fun valid(id: Int) = if (NAMES.getOrNull(id).isNullOrEmpty()) PARTICLES else id
     }
 
     private class Bit(val tx: Float, val ty: Float, val mx: Float, val my: Float, val delay: Float, val group: Int)
@@ -107,26 +108,13 @@ internal class ChargeArt(ctx: Context, val style: Int) {
 
         var foot = r
         when (style) {
-            1 -> liquid(c, t, stay, cx, cy, r)
-            2 -> ring(c, t, stay, cx, cy, r)
-            3 -> bolt(c, t, stay, cx, cy, r)
-            4 -> bubbles(c, t, stay, cx, cy, size)
-            5 -> warp(c, t, stay, cx, cy, size)
-            6 -> aurora(c, t, stay, cx, cy, size)
-            7 -> cells(c, t, stay, cx, cy, r)
-            8 -> flow(c, t, stay, cx, cy, size)
-            9 -> orb(c, t, stay, cx, cy, r)
-            10 -> beam(c, t, stay, cx, cy, size)
-            11 -> foot = island(c, t, stay, cx, cy, r)
             12 -> chai(c, t, stay, cx, cy, r)
-            13 -> matrix(c, t, stay, cx, cy, size)
             14 -> rocket(c, t, stay, cx, cy, r)
-            15 -> disco(c, t, stay, cx, cy, r)
-            16 -> titanium(c, t, stay, cx, cy, r)
-            17 -> halo(c, t, stay, cx, cy, r)
-            18 -> horizon(c, t, stay, cx, cy, size)
-            19 -> champagne(c, t, stay, cx, cy, r)
-            20 -> crystal(c, t, stay, cx, cy, r)
+            21 -> vortex(c, t, stay, cx, cy, r)
+            22 -> prism(c, t, stay, cx, cy, r)
+            23 -> drip(c, t, stay, cx, cy, r)
+            24 -> gulu(c, t, stay, cx, cy, r)
+            25 -> eclipse(c, t, stay, cx, cy, r)
             else -> foot = particles(c, t, out, stay, w, h, cx, cy, size)
         }
 
@@ -212,227 +200,16 @@ internal class ChargeArt(ctx: Context, val style: Int) {
 
     private fun filled(t: Float) = level / 100f * ease((t - 0.3f) / 1.6f)
 
-    private fun liquid(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
-        val grow = r * (0.8f + 0.2f * ease(t / 0.6f))
-        fill(fade(Color.WHITE, 0.08f * stay)); c.drawCircle(cx, cy, grow, p)
-        c.save()
-        shape.reset(); shape.addCircle(cx, cy, grow - 6 * d, Path.Direction.CW); c.clipPath(shape)
-        val top = cy + grow - 2f * grow * filled(t)
-        for (k in 0..1) {
-            shape.reset(); shape.moveTo(cx - grow, cy + grow)
-            for (i in 0..40) {
-                val x = cx - grow + 2f * grow * i / 40f
-                val y = top + sin(i / 40f * 2f * PI.toFloat() * 1.3f + t * (2.6f + k) + k * 2f) * 9 * d
-                shape.lineTo(x, y)
-            }
-            shape.lineTo(cx + grow, cy + grow); shape.close()
-            fill(fade(color, (if (k == 0) 0.35f else 0.75f) * stay)); c.drawPath(shape, p)
-        }
-        c.restore()
-        line(3 * d, fade(color, stay)); c.drawCircle(cx, cy, grow, p)
-        number(c, t, stay, cx, cy, r * 0.56f)
-    }
 
-    private fun ring(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
-        box.set(cx - r, cy - r, cx + r, cy + r)
-        line(10 * d, fade(Color.WHITE, 0.1f * stay)); c.drawCircle(cx, cy, r, p)
-        val sweep = 360f * filled(t)
-        line(30 * d, fade(color, 0.1f * stay)); c.drawArc(box, -90f, sweep, false, p)
-        line(19 * d, fade(color, 0.24f * stay)); c.drawArc(box, -90f, sweep, false, p)
-        line(10 * d, fade(color, stay)); c.drawArc(box, -90f, sweep, false, p)
-        box.inset(-24 * d, -24 * d)
-        for (k in 0..1) for (i in 0 until 14) {
-            line(2.5f * d, fade(color, (1f - i / 14f) * 0.8f * stay * ease(t / 0.5f)))
-            c.drawArc(box, t * 150f + k * 180f - i * 5f, -4f, false, p)
-        }
-        number(c, t, stay, cx, cy, r * 0.58f)
-    }
 
-    private fun bolt(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
-        val top = cy - r
-        val tall = r * 1.45f
-        fun x(v: Float) = cx + (v - 0.5f) * tall * 0.72f
-        fun y(v: Float) = top + v * tall
-        shape.reset()
-        shape.moveTo(x(0.62f), y(0f)); shape.lineTo(x(0.08f), y(0.57f)); shape.lineTo(x(0.45f), y(0.57f))
-        shape.lineTo(x(0.34f), y(1f)); shape.lineTo(x(0.92f), y(0.4f)); shape.lineTo(x(0.54f), y(0.4f)); shape.close()
-        fill(fade(Color.WHITE, 0.1f * stay)); c.drawPath(shape, p)
-        c.save(); c.clipPath(shape)
-        fill(fade(color, stay)); c.drawRect(x(0f), y(1f - filled(t)), x(1f), y(1f), p)
-        c.restore()
-        val beat = 0.5f + 0.5f * sin(t * 5f)
-        p.strokeJoin = Paint.Join.ROUND
-        line((8 + 10 * beat) * d, fade(color, 0.18f * stay)); c.drawPath(shape, p)
-        line(2 * d, fade(Color.WHITE, 0.9f * stay * ease(t / 0.3f))); c.drawPath(shape, p)
-        // short electric arcs that jump 12 times a second
-        val step = (t * 12f).toInt()
-        val mid = y(0.5f)
-        for (a in 0 until 4) {
-            val n = (step * 17 + a * 53) % 390
-            val angle = seed[n] * 2f * PI.toFloat()
-            var px = cx + cos(angle) * r * 0.55f
-            var py = mid + sin(angle) * r * 0.7f
-            piece.reset(); piece.moveTo(px, py)
-            for (i in 1..4) {
-                px += cos(angle) * 12 * d + (seed[n + i] - 0.5f) * 22 * d
-                py += sin(angle) * 12 * d + (seed[n + i + 4] - 0.5f) * 22 * d
-                piece.lineTo(px, py)
-            }
-            line(1.6f * d, fade(color, 0.85f * stay * ease((t - 0.3f) / 0.4f))); c.drawPath(piece, p)
-        }
-        number(c, t, stay, cx, cy + r * 0.82f, r * 0.34f)
-    }
 
-    private fun bubbles(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, size: Float) {
-        val w = width.toFloat()
-        val h = height.toFloat()
-        fill(Color.WHITE)
-        p.shader = LinearGradient(0f, h, 0f, h * 0.55f, fade(color, 0.55f * stay * ease(t / 0.6f)), fade(color, 0f), Shader.TileMode.CLAMP)
-        c.drawRect(0f, h * 0.55f, w, h, p)
-        p.shader = null
-        for (i in 0 until 60) {
-            val speed = 0.18f + seed[i] * 0.3f
-            val k = (t * speed + seed[i + 60]) % 1f
-            val x = seed[i + 120] * w + sin(t * 2f + i) * 10 * d
-            val y = h - k * h * 0.9f
-            val rad = (3f + seed[i + 180] * 13f) * d
-            val a = (1f - k) * stay * ease(t / 0.5f)
-            fill(fade(color, 0.22f * a)); c.drawCircle(x, y, rad, p)
-            line(1.2f * d, fade(Color.WHITE, 0.6f * a)); c.drawCircle(x, y, rad, p)
-        }
-        number(c, t, stay, cx, cy, size)
-    }
 
-    private fun warp(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, size: Float) {
-        val far = height * 0.65f
-        val near = size * 1.1f
-        for (i in 0 until 130) {
-            val angle = seed[i] * 2f * PI.toFloat()
-            val k = (t * (0.35f + seed[i + 130] * 0.55f) + seed[i + 260]) % 1f
-            val from = near + k * k * far
-            val to = from + (6f + 70f * k) * d
-            line((1f + 2.2f * k) * d, fade(if (i % 3 == 0) Color.WHITE else color, k * 1.6f * stay * ease(t / 0.5f)))
-            c.drawLine(cx + cos(angle) * from, cy + sin(angle) * from, cx + cos(angle) * to, cy + sin(angle) * to, p)
-        }
-        number(c, t, stay, cx, cy, size)
-    }
 
-    private fun aurora(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, size: Float) {
-        val w = width.toFloat()
-        val tones = intArrayOf(color, 0xFF8E63FF.toInt(), 0xFFFF6B9A.toInt(), 0xFF3A86FF.toInt())
-        for (k in 0 until 4) {
-            shape.reset()
-            for (i in 0..48) {
-                val u = i / 48f
-                val y = cy + sin(u * 5f + t * (1.1f + k * 0.25f) + k * 1.7f) * size * 0.45f + sin(u * 11f - t * 1.6f + k) * size * 0.12f
-                if (i == 0) shape.moveTo(0f, y) else shape.lineTo(u * w, y)
-            }
-            val a = stay * ease((t - k * 0.12f) / 0.7f)
-            for ((wide, alpha) in listOf(54f to 0.07f, 26f to 0.14f, 3f to 0.85f)) {
-                line(wide * d, fade(tones[k], alpha * a)); c.drawPath(shape, p)
-            }
-        }
-        number(c, t, stay, cx, cy - size * 1.1f, size)
-    }
 
-    private fun cells(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
-        val h = height.toFloat()
-        val half = r * 0.42f
-        // light pulses travel up from the port into the cell
-        for (i in 0 until 4) {
-            val k = (t * 0.7f + i / 4f) % 1f
-            val y = h + (cy + r - h) * k
-            line(3 * d, fade(color, sin(k * PI.toFloat()) * stay))
-            c.drawLine(cx, y, cx, y + 26 * d, p)
-        }
-        box.set(cx - half, cy - r * 0.72f, cx + half, cy + r)
-        line(3 * d, fade(Color.WHITE, 0.8f * stay)); c.drawRoundRect(box, 18 * d, 18 * d, p)
-        fill(fade(Color.WHITE, 0.8f * stay))
-        c.drawRoundRect(cx - half * 0.36f, box.top - 12 * d, cx + half * 0.36f, box.top - 4 * d, 4 * d, 4 * d, p)
-        val inner = box.height() - 16 * d
-        val one = inner / 10f
-        val lit = filled(t) * 10f
-        for (i in 0 until 10) {
-            val bottom = box.bottom - 8 * d - i * one
-            val part = (lit - i).coerceIn(0f, 1f)
-            val blink = if (part > 0f && i + 1 >= lit) 0.6f + 0.4f * sin(t * 6f) else 1f
-            fill(fade(if (part > 0f) color else Color.WHITE, (if (part > 0f) (0.35f + 0.65f * part) * blink else 0.08f) * stay))
-            c.drawRoundRect(box.left + 8 * d, bottom - one + 4 * d, box.right - 8 * d, bottom, 6 * d, 6 * d, p)
-        }
-        number(c, t, stay, cx, cy - r * 1.15f, r * 0.42f)
-    }
 
-    /** ColorOS feel: fat mint-to-blue ribbons rush up from the port and wrap the number. */
-    private fun flow(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, size: Float) {
-        val h = height.toFloat()
-        val tones = intArrayOf(0xFF00F5A0.toInt(), 0xFF00D9F5.toInt(), 0xFF4C6FFF.toInt())
-        for (i in 0 until 21) {
-            val k = (t * (0.6f + seed[i] * 0.6f) + seed[i + 30]) % 1f
-            val side = (seed[i + 60] - 0.5f) * width * 0.9f
-            shape.reset(); shape.moveTo(cx + side * 0.1f, h)
-            shape.cubicTo(cx + side * 0.1f, h * 0.75f, cx + side, h * 0.65f, cx + side * 0.3f, cy + size)
-            val m = PathMeasure(shape, false)
-            piece.reset(); m.getSegment(m.length * maxOf(0f, k - 0.3f), m.length * k, piece, true)
-            val a = sin(k * PI.toFloat()) * stay * ease(t / 0.4f)
-            line(12 * d, fade(tones[i % 3], 0.18f * a)); c.drawPath(piece, p)
-            line(3.5f * d, fade(tones[i % 3], a)); c.drawPath(piece, p)
-        }
-        number(c, t, stay, cx, cy, size)
-    }
 
-    /** OriginOS feel: drops of light orbit and melt into one breathing ball. */
-    private fun orb(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
-        val tones = intArrayOf(0xFFFF8A3D.toInt(), 0xFFFF3D8B.toInt(), 0xFF7B5CFF.toInt(), 0xFF2EC5FF.toInt())
-        val spread = r * (1.5f - 1.1f * ease(t / 1.4f))
-        for (i in 0 until 8) {
-            val angle = t * (0.9f + seed[i]) + i * PI.toFloat() / 4f
-            val x = cx + cos(angle) * spread
-            val y = cy + sin(angle) * spread
-            val rad = r * (0.55f + 0.08f * sin(t * 3f + i))
-            fill(Color.WHITE)
-            p.shader = RadialGradient(x, y, rad, fade(tones[i % 4], 0.75f * stay), fade(tones[i % 4], 0f), Shader.TileMode.CLAMP)
-            c.drawCircle(x, y, rad, p)
-            p.shader = null
-        }
-        line(2 * d, fade(Color.WHITE, 0.5f * stay)); c.drawCircle(cx, cy, r * (0.82f + 0.03f * sin(t * 3f)), p)
-        number(c, t, stay, cx, cy, r * 0.55f)
-    }
 
-    /** HyperOS feel: a soft column of light from the port with rising sparks. */
-    private fun beam(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, size: Float) {
-        val h = height.toFloat()
-        val grow = ease(t / 0.9f)
-        val top = h - (h - cy - size) * grow
-        for ((half, a) in listOf(70f to 0.18f, 34f to 0.3f, 6f to 0.95f)) {
-            fill(Color.WHITE)
-            p.shader = LinearGradient(0f, h, 0f, top, fade(0xFF3D7BFF.toInt(), a * stay), fade(0xFF9BE8FF.toInt(), 0f), Shader.TileMode.CLAMP)
-            c.drawRoundRect(cx - half * d, top, cx + half * d, h, half * d, half * d, p)
-            p.shader = null
-        }
-        for (i in 0 until 40) {
-            val k = (t * (0.3f + seed[i] * 0.5f) + seed[i + 40]) % 1f
-            val x = cx + (seed[i + 80] - 0.5f) * 150 * d * (1f - k)
-            fill(fade(Color.WHITE, sin(k * PI.toFloat()) * stay * grow)); c.drawCircle(x, h - (h - top) * k, (1f + 2f * seed[i + 120]) * d, p)
-        }
-        number(c, t, stay, cx, cy, size)
-    }
 
-    /** A black pill that springs open with a green battery inside. */
-    private fun island(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float): Float {
-        val k = ease(t / 0.55f)
-        val spring = k + 0.08f * sin(k * PI.toFloat())
-        val half = 30 * d + (minOf(width * 0.43f, 180 * d) - 30 * d) * spring
-        val tall = 36 * d
-        val green = if (level < 20) 0xFFFF453A.toInt() else 0xFF30D158.toInt()
-        fill(fade(Color.BLACK, stay)); c.drawRoundRect(cx - half, cy - tall, cx + half, cy + tall, tall, tall, p)
-        val a = stay * ease((t - 0.4f) / 0.3f)
-        number(c, t, a, cx + half * 0.52f, cy, 26 * d)
-        val left = cx - half * 0.8f
-        val w = half * 0.85f
-        fill(fade(Color.WHITE, 0.18f * a)); c.drawRoundRect(left, cy - 9 * d, left + w, cy + 9 * d, 9 * d, 9 * d, p)
-        fill(fade(green, a)); c.drawRoundRect(left, cy - 9 * d, left + w * filled(t), cy + 9 * d, 9 * d, 9 * d, p)
-        return tall
-    }
 
     /** A cup of chai that fills up to the battery level. */
     private fun chai(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
@@ -462,22 +239,6 @@ internal class ChargeArt(ctx: Context, val style: Int) {
         number(c, t, stay, cx, cy + r * 0.3f, r * 0.34f)
     }
 
-    private fun matrix(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, size: Float) {
-        val h = height.toFloat()
-        val step = 18 * d
-        val cols = (width / step).toInt()
-        fill(Color.GREEN); p.textSize = 15 * d; p.textAlign = Paint.Align.CENTER; p.typeface = Typeface.MONOSPACE
-        for (i in 0..cols) {
-            val head = ((t * (0.25f + seed[i % 100] * 0.45f) + seed[(i + 100) % 400]) % 1f) * (h + 14 * step)
-            for (j in 0 until 14) {
-                val bit = if (seed[(i * 13 + j * 7 + (t * 8f).toInt()) % 400] > 0.5f) "1" else "0"
-                p.color = fade(if (j == 0) Color.WHITE else 0xFF00FF66.toInt(), (1f - j / 14f) * 0.8f * stay * ease(t / 0.4f))
-                c.drawText(bit, i * step, head - j * step, p)
-            }
-        }
-        fill(fade(Color.BLACK, 0.7f * stay)); c.drawRoundRect(cx - size * 1.2f, cy - size * 0.6f, cx + size * 1.2f, cy + size * 0.6f, 20 * d, 20 * d, p)
-        number(c, t, stay, cx, cy, size * 0.85f)
-    }
 
     /** The rocket climbs as high as the battery is full. */
     private fun rocket(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
@@ -504,101 +265,118 @@ internal class ChargeArt(ctx: Context, val style: Int) {
         number(c, t, stay, cx, cy + r, r * 0.3f)
     }
 
-    private fun disco(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
-        val tones = intArrayOf(0xFFFF2D95.toInt(), 0xFFFFE600.toInt(), 0xFF00F0FF.toInt(), 0xFF7CFF4D.toInt(), 0xFFB14DFF.toInt())
-        box.set(cx - r * 2.4f, cy - r * 2.4f, cx + r * 2.4f, cy + r * 2.4f)
-        for (i in 0 until 10) {
-            fill(fade(tones[i % 5], 0.2f * stay * ease(t / 0.4f))); c.drawArc(box, t * 45f + i * 36f, 14f, true, p)
-        }
-        // dancing bars round the number
-        for (i in 0 until 48) {
-            val angle = i / 48f * 2f * PI.toFloat()
-            val len = (8f + 30f * kotlin.math.abs(sin(t * 6f + seed[i] * 9f))) * d
-            line(5 * d, fade(tones[i % 5], stay))
-            c.drawLine(cx + cos(angle) * r * 0.75f, cy + sin(angle) * r * 0.75f,
-                cx + cos(angle) * (r * 0.75f + len), cy + sin(angle) * (r * 0.75f + len), p)
+    /** Ribbons of plasma spiral in and settle into a ring. */
+    private fun vortex(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
+        val tones = intArrayOf(0xFF1E6BFF.toInt(), 0xFF35D6FF.toInt(), 0xFF8A5CFF.toInt(), Color.WHITE)
+        val open = 1f + 0.8f * (1f - ease(t / 1.2f))
+        for (i in 0 until 16) {
+            val rr = r * (0.86f + seed[i] * 0.26f) * open
+            val dx = (seed[i + 20] - 0.5f) * r * 0.12f
+            val dy = (seed[i + 40] - 0.5f) * r * 0.12f
+            box.set(cx - rr + dx, cy - rr + dy, cx + rr + dx, cy + rr + dy)
+            val start = seed[i + 60] * 360f + t * (90f + seed[i + 80] * 160f)
+            val tone = tones[i % 4]
+            for (k in 0 until 8) {
+                line((1f + (8 - k) * 0.7f) * d, fade(tone, (1f - k / 8f) * 0.75f * stay * ease(t / 0.4f)))
+                c.drawArc(box, start - k * 11f, -11f, false, p)
+            }
         }
         number(c, t, stay, cx, cy, r * 0.5f)
     }
 
-    /* S tier: two tones at most, thin lines, slow motion. */
-
-    private fun thin(c: Canvas, t: Float, a: Float, x: Float, y: Float, size: Float) {
-        fill(fade(Color.WHITE, a * ease((t - 0.2f) / 0.8f)))
-        p.textSize = size; p.textAlign = Paint.Align.CENTER
-        p.typeface = Typeface.create("sans-serif-thin", Typeface.NORMAL)
-        c.drawText("${(level * ease((t - 0.2f) / 1.6f) + 0.5f).toInt()}%", x, y + size * 0.36f, p)
-    }
-
-    /** A watch dial: fine ticks light up to the battery level. */
-    private fun titanium(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
-        val lit = filled(t) * 90f
-        for (i in 0 until 90) {
-            val angle = (i / 90f * 2f - 0.5f) * PI.toFloat()
-            val on = i < lit
-            val inner = r * (if (i % 15 == 0) 0.86f else 0.91f)
-            line(1.5f * d, fade(if (on) 0xFFE8E6E1.toInt() else 0xFF8A8D93.toInt(), (if (on) 1f else 0.3f) * stay * ease(t / 0.6f)))
-            c.drawLine(cx + cos(angle) * inner, cy + sin(angle) * inner, cx + cos(angle) * r, cy + sin(angle) * r, p)
+    /** A wobbling soap-glass ring with rainbow edges and glitter inside. */
+    private fun prism(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
+        val rainbow = SweepGradient(cx, cy, intArrayOf(0xFFFF9AD5.toInt(), 0xFFFFE29A.toInt(), 0xFF9AFFD0.toInt(), 0xFF9AC8FF.toInt(), 0xFFD3A0FF.toInt(), 0xFFFF9AD5.toInt()), null)
+        val turn = Matrix().apply { setRotate(t * 60f, cx, cy) }
+        rainbow.setLocalMatrix(turn)
+        for ((wide, a) in listOf(22f to 0.18f, 9f to 0.45f, 3f to 1f)) {
+            line(wide * d, fade(Color.WHITE, a * stay * ease(t / 0.5f)))
+            p.shader = rainbow
+            val wob = r * 0.025f * sin(t * 3f)
+            box.set(cx - r - wob, cy - r + wob, cx + r + wob, cy + r - wob); c.drawOval(box, p)
+            p.shader = null
         }
-        thin(c, t, stay, cx, cy, r * 0.6f)
-    }
-
-    /** One soft light travelling slowly round a hairline circle. */
-    private fun halo(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
-        line(1f * d, fade(Color.WHITE, 0.18f * stay)); c.drawCircle(cx, cy, r, p)
-        box.set(cx - r, cy - r, cx + r, cy + r)
-        val head = -90f + t * 70f
-        for (i in 0 until 40) {
-            line(2.5f * d, fade(0xFFBFD7FF.toInt(), (1f - i / 40f) * stay * ease(t / 0.6f)))
-            c.drawArc(box, head - i * 3f, -2f, false, p)
+        for (i in 0 until 55) {
+            val angle = seed[i] * 2f * PI.toFloat() + t * 0.15f
+            val far = r * 0.93f * kotlin.math.sqrt(seed[i + 60])
+            fill(fade(Color.WHITE, (0.5f + 0.5f * sin(t * 4f + i)) * 0.8f * stay))
+            c.drawCircle(cx + cos(angle) * far, cy + sin(angle) * far, (0.7f + seed[i + 120] * 1.6f) * d, p)
         }
-        thin(c, t, stay, cx, cy, r * 0.62f)
+        number(c, t, stay, cx, cy, r * 0.55f)
     }
 
-    /** A quiet sunrise: the lit part of the line is the battery level. */
-    private fun horizon(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, size: Float) {
-        val y = cy + size * 0.55f
-        val half = width * 0.34f
+    /** A neon slime ring that drips, with lightning climbing from the port. */
+    private fun drip(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
+        val neon = 0xFF8CFF1A.toInt()
+        val rr = r * 0.82f
+        box.set(cx - rr, cy - rr, cx + rr, cy + rr)
+        line(30 * d, fade(neon, 0.12f * stay)); c.drawCircle(cx, cy, rr, p)
+        line(14 * d, fade(neon, 0.22f * stay)); c.drawCircle(cx, cy, rr, p)
+        line(14 * d, fade(neon, stay)); c.drawArc(box, -90f, 360f * filled(t), false, p)
+        for (i in -2..2) {
+            val x = cx + i * rr * 0.32f
+            val from = cy + kotlin.math.sqrt(rr * rr - (x - cx) * (x - cx))
+            val k = (t * (0.45f + seed[i + 10] * 0.3f) + seed[i + 20]) % 1f
+            val len = (14f + 30f * seed[i + 30]) * d * ease(t / 0.8f)
+            line(6 * d, fade(neon, stay)); c.drawLine(x, from, x, from + len, p)
+            fill(fade(neon, (1f - k) * stay)); c.drawCircle(x, from + len + k * k * r, 5 * d, p)
+        }
+        val h = height.toFloat()
+        val step = (t * 14f).toInt()
+        piece.reset(); piece.moveTo(cx, h)
+        for (i in 1..12) piece.lineTo(cx + (seed[(step * 13 + i * 7) % 400] - 0.5f) * 50 * d * sin(i / 12f * PI.toFloat()), h + (cy + r * 1.45f - h) * i / 12f)
+        line(9 * d, fade(neon, 0.25f * stay)); c.drawPath(piece, p)
+        line(2 * d, fade(Color.WHITE, 0.9f * stay)); c.drawPath(piece, p)
+        number(c, t, stay, cx, cy, r * 0.48f)
+    }
+
+    /** Gulu, a three-eyed fuzz ball that munches sparks and grows as the battery fills. */
+    private fun gulu(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
+        val body = r * (0.62f + 0.22f * filled(t)) * ease(t / 0.5f)
+        val y = cy + sin(t * 5f) * 5 * d
+        val fur = 0xFFFF7A3D.toInt()
+        for (i in 0 until 70) {
+            val angle = i / 70f * 2f * PI.toFloat()
+            val len = body * (1.08f + 0.1f * seed[i] + 0.03f * sin(t * 8f + i))
+            line(7 * d, fade(fur, stay))
+            c.drawLine(cx + cos(angle) * body * 0.9f, y + sin(angle) * body * 0.9f, cx + cos(angle) * len, y + sin(angle) * len, p)
+        }
+        fill(fade(fur, stay)); c.drawCircle(cx, y, body, p)
+        val blink = if (t % 2.2f > 2.05f) 0.15f else 1f
+        for (i in -1..1) {
+            val ex = cx + i * body * 0.45f
+            val ey = y - body * (if (i == 0) 0.45f else 0.28f)
+            val er = body * (if (i == 0) 0.23f else 0.17f)
+            fill(fade(Color.WHITE, stay)); c.drawOval(ex - er, ey - er * blink, ex + er, ey + er * blink, p)
+            fill(fade(0xFF23123D.toInt(), stay)); c.drawCircle(ex, ey + er * 0.2f * blink, er * 0.45f * blink, p)
+        }
+        val open = body * (0.12f + 0.14f * kotlin.math.abs(sin(t * 7f)))
+        fill(fade(0xFF23123D.toInt(), stay)); c.drawOval(cx - body * 0.42f, y + body * 0.28f - open, cx + body * 0.42f, y + body * 0.28f + open, p)
+        fill(fade(Color.WHITE, stay))
+        for (i in -1..1 step 2) c.drawRect(cx + i * body * 0.18f - 5 * d, y + body * 0.28f - open, cx + i * body * 0.18f + 5 * d, y + body * 0.28f - open * 0.35f, p)
+        val h = height.toFloat()
+        for (i in 0 until 7) {
+            val k = (t * 0.9f + i / 7f) % 1f
+            fill(fade(0xFFFFE45C.toInt(), stay)); c.drawCircle(cx + sin(k * 9f) * 14 * d * (1f - k), h + (y + body * 0.3f - h) * k, (7f - 4f * k) * d, p)
+        }
+        number(c, t, stay, cx, cy - r * 1.35f, r * 0.42f)
+    }
+
+    /** Premium: a black moon with a breathing corona; the bright arc is the level. */
+    private fun eclipse(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
+        val gold = 0xFFFFC978.toInt()
+        val glow = r * (1.45f + 0.05f * sin(t * 2f))
         fill(Color.WHITE)
-        p.shader = RadialGradient(cx, y, half, fade(0xFFFFB68A.toInt(), 0.35f * stay * ease(t / 1.4f)), fade(0xFFFFB68A.toInt(), 0f), Shader.TileMode.CLAMP)
-        c.save(); c.clipRect(0f, 0f, width.toFloat(), y); c.drawCircle(cx, y, half, p); c.restore()
+        p.shader = RadialGradient(cx, cy, glow, intArrayOf(fade(gold, 0.8f * stay), fade(gold, 0.6f * stay), fade(gold, 0f)), floatArrayOf(0f, r / glow, 1f), Shader.TileMode.CLAMP)
+        c.drawCircle(cx, cy, glow * ease(t / 1f), p)
         p.shader = null
-        line(1.5f * d, fade(Color.WHITE, 0.2f * stay)); c.drawLine(cx - half, y, cx + half, y, p)
-        line(2f * d, fade(0xFFFFD9C2.toInt(), stay)); c.drawLine(cx - half, y, cx - half + 2f * half * filled(t), y, p)
-        thin(c, t, stay, cx, cy, size)
-    }
-
-    /** A gold ring with a little dust drifting upwards. */
-    private fun champagne(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
-        val gold = 0xFFE9CF9A.toInt()
-        for (i in 0 until 36) {
-            val k = (t * (0.05f + seed[i] * 0.08f) + seed[i + 40]) % 1f
-            val x = cx + (seed[i + 80] - 0.5f) * r * 2.6f
-            fill(fade(gold, sin(k * PI.toFloat()) * 0.7f * stay * ease(t / 0.8f)))
-            c.drawCircle(x, cy + r * 1.2f - k * r * 2.4f, (0.6f + 1.4f * seed[i + 120]) * d, p)
-        }
+        fill(fade(0xFF05060A.toInt(), stay)); c.drawCircle(cx, cy, r, p)
         box.set(cx - r, cy - r, cx + r, cy + r)
-        line(1f * d, fade(gold, 0.25f * stay)); c.drawCircle(cx, cy, r, p)
-        line(3f * d, fade(gold, stay)); c.drawArc(box, -90f, 360f * filled(t), false, p)
-        thin(c, t, stay, cx, cy, r * 0.6f)
-    }
-
-    /** A slim glass capsule that fills from the bottom, with one slow glint. */
-    private fun crystal(c: Canvas, t: Float, stay: Float, cx: Float, cy: Float, r: Float) {
-        val half = r * 0.4f
-        box.set(cx - half, cy - r, cx + half, cy + r)
-        fill(fade(Color.WHITE, 0.08f * stay)); c.drawRoundRect(box, half, half, p)
-        shape.reset(); shape.addRoundRect(box, half, half, Path.Direction.CW)
-        c.save(); c.clipPath(shape)
-        val y = box.bottom - box.height() * filled(t)
-        fill(Color.WHITE)
-        p.shader = LinearGradient(0f, box.bottom, 0f, y, fade(0xFF6FA8C9.toInt(), 0.75f * stay), fade(0xFFD8F1FF.toInt(), 0.75f * stay), Shader.TileMode.CLAMP)
-        c.drawRect(box.left, y, box.right, box.bottom, p)
-        p.shader = null
-        val glint = box.bottom + half - ((t * 0.35f) % 1f) * (box.height() + 2 * half)
-        line(10 * d, fade(Color.WHITE, 0.14f * stay)); c.drawLine(box.left, glint + half * 0.5f, box.right, glint - half * 0.5f, p)
-        c.restore()
-        line(1f * d, fade(Color.WHITE, 0.6f * stay)); c.drawRoundRect(box, half, half, p)
-        thin(c, t, stay, cx, cy, r * 0.3f)
+        val sweep = 360f * filled(t)
+        line(3 * d, fade(0xFFFFF1DA.toInt(), stay)); c.drawArc(box, -90f, sweep, false, p)
+        val end = (sweep - 90f) / 180f * PI.toFloat()
+        fill(fade(gold, 0.35f * stay)); c.drawCircle(cx + cos(end) * r, cy + sin(end) * r, 11 * d, p)
+        fill(fade(Color.WHITE, stay)); c.drawCircle(cx + cos(end) * r, cy + sin(end) * r, 4 * d, p)
+        number(c, t, stay, cx, cy, r * 0.5f)
     }
 }

@@ -39,15 +39,9 @@ class SystemUiActivity : Activity() {
         Group("Status bar", listOf(
             Entry("Status bar", "Signal, Wi-Fi, battery, size and position", "bar", 0xFF38BDF8.toInt(), 0xFF3A86FF.toInt(), StatusBarActivity::class.java)
         )),
-        Group("Notifications and panels", listOf(
-            Entry("Notifications", "Shade, cards and grouping", "bell", 0xFFFF6B9A.toInt(), 0xFFFF8E5E.toInt()),
+        Group("Panels and charging", listOf(
             Entry("Quick settings", "Thunder shade, tiles and brightness bar", "tiles", 0xFF6C7BFF.toInt(), 0xFF9B6BFF.toInt(), QuickSettingsActivity::class.java),
-            Entry("Heads-up and island", "Pop-up style, position and animation", "island", 0xFFFFA24C.toInt(), 0xFFFF6B6B.toInt())
-        )),
-        Group("System", listOf(
-            Entry("Navigation bar", "Gesture bar and back gesture", "nav", 0xFF2EC4B6.toInt(), 0xFF3A86FF.toInt()),
-            Entry("Volume panel", "Style and position", "volume", 0xFF8E63FF.toInt(), 0xFF5B7CFF.toInt()),
-            Entry("Power menu", "Layout and blur", "power", 0xFF475569.toInt(), 0xFF6C7BFF.toInt())
+            Entry("Charging animation", "Styles with live preview", "charge", 0xFF22C55E.toInt(), 0xFF14B8A6.toInt(), ChargeActivity::class.java)
         ))
     )
 
@@ -93,7 +87,7 @@ class SystemUiActivity : Activity() {
             setPadding(dp(4), 0, 0, 0)
         })
         col.addView(TextView(this).apply {
-            text = "Status bar, notifications and panels"
+            text = "Status bar, panels and charging"
             textSize = 14f
             setTextColor(pal.sub)
             setPadding(dp(4), dp(2), 0, dp(8))

@@ -36,7 +36,7 @@ class ChargeActivity : Activity() {
         actionBar?.hide()
         val night = isNight(this)
         pal = Pal(night)
-        cur = StatusKeys.int(contentResolver, ChargeArt.KEY_STYLE, ChargeArt.PARTICLES).coerceIn(0, ChargeArt.NAMES.size - 1)
+        cur = ChargeArt.valid(StatusKeys.int(contentResolver, ChargeArt.KEY_STYLE, ChargeArt.PARTICLES))
         val full = ViewGroup.LayoutParams.MATCH_PARENT
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
 
@@ -81,13 +81,13 @@ class ChargeActivity : Activity() {
         }
         grid.addView(label("Style", 16f, pal.text, true).apply { setPadding(dp(8), 0, 0, dp(10)) })
         var row: LinearLayout? = null
-        for (i in ChargeArt.NAMES.indices) {
-            if (i == 16) grid.addView(label("S Tier \u2726 Premium", 16f, pal.text, true).apply { setPadding(dp(8), dp(18), 0, 0) })
+        val ids = ChargeArt.NAMES.indices.filter { ChargeArt.NAMES[it].isNotEmpty() }
+        for ((i, id) in ids.withIndex()) {
             if (i % 4 == 0) {
                 row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 grid.addView(row, LinearLayout.LayoutParams(full, wrap).apply { topMargin = if (i == 0) 0 else dp(10) })
             }
-            row?.addView(chip(i), LinearLayout.LayoutParams(0, wrap, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
+            row?.addView(chip(id), LinearLayout.LayoutParams(0, wrap, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
         }
         col.addView(grid, LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
 
@@ -142,7 +142,7 @@ class ChargeActivity : Activity() {
         box.setOnClickListener {
             if (put(ChargeArt.KEY_STYLE, id)) {
                 cur = id
-                chips.forEachIndexed { i, v -> v.isSelected = i == id; v.invalidate() }
+                chips.forEach { it.isSelected = it === thumb; it.invalidate() }
                 preview.show(id)
             }
         }
