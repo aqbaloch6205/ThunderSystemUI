@@ -16,6 +16,17 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
+import android.text.TextWatcher
+import android.text.method.PasswordTransformationMethod
+import android.view.ViewTreeObserver
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.net.wifi.SupplicantState
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
@@ -38,7 +49,7 @@ import kotlin.math.exp
 
 /**
  * v178: the Wi-Fi card also holds Bluetooth (switch on top), has a refresh button, and connects inside itself: the tapped row
- * rises into a sheet (password with its own keys, progress, details) and the card resizes with it.
+ * rises into a sheet (password with the phone's keyboard, progress, details) and the card resizes with it.
  *
  * v177: the expand card of the Wi-Fi and the mobile data tile, in the language of the media card and the sliders: the same
  * glass ([plate] / [shine] come from the skin), it grows out of its tile on a soft spring, what is active is solid white.
@@ -73,6 +84,14 @@ class NetPanel(
     private val footer = Pill(context, { if (mobile) "Mobile network settings" else if (wifi) "Wi-Fi settings" else "Bluetooth settings" }) { settings() }
     private val tabs = if (mobile) null else Tabs(context)
     private val sheet = Sheet(context)
+    private val field = EditText(context)
+    private val imm = context.getSystemService(InputMethodManager::class.java)
+    /** The keyboard: asked for, the window bits taken off for it, how much of the screen it covers and how far the card moved up. */
+    private var typing = false
+    private var removed = 0
+    private var askedKeys = 0L
+    private var sawKeys = false
+    private var lift = 0f
     private val made = HashMap<String, Row>()
     private var order = ""
 
@@ -136,6 +155,115 @@ class NetPanel(
         addView(body)
         sheet.visibility = View.GONE
         addView(sheet)
+        setupField()
+        addView(field)
+    }
+
+    private fun setupField() {
+        field.visibility = View.GONE
+        field.background = null
+        field.setPadding(0, 0, 0, 0)
+        field.gravity = android.view.Gravity.CENTER_VERTICAL
+        field.setSingleLine(true)
+        field.textSize = 17f
+        field.setTextColor(INK)
+        field.setHintTextColor(0x80F4F6FA.toInt())
+        field.hint = "Password"
+        field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        field.imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        field.filters = arrayOf(InputFilter.LengthFilter(64))
+        field.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_DONE) sheet.submit(); true }
+        field.setOnClickListener { showKeys() }
+        field.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) { sheet.typed() }
+        })
+    }
+
+    private fun showKeys() {
+        if (!typing || closing) return
+        field.requestFocus()
+        imm?.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private val openKeys = Runnable { showKeys() }
+
+    /**
+     * The shade's window does not take a keyboard by itself (ALT_FOCUSABLE_IM, as for everything but an inline reply).
+     * While the password field is up those bits are taken off; SystemUI may write them back, so each frame checks.
+     */
+    private fun unlockWindow() {
+        try {
+            val root = rootView
+            val lp = root.layoutParams as? WindowManager.LayoutParams ?: return
+            val bits = lp.flags and (WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+            if (bits == 0) return
+            removed = removed or bits
+            lp.flags = lp.flags and bits.inv()
+            context.getSystemService(WindowManager::class.java)?.updateViewLayout(root, lp)
+            postDelayed(openKeys, 60L)
+        } catch (t: Throwable) { Log.w("ThunderSkin", "keyboard window failed", t) }
+    }
+
+    private fun lockWindow() {
+        if (removed == 0) return
+        try {
+            val root = rootView
+            val lp = root.layoutParams as? WindowManager.LayoutParams ?: return
+            lp.flags = lp.flags or removed
+            removed = 0
+            context.getSystemService(WindowManager::class.java)?.updateViewLayout(root, lp)
+        } catch (t: Throwable) { Log.w("ThunderSkin", "keyboard window failed", t) }
+    }
+
+    private val watchKeys = ViewTreeObserver.OnPreDrawListener {
+        if (typing) unlockWindow()
+        follow()
+        true
+    }
+
+    /** Moves the card above the keyboard, a little each frame. */
+    private fun follow() {
+        var over = 0f
+        if (typing) {
+            val root = rootView
+            val ime = root.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0
+            if (ime > 0) {
+                sawKeys = true
+                val a = IntArray(2); val b = IntArray(2)
+                getLocationOnScreen(a); root.getLocationOnScreen(b)
+                over = maxOf(0f, (a[1] - b[1] + height - (root.height - ime)).toFloat())
+            } else if (!sawKeys && android.os.SystemClock.uptimeMillis() - askedKeys > 700L) {
+                // this window was told nothing about the keyboard: make room for a usual one
+                over = resources.displayMetrics.heightPixels * 0.4f
+            }
+        }
+        if (over == lift) return
+        lift = if (kotlin.math.abs(over - lift) < 1f) over else lift + (over - lift) * 0.2f
+        requestLayout()
+        invalidate()
+    }
+
+    private fun keyboard(on: Boolean) {
+        if (on == typing) return
+        typing = on
+        removeCallbacks(openKeys)
+        if (on) {
+            sawKeys = false
+            askedKeys = android.os.SystemClock.uptimeMillis()
+            field.visibility = View.VISIBLE
+            unlockWindow()
+            postDelayed(openKeys, 140L)
+            postDelayed(openKeys, 420L)
+            invalidate()
+        } else {
+            imm?.hideSoftInputFromWindow(windowToken, 0)
+            field.clearFocus()
+            field.visibility = View.GONE
+            lockWindow()
+            invalidate()
+        }
     }
 
     override fun onMeasure(wSpec: Int, hSpec: Int) {
@@ -144,7 +272,8 @@ class NetPanel(
         setMeasuredDimension(w, h)
         val cw = minOf(w - dp(32f), dp(380f))
         val pad = dp(16f)
-        val max = h - dp(32f)
+        // room left above the keyboard
+        val max = maxOf(dp(120f), h - lift.toInt() - dp(24f))
         // header + tabs + footer + gaps, then as many rows as fit (the rest scrolls)
         val extra = if (tabs == null) 0f else 54f
         val count = maxOf(if (mobile) 1 else 4, rows.childCount)
@@ -155,7 +284,9 @@ class NetPanel(
         val ch = minOf(max, cardH.toInt())
         body.measure(exactly(cw - 2 * pad), exactly(listH - 2 * pad))
         sheet.measure(exactly(cw - 2 * pad), exactly(maxOf(0, ch - 2 * pad)))
-        card.set((w - cw) / 2f, (h - ch) / 2f, (w + cw) / 2f, (h + ch) / 2f)
+        val top = maxOf(0f, (h - lift - ch) / 2f)
+        card.set((w - cw) / 2f, top, (w + cw) / 2f, top + ch)
+        field.measure(exactly(maxOf(0, cw - 2 * pad - dp(92f))), exactly(dp(50f)))
     }
 
     private fun exactly(v: Int) = MeasureSpec.makeMeasureSpec(v, MeasureSpec.EXACTLY)
@@ -183,6 +314,8 @@ class NetPanel(
         // the list page keeps its own height; while the card is shorter than it, nothing may stick out below
         body.clipBounds = android.graphics.Rect(0, -pad, body.measuredWidth, maxOf(0, card.height().toInt() - 2 * pad))
         sheet.layout(x, y, x + sheet.measuredWidth, y + sheet.measuredHeight)
+        val fx = x + dp(18f)
+        field.layout(fx, y + dp(70f), fx + field.measuredWidth, y + dp(70f) + field.measuredHeight)
     }
 
     /** The shade's window must not take a swipe inside the card: the list scrolls, the shade stays. */
@@ -207,6 +340,7 @@ class NetPanel(
     }
 
     fun open() {
+        viewTreeObserver.addOnPreDrawListener(watchKeys)
         listen()
         if (!mobile) scan()
         post(tick)
@@ -217,6 +351,7 @@ class NetPanel(
     fun close() {
         if (closing) return
         closing = true
+        keyboard(false)
         heightAnim?.cancel()
         sheetAnim?.cancel()
         stopSearch()
@@ -225,6 +360,8 @@ class NetPanel(
     }
 
     override fun onDetachedFromWindow() {
+        keyboard(false)
+        viewTreeObserver.removeOnPreDrawListener(watchKeys)
         removeCallbacks(tick)
         removeCallbacks(refill)
         anim?.cancel()
@@ -900,10 +1037,7 @@ class NetPanel(
         private var net: Net? = null
         private var dev: BluetoothDevice? = null
         private val start = RectF()
-        private val pass = StringBuilder()
         private var shown = false
-        private var shift = false
-        private var symbols = false
         private var error = ""
         private var netId = -1
         /** The network was saved by this attempt: forgotten again if it fails. */
@@ -927,17 +1061,8 @@ class NetPanel(
             }
         }
         private val leave = Runnable { dismiss() }
-        private val repeat = object : Runnable {
-            override fun run() {
-                if (down?.label != DELETE || pass.isEmpty()) return
-                pass.deleteCharAt(pass.length - 1)
-                invalidate()
-                postDelayed(this, 70L)
-            }
-        }
-
         fun wanted(): Int = dp(32f) + dp(when (mode) {
-            PASSWORD -> 456f
+            PASSWORD -> 244f
             DETAILS -> if (dev != null) 300f else 396f
             else -> 280f
         })
@@ -950,12 +1075,15 @@ class NetPanel(
             doneAt = 0L
             down = null
             if (!open) { open = true; showSheet(true) } else requestLayout()
+            keyboard(m == PASSWORD)
             invalidate()
         }
 
         fun password(n: Net, from: RectF) {
             net = n; dev = null; netId = -1; fresh = false
-            pass.setLength(0); shown = false; shift = false; symbols = false
+            field.setText(""); shown = false
+            field.transformationMethod = PasswordTransformationMethod.getInstance()
+            field.alpha = 0f
             begin(PASSWORD, from)
         }
 
@@ -1017,6 +1145,7 @@ class NetPanel(
             performHapticFeedback(HapticFeedbackConstants.REJECT)
             mode = if (n != null && n.psk) PASSWORD else FAILED
             error = why
+            keyboard(mode == PASSWORD)
             shakeAt = android.os.SystemClock.uptimeMillis()
             requestLayout()
             invalidate()
@@ -1026,24 +1155,31 @@ class NetPanel(
             if (!open) return
             stop()
             open = false
-            pass.setLength(0)
+            keyboard(false)
+            field.setText("")
             showSheet(false)
         }
 
         fun stop() {
             removeCallbacks(watch)
             removeCallbacks(leave)
-            removeCallbacks(repeat)
         }
 
         /** The list was read again: details may have changed under us. */
         fun sync() { if (open) invalidate() }
 
-        private fun submit() {
+        fun typed() {
+            if (error.isNotEmpty() && field.text.isNotEmpty()) error = ""
+            invalidate()
+        }
+
+        fun submit() {
             val n = net ?: return
-            if (pass.length < 8) return
+            val pass = field.text.toString()
+            if (mode != PASSWORD || pass.length < 8) return
+            keyboard(false)
             fresh = n.name !in savedNetworks()
-            netId = add(n, pass.toString())
+            netId = add(n, pass)
             mode = CONNECTING
             error = ""
             requestLayout()
@@ -1055,15 +1191,13 @@ class NetPanel(
                 MotionEvent.ACTION_DOWN -> {
                     down = keys.lastOrNull { it.box.contains(e.x, e.y) }
                     if (down != null) buzz(this)
-                    if (down?.label == DELETE) postDelayed(repeat, 420L)
                 }
                 MotionEvent.ACTION_UP -> {
-                    removeCallbacks(repeat)
                     val k = down
                     down = null
                     if (k != null && k.box.contains(e.x, e.y)) k.act()
                 }
-                MotionEvent.ACTION_CANCEL -> { removeCallbacks(repeat); down = null }
+                MotionEvent.ACTION_CANCEL -> down = null
             }
             invalidate()
             return true
@@ -1088,26 +1222,7 @@ class NetPanel(
             pt.color = fade(if (solid) 0xF5FFFFFF.toInt() else if (held) 0x55FFFFFF else 0x24FFFFFF, if (enabled) a else a * 0.4f)
             c.drawRoundRect(box, rad, rad, pt)
             val ink = fade(if (solid) DARK else INK, if (enabled) a else a * 0.6f)
-            val cx = box.centerX()
-            val cy = box.centerY()
-            if (label == DELETE || label == SHIFT) {
-                pt.style = Paint.Style.STROKE
-                pt.strokeWidth = 2f * d
-                pt.strokeCap = Paint.Cap.ROUND
-                pt.color = ink
-                path.reset()
-                if (label == DELETE) {
-                    path.moveTo(cx - 10f * d, cy); path.lineTo(cx - 4f * d, cy - 7f * d); path.lineTo(cx + 9f * d, cy - 7f * d)
-                    path.lineTo(cx + 9f * d, cy + 7f * d); path.lineTo(cx - 4f * d, cy + 7f * d); path.close()
-                    path.moveTo(cx - 1f * d, cy - 3f * d); path.lineTo(cx + 5f * d, cy + 3f * d)
-                    path.moveTo(cx + 5f * d, cy - 3f * d); path.lineTo(cx - 1f * d, cy + 3f * d)
-                } else {
-                    path.moveTo(cx, cy - 8f * d); path.lineTo(cx + 8f * d, cy); path.lineTo(cx + 4f * d, cy); path.lineTo(cx + 4f * d, cy + 7f * d)
-                    path.lineTo(cx - 4f * d, cy + 7f * d); path.lineTo(cx - 4f * d, cy); path.lineTo(cx - 8f * d, cy); path.close()
-                    if (shift) pt.style = Paint.Style.FILL_AND_STROKE
-                }
-                c.drawPath(path, pt)
-            } else words(c, label, cx, cy + size * 0.36f * d, box.width(), size, ink, size < 17f, true)
+            words(c, label, box.centerX(), box.centerY() + size * 0.36f * d, box.width(), size, ink, true, true)
             if (enabled && a > 0.9f) keys.add(Key(RectF(box).apply { inset(-2.5f * d, -3f * d) }, label, act))
         }
 
@@ -1163,67 +1278,31 @@ class NetPanel(
         private fun drawPassword(c: Canvas, w: Float, h: Float, a: Float, now: Long) {
             val since = now - shakeAt
             val shake = if (since < 420L) (kotlin.math.sin(since / 22.0) * 9.0 * (1.0 - since / 420.0)).toFloat() * d else 0f
-            val top = 72f * d
-            r.set(shake, top, w + shake, top + 50f * d)
+            val top = 68f * d
+            r.set(shake, top, w + shake, top + 54f * d)
             pt.style = Paint.Style.FILL
             pt.color = fade(0x26FFFFFF, a)
             c.drawRoundRect(r, 18f * d, 18f * d, pt)
-            val room = w - 92f * d
-            val text = if (pass.isEmpty()) "Password" else if (shown) pass.toString() else "•".repeat(pass.length)
-            pt.textSize = 17f * d
-            pt.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-            // the end of a long password stays in view
-            var from = 0
-            while (from < text.length - 1 && pt.measureText(text, from, text.length) > room) from++
-            val tail = text.substring(from)
-            words(c, tail, 18f * d + shake, top + 31f * d, room + 4f * d, 17f, fade(if (pass.isEmpty()) 0x80F4F6FA.toInt() else INK, a), false, false)
-            val caret = 18f * d + shake + if (pass.isEmpty()) -5f * d else pt.measureText(tail) + 3f * d
-            if (now % 1000L < 550L) {
-                pt.color = fade(Color.WHITE, a)
-                c.drawRect(caret, top + 15f * d, caret + 1.8f * d, top + 36f * d, pt)
+            // the real field (system keyboard) rides along with the drawn box
+            field.alpha = a
+            field.translationX = shake
+            field.translationY = (1f - a) * 36f * d
+            r.set(w - 66f * d, top + 10f * d, w - 8f * d, top + 44f * d)
+            button(c, r, if (shown) "Hide" else "Show", a, false, 12f) {
+                shown = !shown
+                val at = field.selectionEnd
+                field.transformationMethod = if (shown) null else PasswordTransformationMethod.getInstance()
+                field.setSelection(at.coerceIn(0, field.text.length))
             }
-            r.set(w - 66f * d, top + 8f * d, w - 8f * d, top + 42f * d)
-            button(c, r, if (shown) "Hide" else "Show", a, false, 12f) { shown = !shown }
-            words(c, if (error.isNotEmpty()) error else "At least 8 characters", w / 2f, top + 68f * d, w, 12f,
+            words(c, if (error.isNotEmpty()) error else "At least 8 characters", w / 2f, top + 73f * d, w, 12f,
                 fade(if (error.isNotEmpty()) 0xFFFF8A80.toInt() else 0x99F4F6FA.toInt(), a), false, true)
-
-            // keys: they shrink on a short screen (landscape)
-            val keysTop = top + 80f * d
-            val joinH = 48f * d
-            val rowH = minOf(48f * d, (h - keysTop - joinH - 8f * d) / 5f)
-            val gap = 5f * d
-            val digits = "1234567890"
-            val lines = if (symbols) listOf("!@#$%^&*()", "-_=+[]{}\\|", ";:'\",.<>/?") else listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
-            val unit = w / 10f
-            fun key(left: Float, line: Int, width: Float, label: String, act: () -> Unit) {
-                r.set(left + 2f * d, keysTop + line * rowH + gap / 2f, left + width - 2f * d, keysTop + (line + 1) * rowH - gap / 2f)
-                button(c, r, label, a, false, if (label.length > 1) 13f else 18f, true, act)
+            val ready = field.text.length >= 8
+            // on a very short screen the keyboard's Done key is the button
+            if (h >= 196f * d) {
+                r.set(0f, h - 48f * d, w, h - d)
+                button(c, r, "Connect", a, ready, 15f, ready) { submit() }
             }
-            fun type(ch: Char) {
-                if (pass.length >= 64) return
-                pass.append(ch)
-                error = ""
-                shift = false
-            }
-            for ((i, ch) in digits.withIndex()) key(i * unit, 0, unit, ch.toString()) { type(ch) }
-            for ((l, s) in lines.withIndex()) {
-                val letters = !symbols && l == 2
-                val inset = if (letters) 1.5f * unit else (w - s.length * unit) / 2f
-                for ((i, ch) in s.withIndex()) {
-                    val shownCh = if (shift && !symbols) ch.uppercaseChar() else ch
-                    key(inset + i * unit, l + 1, unit, shownCh.toString()) { type(shownCh) }
-                }
-                if (letters) {
-                    key(0f, 3, 1.5f * unit, SHIFT) { shift = !shift }
-                    key(w - 1.5f * unit, 3, 1.5f * unit, DELETE) { if (pass.isNotEmpty()) pass.deleteCharAt(pass.length - 1) }
-                }
-            }
-            key(0f, 4, 2.2f * unit, if (symbols) "ABC" else "#+=") { symbols = !symbols }
-            key(2.2f * unit, 4, if (symbols) 5.6f * unit else 7.8f * unit, "space") { type(' ') }
-            if (symbols) key(7.8f * unit, 4, 2.2f * unit, DELETE) { if (pass.isNotEmpty()) pass.deleteCharAt(pass.length - 1) }
-            r.set(0f, h - joinH + d, w, h - d)
-            button(c, r, "Connect", a, pass.length >= 8, 15f, pass.length >= 8) { submit() }
-            if (since < 420L) postInvalidateOnAnimation() else postInvalidateDelayed(250L)
+            if (since < 420L) postInvalidateOnAnimation()
         }
 
         /** A turning ring while it connects; it closes and draws a tick when it did. */
@@ -1355,8 +1434,6 @@ class NetPanel(
         private const val DONE = 2
         private const val FAILED = 3
         private const val DETAILS = 4
-        private const val DELETE = "delete"
-        private const val SHIFT = "shift"
         private val EASE = PathInterpolator(0.2f, 0f, 0f, 1f)
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         fun isWifi(spec: String) = spec == "wifi" || spec == "internet"

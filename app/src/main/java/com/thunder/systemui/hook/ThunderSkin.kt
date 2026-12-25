@@ -3342,6 +3342,29 @@ object ThunderSkin {
         private val lastState = HashMap<String, Int>()
         private var openAt = 0L
 
+        // ---- v179 effects: tilt to the finger, shock through the neighbours, jelly + light on a switch ----
+        private var shockX = 0f
+        private var shockY = 0f
+        private var shockAt = 0L
+        private val burstAt = HashMap<String, Long>()
+        private val tilts = HashMap<String, Pair<Spring, Spring>>()
+        private val cam = android.graphics.Camera()
+        private val tiltM = Matrix()
+        private val fx = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val sweepM = Matrix()
+        private val sweep = LinearGradient(0f, 0f, 1f, 0f, intArrayOf(0x00FFFFFF, 0x70FFFFFF, 0x00FFFFFF), floatArrayOf(0f, 0.5f, 1f), android.graphics.Shader.TileMode.CLAMP)
+        private val clip = android.graphics.Path()
+
+        private fun fxOn() = android.animation.ValueAnimator.areAnimatorsEnabled()
+
+        /** A tap at [r]: the other tiles are pushed away one after another, like a drop in water. */
+        private fun shock(r: RectF) {
+            if (!fxOn()) return
+            shockX = r.centerX(); shockY = r.centerY()
+            shockAt = android.os.SystemClock.uptimeMillis()
+            invalidate()
+        }
+
         private fun drawTile(c: Canvas, r: RectF, w: Int, h: Int, ts: TS?, selected: Boolean, ghost: Boolean, isPressed: Boolean = false) {
             QsStyles.onColor = if (ts == null) 0 else TileColors.of(ts.spec)
             if (ts == null || ghost || editing) { drawTileNow(c, r, w, h, ts, selected, ghost, isPressed); return }
@@ -3352,7 +3375,10 @@ object ThunderSkin {
             val target = if (!down) 1f else if (w > 1) 0.955f else 0.90f
             val sp0 = springs.getOrPut(key) { Spring() }
             val old = lastState.put(key, ts.state)
-            if (old != null && old != ts.state) sp0.v += if (w > 1) 0.9f else 1.8f
+            if (old != null && old != ts.state) {
+                sp0.v += if (w > 1) 0.9f else 1.8f
+                if (fxOn()) burstAt[key] = now
+            }
             if (sp0.step(target, now, if (down) 900f else 420f, if (down) 0.85f else 0.48f)) moving = true
             var sc = sp0.x
             val age = now - openAt - (maxOf(0f, r.top) / d * 0.22f + r.left / d * 0.10f).toLong()
@@ -3362,13 +3388,91 @@ object ThunderSkin {
                 sc *= 0.84f + 0.16f * (1f + t * t * (2.4f * t + 1.4f))
                 moving = true
             }
+            // the shock wave
+            var pushX = 0f
+            var pushY = 0f
+            if (shockAt > 0L) {
+                val dx = r.centerX() - shockX
+                val dy = r.centerY() - shockY
+                val far = kotlin.math.hypot(dx, dy)
+                val t = (now - shockAt) - (far / d * 0.9f).toLong()
+                if (now - shockAt < 1100L) moving = true
+                if (far > 1f && t in 0L..520L) {
+                    val q = t / 520f
+                    val amp = (kotlin.math.sin(q * 3.14159f * 2f) * (1f - q) * (1f - q)) * 9f * d * (1f - far / (520f * d)).coerceAtLeast(0.2f)
+                    pushX = dx / far * amp
+                    pushY = dy / far * amp
+                }
+            }
+            // jelly: wide, then tall, settling
+            var jx = 1f
+            var jy = 1f
+            val burst = burstAt[key]
+            val since = if (burst == null) -1L else now - burst
+            if (since in 0L..700L) {
+                val q = since / 700f
+                val wob = kotlin.math.sin(q * 3.14159f * 4f) * (1f - q) * (1f - q) * (if (w > 1) 0.05f else 0.13f)
+                jx += wob; jy -= wob
+                moving = true
+            } else if (burst != null) burstAt.remove(key)
+            // tilt: the side under the finger sinks
+            val tilt = tilts.getOrPut(key) { Spring().apply { x = 0f } to Spring().apply { x = 0f } }
+            var aimX = 0f
+            var aimY = 0f
+            if (down && fxOn()) {
+                val sx = if (plated) pageX * inPager else 0f
+                val sy = if (plated) 0f else scroll
+                aimX = ((downX - (r.centerX() - sx)) / (r.width() / 2f)).coerceIn(-1f, 1f)
+                aimY = ((downY - (r.centerY() - sy)) / (r.height() / 2f)).coerceIn(-1f, 1f)
+            }
+            if (tilt.first.step(aimX, now, 520f, 0.42f)) moving = true
+            if (tilt.second.step(aimY, now, 520f, 0.42f)) moving = true
             moved(c, r, if (plated) pageX * inPager else 0f, if (plated) 0f else scroll) {
                 c.save()
-                c.scale(sc, sc, r.centerX(), r.centerY())
+                c.translate(pushX, pushY)
+                c.scale(sc * jx, sc * jy, r.centerX(), r.centerY())
+                if (tilt.first.x != 0f || tilt.second.x != 0f) {
+                    cam.save()
+                    cam.rotateY(tilt.first.x * (if (w > 1) 8f else 16f))
+                    cam.rotateX(-tilt.second.x * 14f)
+                    cam.getMatrix(tiltM)
+                    cam.restore()
+                    tiltM.preTranslate(-r.centerX(), -r.centerY())
+                    tiltM.postTranslate(r.centerX(), r.centerY())
+                    c.concat(tiltM)
+                }
                 drawTileNow(c, r, w, h, ts, selected, ghost, isPressed)
+                if (since in 0L..700L) light(c, r, w, h, since / 700f, ts.state == 2)
                 c.restore()
             }
             if (moving) postInvalidateOnAnimation()
+        }
+
+        /** A streak of light crosses the tile; when it switched on, a ring also leaves it. */
+        private fun light(c: Canvas, r: RectF, w: Int, h: Int, q: Float, on: Boolean) {
+            val rad = minOf((if (w >= 2 || h >= 2) 26f else 22f) * d, r.height() / 2f, r.width() / 2f)
+            val ease = 1f - (1f - q) * (1f - q)
+            val band = r.width() * 0.6f
+            sweepM.setScale(band, 1f)
+            sweepM.postRotate(18f)
+            sweepM.postTranslate(r.left - band + (r.width() + 2f * band) * ease, r.top)
+            sweep.setLocalMatrix(sweepM)
+            fx.style = Paint.Style.FILL
+            fx.shader = sweep
+            fx.alpha = (255 * (1f - q)).toInt()
+            clip.reset()
+            clip.addRoundRect(r, rad, rad, android.graphics.Path.Direction.CW)
+            c.save()
+            c.clipPath(clip)
+            c.drawRect(r, fx)
+            c.restore()
+            fx.shader = null
+            if (!on) return
+            val out = 10f * d * ease
+            fx.style = Paint.Style.STROKE
+            fx.strokeWidth = 2.5f * d * (1f - q) + 0.5f * d
+            fx.color = ((190 * (1f - q)).toInt() shl 24) or 0x00FFFFFF
+            c.drawRoundRect(r.left - out, r.top - out, r.right + out, r.bottom + out, rad + out, rad + out, fx)
         }
 
         private val barR = RectF()
@@ -3582,14 +3686,20 @@ object ThunderSkin {
                 val p = placed.getOrNull(hitP)
                 if (hitKind == 1 && p != null) {
                     performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    if (p.cell.spec == Media.SPEC) tapMedia(hitP) else Src.click(context, if (p.cell.spec == Media.CONN) connAt(hitP) ?: return else p.cell.spec, this)
+                    shock(rects[hitP])
+                    if (p.cell.spec == Media.SPEC) tapMedia(hitP) else {
+                        val spec = if (p.cell.spec == Media.CONN) connAt(hitP) ?: return else p.cell.spec
+                        // v179: Bluetooth opens our card on a single tap, never the stock dialog
+                        if (!(NetPanel.isBluetooth(spec) && expandNet(spec, rects[hitP], scroll.toFloat()))) Src.click(context, spec, this)
+                    }
                     // the tile answers a moment later: redraw a few times
                     for (t in longArrayOf(150, 400, 800, 1500)) postDelayed({ Media.refresh(context); invalidate() }, t)
                 } else if (hitKind == 6) {
                     val hc = head.getOrNull(hitP)
                     if (hc != null) {
                         performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                        Src.click(context, hc.spec, this)
+                        shock(headRects[hitP])
+                        if (!(NetPanel.isBluetooth(hc.spec) && expandNet(hc.spec, headRects[hitP], 0f))) Src.click(context, hc.spec, this)
                         for (t in longArrayOf(150, 400, 800, 1500)) postDelayed({ invalidate() }, t)
                     }
                 } else if (hitKind == 7) {
