@@ -214,11 +214,11 @@ class QuickSettingsActivity : Activity() {
         val names = arrayOf(
             "Off" to "The sheet slides down",
             "Fly in" to "Tiles and cards fly in from your finger",
-            "Water drop" to "The panel pours down and follows your finger",
+            "Water drop" to "Opens and closes from the side you touch",
             "Bloom" to "Comes into focus with blur and fade",
             "Cascade" to "A soft blurred wave from the top"
         )
-        var cur = StatusKeys.int(contentResolver, StatusKeys.QS_MOTION, 1).coerceIn(0, 4)
+        var cur = StatusKeys.int(contentResolver, StatusKeys.QS_MOTION, 2).coerceIn(0, 4)
         val rows = ArrayList<(Boolean, Boolean) -> Unit>()
         val colors = ArgbEvaluator()
         fun mix(t: Float, from: Int, to: Int) = colors.evaluate(t, from, to) as Int

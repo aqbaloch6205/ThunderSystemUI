@@ -25,7 +25,7 @@ object StatusKeys {
     const val SKIN = "thunder_skin"                      // 0 / 1, default 1: the "Thunder shade" switch, the Thunder glass look on the stock shade; 0 = stock look. Read live by hook/ThunderSkin
     const val QS_GLASS = "thunder_qs_glass"             // 0 / 1, default 1: AGSL glass light on the plates, 0 = plain frosted
     const val QS_PANEL_GLASS = "thunder_qs_panel_glass" // 0 / 1, default 0: liquid glass light over the whole panel
-    const val QS_MOTION = "thunder_qs_motion"           // 0 off, 1 fly in (default), 2 water drop, 3 bloom, 4 cascade. Read live by hook/ThunderSkin
+    const val QS_MOTION = "thunder_qs_motion"           // 0 off, 1 fly in, 2 water drop (default), 3 bloom, 4 cascade. Read live by hook/ThunderSkin
     const val QS_GLASS_TYPE = "thunder_qs_glass_type"   // 0 standard Thunder glass (default), 1 curved glass (clean, no colour fringe)
     const val QS_TILE_COLORS = "thunder_qs_tile_colors" // "spec|argb;..." colour of single tiles while on, picked in the panel editor
     const val QS_STYLE = "thunder_qs_style"             // tile style, ids: QsStyles (0 Vivo default, 1 Thunder, 2 Round, 3 Square, 4 iOS, 5 Squircle, 6 Outline, 7 Flat). Read live by hook/ThunderSkin
@@ -43,7 +43,7 @@ object StatusKeys {
     const val BRIDGE_VER = "thunder_sb_bridge_ver"
 
     /** Bump with every release of the hook / art code. Same number as versionCode in app/build.gradle.kts. */
-    const val VERSION = 172
+    const val VERSION = 174
 
     fun int(cr: ContentResolver, key: String, def: Int): Int =
         try { Settings.System.getInt(cr, key, def) } catch (_: Throwable) { def }

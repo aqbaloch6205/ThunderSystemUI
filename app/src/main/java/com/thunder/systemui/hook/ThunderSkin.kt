@@ -306,7 +306,7 @@ object ThunderSkin {
         val a = e.actionMasked
         if (s != null && lastOn) try { s.watch(e) } catch (t: Throwable) { Log.w(TAG, "watch failed", t) }
         if (a == MotionEvent.ACTION_DOWN) { lastDownX = e.rawX; holdUntil = 0L }
-        if (s != null && lastOn && (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE)) s.follow(e.rawX)
+        if (s != null && (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE)) s.follow(e.rawX)
         if (a == MotionEvent.ACTION_DOWN) {
             gated = lastOn && s != null && s.visibility == View.VISIBLE && s.isAttachedToWindow
             rootOwns = false
@@ -1140,7 +1140,7 @@ object ThunderSkin {
         var glass = true
         var panelGlass = false
         /** v116 / v171: QS open motion: 0 off, 1 fly in, 2 water drop, 3 bloom, 4 cascade. */
-        var motion = 1
+        var motion = 2
         var glassType = 0
         /** v97: the stock shade blur gate is open (device supports it, cross window blur on, not switched off by the ROM's Blur tile / developer option). */
         var sysBlur = true
@@ -1174,7 +1174,7 @@ object ThunderSkin {
             val gt = StatusKeys.int(cr, StatusKeys.QS_GLASS_TYPE, 0)
             if (pg != panelGlass || gt != glassType) { panelGlass = pg; glassType = gt; stamp++ }
             ShadeGlass.enabled = panelGlass
-            val om = StatusKeys.int(cr, StatusKeys.QS_MOTION, 1).coerceIn(0, 4)
+            val om = StatusKeys.int(cr, StatusKeys.QS_MOTION, 2).coerceIn(0, 4)
             if (om != motion) { motion = om; stamp++ }
             if (blurState(c)) stamp++
             TileColors.read(cr)
@@ -5208,6 +5208,9 @@ object ThunderSkin {
                 val drop = QsCfg.motion == 2
                 // the drop pours the whole panel; the other two leave the sheet to fade behind the content
                 sheet.fade = if (drop) 255 else (255 * smooth(openF / 0.25f)).toInt()
+                // the notification rows are stock views the shader cannot reach: they come in once the panel has poured past them.
+                // Never below 0.06, or the list stops being updated
+                notif.alpha = 0.06f + 0.94f * smooth((p - 0.35f) / 0.65f)
                 liquid.apply(if (drop) sheet else content, QsCfg.motion, p, if (fingerX > 0f) fingerX else motion.touchX)
                 // one pending frame at most
                 removeCallbacks(chase)

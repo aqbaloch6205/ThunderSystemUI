@@ -164,15 +164,19 @@ internal object ShadeNotifs {
             home = Float.NaN
             offset = 0f; velocity = 0f; frameAt = 0L; calm = 0
         }
-        // v170: [home] is taken once and never follows stock again: [motion] puts the first card at home minus the scroll,
-        // wherever stock thinks it is. [stockTop] only sizes the scroll range and changes when stock has been still.
-        if (home.isNaN()) { home = (rows ?: 0f) + scroll; stockTop = home }
+        // v162: the rest place is held while anything moves. Only when the finger is off and the rows have been still for a few
+        // frames somewhere else, the spring carries the list there. Nothing is corrected during a scroll.
+        var waiting = false
         if (rows != null && scroll <= 0) {
             val anchor = rows + scroll
             calm = if (kotlin.math.abs(anchor - last) < 0.5f) calm + 1 else 0
             last = anchor
-            if (calm >= 6) stockTop = anchor
-        }
+            if (home.isNaN() || !touched) { home = anchor; offset = 0f; velocity = 0f }
+            else if (!touching && kotlin.math.abs(anchor - home) > 0.5f) {
+                // v174: stock moved its rows with no finger down: take the new place in this same frame, so nothing is seen to move
+                home = anchor
+            }
+        } else if (home.isNaN()) home = (rows ?: 0f) + scroll
         reach = 220f * card.resources.displayMetrics.density
         if (!pulling && (offset != 0f || velocity != 0f)) settle()
         atTop = scroll <= 0
@@ -183,7 +187,7 @@ internal object ShadeNotifs {
         area.set(cardX, cardY + header.toInt(), cardX + card.width, cardY + card.height)
         // v163: stock's stack ends where the card ends, not where the stock shade would end
         val dp = card.resources.displayMetrics.density
-        reachDown(list, (stockTop + area.height() - 8f * dp + closed).toInt(), dp)
+        reachDown(list, (home + area.height() - 8f * dp + closed).toInt(), dp)
 
         list.getLocationOnScreen(at)
         // position without our own translation
@@ -206,13 +210,27 @@ internal object ShadeNotifs {
         val height = area.height().toFloat()
         val open = alpha.coerceIn(0f, 1f)
         val below = motion(list, shift, height, open, d)
-        again = { motion(list, shift, height, open, d) }
+        again = {
+            // stock may have moved its rows after the pre-draw: hold the list where it was before they are placed
+            var held = shift
+            val first = firstRowY(list)
+            if (first != null && !touching && scrollOf(list) <= 0 && !home.isNaN()) {
+                val moveBy = first + scrollOf(list) - home
+                if (kotlin.math.abs(moveBy) > 0.5f) {
+                    home += moveBy
+                    last = home
+                    list.translationY -= moveBy
+                    held -= moveBy
+                }
+            }
+            motion(list, held, height, open, d)
+        }
         watchDraw(list)
         // v162: the edge is see-through as soon as a card reaches it (12 dp is enough for the full fade), whatever moved it there
         val above = maxOf(overTop, scroll.toFloat())
         fade(list, t, area.height(), (above / (12f * d)).coerceIn(0f, 1f), (below / (24f * d)).coerceIn(0f, 1f), d)
         // keep the frames coming until the spring rests
-        if (!pulling && offset != 0f) { list.postInvalidateOnAnimation(); card.postInvalidateOnAnimation() }
+        if (waiting || (!pulling && offset != 0f)) { list.postInvalidateOnAnimation(); card.postInvalidateOnAnimation() }
     }
 
     /**
@@ -361,8 +379,7 @@ internal object ShadeNotifs {
             val h = ease.height.toInt()
             resize(c, h, full)
             val y = natural(c)
-            // the first card never takes its place from stock (stock moves rows on its own when one updates)
-            val target = (if (next.isNaN()) home - shownScroll(list, d, now) else next) + ease.gap
+            val target = (if (next.isNaN()) y else next) + ease.gap
             if (!next.isNaN()) taken += title
             title = 0f
             next = target + h + 2f * d
@@ -399,28 +416,11 @@ internal object ShadeNotifs {
             } else if (moved.remove(c) != null) c.animationMatrix = null
         }
         before = rows
-        if (moving || slip != 0f) list.postInvalidateOnAnimation()
+        if (moving) list.postInvalidateOnAnimation()
         overTop = above
         if (kotlin.math.abs(closed - taken) > 1f) { closed = taken; list.postInvalidateOnAnimation() }
         return below
     }
-
-    /** Stock's scroll, but a sudden jump of it (the list got shorter for a moment) is eased instead of shown. */
-    private fun shownScroll(list: ViewGroup, d: Float, now: Long): Float {
-        val s = scrollOf(list).toFloat()
-        val jump = s - lastScroll
-        if (!lastScroll.isNaN() && !touching && kotlin.math.abs(jump) > 80f * d) slip -= jump
-        lastScroll = s
-        slip -= slip * (1f - kotlin.math.exp(-(now - slipAt).coerceIn(0L, 17L) / 75f))
-        slipAt = now
-        if (kotlin.math.abs(slip) < 1f) slip = 0f
-        return s + slip
-    }
-
-    private var stockTop = 0f
-    private var lastScroll = Float.NaN
-    private var slip = 0f
-    private var slipAt = 0L
 
     private fun smooth(x: Float) = x * x * (3f - 2f * x)
 
@@ -509,8 +509,6 @@ internal object ShadeNotifs {
         again = null
         eases.clear()
         before = emptyList()
-        lastScroll = Float.NaN
-        slip = 0f
         for (c in clipped.keys.toList()) c.clipBounds = null
         clipped.clear()
         // release can be called while drawing, where a draw listener must not be removed
@@ -560,15 +558,15 @@ internal object ShadeNotifs {
 
     /** Y of the highest visible notification row, null = the list has none. */
     private fun firstRowY(list: ViewGroup): Float? {
-        var best: Float? = null
+        // v174: the same row [motion] starts from (the first in order), not the highest: a new row not yet laid out sits at 0
         for (i in 0 until list.childCount) {
             val c = list.getChildAt(i)
             if (c.visibility == View.GONE || c.height <= 0) continue
             if (!c.javaClass.name.endsWith("ExpandableNotificationRow")) continue
-            val y = natural(c)
-            if (best == null || y < best) best = y
+            if (pinned(c)) continue
+            return natural(c)
         }
-        return best
+        return null
     }
 
     private fun list(from: View): ViewGroup? {

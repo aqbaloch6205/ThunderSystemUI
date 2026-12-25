@@ -66,38 +66,46 @@ class OpenLiquid(private val density: Float) {
                 float vis = 1.0;
                 float rim = 0.0;
                 if (style < 2.5) {
-                    // water drop: the lower edge bulges under the finger and pours the panel down
-                    float k = (q.x - dropX) / (res.x * 0.26);
+                    // water drop: opens out of the side that was touched, and closes back into it
+                    float2 a = float2(dropX, 0.0);
+                    float reach = length(float2(max(dropX, res.x - dropX), res.y * 0.75));
+                    float far = length((q - a) * float2(1.0, 0.75)) / reach;
+                    float l = smoothstep(0.0, 1.0, clamp(p * 1.5 - far * 0.5, 0.0, 1.0));
+                    float k = (q.x - dropX) / (res.x * 0.3);
                     float bell = exp(-k * k);
-                    float front = p * (res.y + 100.0 * d) + 170.0 * d * sin(p * 3.14159) * bell;
+                    float front = p * (res.y + 100.0 * d) + 150.0 * d * sin(p * 3.14159) * bell;
                     float edge = front - q.y;
-                    vis = smoothstep(0.0, 70.0 * d, edge) * smoothstep(0.0, 0.18, p);
-                    blur = d * (12.0 * t + 24.0 * t * (1.0 - smoothstep(0.0, 260.0 * d, edge)));
-                    s.x = dropX + (q.x - dropX) * (1.0 + 0.22 * t * bell);
-                    s.y = q.y - 40.0 * d * t * bell;
+                    vis = smoothstep(0.0, 170.0 * d, edge) * smoothstep(0.0, 0.85, l);
+                    s = a + (q - a) * (1.0 + 0.22 * (1.0 - l));
+                    s.y -= 30.0 * d * t * bell;
+                    blur = 8.0 * d * (1.0 - l) * (1.0 - l);
                     float r = (edge - 14.0 * d) / (8.0 * d);
-                    rim = exp(-r * r) * t * bell * 0.3;
+                    rim = exp(-r * r) * t * bell * 0.1;
                 } else if (style < 3.5) {
                     // bloom: everything comes into focus out of the upper middle
                     float2 c = float2(res.x * 0.5, res.y * 0.3);
                     s = c + (q - c) * (1.0 + 0.14 * t);
-                    blur = 26.0 * d * t;
+                    blur = 10.0 * d * t * t;
                     vis = smoothstep(0.0, 0.7, p);
                 } else {
                     // cascade: a soft wave from the top, each line settles after the one above
                     float l = smoothstep(0.0, 1.0, p * 1.6 - (q.y / res.y) * 0.6);
                     s.y = q.y + 70.0 * d * (1.0 - l);
-                    blur = 22.0 * d * (1.0 - l);
+                    blur = 10.0 * d * (1.0 - l) * (1.0 - l);
                     vis = l;
                 }
                 half4 col = img.eval(s);
                 if (blur > 0.5) {
-                    for (int i = 0; i < 16; i++) {
+                    // gaussian weights: the far samples count less, so there are no doubled edges
+                    float total = 1.0;
+                    for (int i = 0; i < 28; i++) {
                         float a = float(i) * 2.399963;
-                        float rr = sqrt((float(i) + 0.5) / 16.0) * blur;
-                        col += img.eval(s + float2(cos(a), sin(a)) * rr);
+                        float f = (float(i) + 0.5) / 28.0;
+                        float w = exp(-2.0 * f);
+                        col += img.eval(s + float2(cos(a), sin(a)) * sqrt(f) * blur) * w;
+                        total += w;
                     }
-                    col /= 17.0;
+                    col /= total;
                 }
                 col *= vis;
                 return col + half4(rim) * (1.0 - col.a);
