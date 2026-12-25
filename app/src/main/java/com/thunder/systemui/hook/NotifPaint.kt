@@ -1,5 +1,6 @@
 package com.thunder.systemui.hook
 
+import android.app.KeyguardManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
@@ -18,6 +19,7 @@ import android.graphics.PixelFormat
 import android.graphics.LinearGradient
 import android.graphics.ColorFilter
 import android.view.View
+import android.view.WindowManager
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.ImageView
@@ -43,6 +45,15 @@ internal object NotifPaint {
     private val logged = WeakHashMap<View, Boolean>()
     private val cards = WeakHashMap<View, Card>()
     private val buttons = WeakHashMap<View, Array<Any?>>()
+    private fun locked(v: View) = v.context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+
+    private fun seenAlpha(v: View): Float {
+        var a = 1f
+        var now: View? = v
+        while (now != null) { a *= now.alpha; now = now.parent as? View }
+        return a.coerceIn(0f, 1f)
+    }
+
     private fun flag(v: View, key: String, def: Int) =
         try { Settings.System.getInt(v.context.contentResolver, key, def) != 0 } catch (_: Throwable) { def != 0 }
 
@@ -90,6 +101,29 @@ internal object NotifPaint {
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val r = RectF()
+        private var live: Drawable? = null
+        private var liveRoot: Any? = null
+
+        /** Real window blur for where the shade's captured picture does not exist: heads-up and lock screen. false = not available. */
+        private fun liveGlass(c: Canvas, radius: Float, top: Float, d: Float, tint: Int): Boolean = try {
+            val wm = row.context.getSystemService(WindowManager::class.java)
+            if (!c.isHardwareAccelerated || !wm.isCrossWindowBlurEnabled) false else {
+                val root = View::class.java.getMethod("getViewRootImpl").invoke(row)!!
+                if (root !== liveRoot) {
+                    live = root.javaClass.getMethod("createBackgroundBlurDrawable").invoke(root) as Drawable
+                    liveRoot = root
+                }
+                val glass = live!!
+                val number = Float::class.javaPrimitiveType
+                glass.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType).invoke(glass, (28 * d).toInt())
+                glass.javaClass.getMethod("setCornerRadius", number).invoke(glass, radius)
+                glass.javaClass.getMethod("setColor", Int::class.javaPrimitiveType).invoke(glass, tint)
+                glass.alpha = (255 * seenAlpha(row)).toInt()
+                glass.setBounds(r.left.toInt(), maxOf(r.top, top).toInt(), r.right.toInt(), r.bottom.toInt())
+                glass.draw(c)
+                true
+            }
+        } catch (t: Throwable) { Log.w("ThunderNotif", "live blur failed", t); false }
 
         override fun draw(c: Canvas) {
             val saved = c.saveCount
@@ -128,17 +162,20 @@ internal object NotifPaint {
             val night = night(row)
             val pinned = call(row, "isPinned") == true
             // a heads-up sits on a bright app: nearly solid. Frosted = blur + milky tint, still see-through; default = clear glass
+            val radius = minOf(22f * d, r.height() / 2f)
+            val locked = locked(row)
+            c.save()
+            c.clipRect(r.left - d, cut.toFloat(), r.right + d, end.toFloat())
+            val glassy = (pinned || locked) && !growing &&
+                liveGlass(c, radius, cut.toFloat(), d, if (night) 0x66202228 else 0xA6E4E6EC.toInt())
+            // no live blur (battery saver, blur off): a heads-up stays nearly solid so it can be read
             val color = if (pinned) (if (night) 0xF5232428.toInt() else 0xF5E4E6EC.toInt())
                 else if (l.frost) (if (night) 0x5C8A8C94 else 0xBFDADDE4.toInt())
                 else (if (night) 0x2EFFFFFF else 0xB3D4D7DF.toInt())
-            val clear = !pinned && !l.frost
-            val radius = minOf(22f * d, r.height() / 2f)
-
-            c.save()
-            c.clipRect(r.left - d, cut.toFloat(), r.right + d, end.toFloat())
+            val clear = !pinned && !l.frost && !glassy
             fill.color = color
             if (clear) { ShadeGlass.host = row; ShadeGlass.light = !night; ShadeGlass.under(c, r, radius, d); ShadeGlass.light = false }
-            if (!pinned && l.frost) {
+            if (!glassy && !pinned && l.frost) {
                 ShadeGlass.host = row
                 // the blurred picture first, pulled down a little on dark so white text stays readable over bright screens
                 if (ShadeGlass.frost(c, r, radius)) {
@@ -146,7 +183,7 @@ internal object NotifPaint {
                 } else if (night) { fill.color = 0x66282A30; c.drawRoundRect(r, radius, radius, fill) }
                 fill.color = color
             }
-            c.drawRoundRect(r, radius, radius, fill)
+            if (!glassy) c.drawRoundRect(r, radius, radius, fill)
             rim.strokeWidth = d
             // the same edge light as the panel's plates: from the top left to the bottom right
             rim.shader = LinearGradient(r.left, r.top, r.right, r.bottom,
@@ -220,7 +257,7 @@ internal object NotifPaint {
             group(box, l.on, l.on && open && l.split)
         }
         val now = "${night(bg)} ${ShadeGlass.stamp} ${ShadeGlass.ready} ${l.on} ${l.frost} ${l.split} $open $head ${call(row, "isPinned")} ${bg.translationX} " +
-            "${int(bg, "mActualHeight")} ${int(bg, "mClipTopAmount")} ${int(bg, "mClipBottomAmount")} ${field(bg, "mExpandAnimationRunning")} ${row.clipBounds?.bottom}"
+            "${locked(row)} ${seenAlpha(row)} ${int(bg, "mActualHeight")} ${int(bg, "mClipTopAmount")} ${int(bg, "mClipBottomAmount")} ${field(bg, "mExpandAnimationRunning")} ${row.clipBounds?.bottom}"
         if (now != seen) row.invalidate()
         return now
     }
