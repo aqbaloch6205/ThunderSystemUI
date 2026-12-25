@@ -395,3 +395,6 @@ Not compiled locally, not tested on a device.
 ## v210 (versionCode 210)
 Glass password screen. Needs one SystemUI smali line: `KeyguardInputView.onFinishInflate` calls `ThunderHooks->pin`.
 Not compiled locally, not tested on a device.
+
+## v211 (app only, versionCode 211)
+Password screen: dots and letters centred in the glass box. Not compiled locally, not tested on a device.

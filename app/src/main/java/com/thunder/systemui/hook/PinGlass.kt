@@ -14,6 +14,7 @@ import android.text.style.RelativeSizeSpan
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Log
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -32,6 +33,7 @@ internal object PinGlass {
     private val tints = WeakHashMap<View, ColorStateList?>()
     private val texts = WeakHashMap<View, ColorStateList>()
     private val moved = WeakHashMap<View, Boolean>()
+    private val placed = WeakHashMap<View, IntArray>() // password field: stock gravity, top and bottom padding
     private val icons = WeakHashMap<ImageView, ColorStateList?>()
     private val paints = WeakHashMap<View, Int>()
     private val veiled = WeakHashMap<View, Boolean>()
@@ -68,6 +70,7 @@ internal object PinGlass {
                 if (entry != null) {
                     if (!password) ownDots(entry, on, night)
                     else if (on) content(entry, ink(night))
+                    if (password && entry is TextView) middle(entry, on)
                 }
                 if (pin is ViewGroup) {
                     if (!password) arrange(pin, on, entry, find("key1"))
@@ -330,6 +333,19 @@ internal object PinGlass {
         override fun setAlpha(alpha: Int) {}
         override fun setColorFilter(filter: ColorFilter?) {}
         @Deprecated("") override fun getOpacity() = PixelFormat.TRANSLUCENT
+    }
+
+    /** The stock field keeps room under the text for its underline: share it, so the dots sit in the middle of the box. */
+    private fun middle(v: TextView, on: Boolean) {
+        if (on) {
+            val before = placed.getOrPut(v) { intArrayOf(v.gravity, v.paddingTop, v.paddingBottom) }
+            val sum = before[1] + before[2]
+            if (v.gravity != Gravity.CENTER) v.gravity = Gravity.CENTER
+            if (v.paddingTop != sum / 2 || v.paddingBottom != sum - sum / 2) v.setPadding(v.paddingLeft, sum / 2, v.paddingRight, sum - sum / 2)
+        } else placed.remove(v)?.let {
+            v.gravity = it[0]
+            v.setPadding(v.paddingLeft, it[1], v.paddingRight, it[2])
+        }
     }
 
     /** setBackground may take the drawable's padding: keep the view's own. */
