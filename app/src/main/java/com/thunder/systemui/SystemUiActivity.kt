@@ -113,6 +113,28 @@ class SystemUiActivity : Activity() {
             col.addView(card, LinearLayout.LayoutParams(full, wrap))
         }
 
+        val pinCard = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = FrostDrawable(this@SystemUiActivity, night, 28)
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+        }
+        pinCard.addView(TextView(this).apply { text = "Glass PIN screen (beta)"; textSize = 16f; setTextColor(pal.text) },
+            LinearLayout.LayoutParams(0, wrap, 1f))
+        val pin = OemSwitch(this, 0xFF30D158.toInt())
+        pin.offTrack = if (night) 0x66FFFFFF else 0x40000000
+        val key = com.thunder.systemui.hook.PinGlass.KEY
+        pin.setChecked(android.provider.Settings.System.getInt(contentResolver, key, 0) != 0, animate = false, notify = false)
+        pin.onChange = { on ->
+            val ok = try { android.provider.Settings.System.putInt(contentResolver, key, if (on) 1 else 0) } catch (_: Throwable) { false }
+            if (!ok) {
+                pin.setChecked(!on, animate = true, notify = false)
+                Toast.makeText(this, "Allow \"Modify system settings\" for this app, then try again", Toast.LENGTH_LONG).show()
+                try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, android.net.Uri.parse("package:$packageName"))) } catch (_: Throwable) {}
+            }
+        }
+        pinCard.addView(pin)
+        col.addView(pinCard, LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(20) })
+
         col.addView(TextView(this).apply {
             text = "Thunder OS  ·  Powered by QcloudFx"
             textSize = 12f

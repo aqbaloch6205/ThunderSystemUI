@@ -52,6 +52,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
                 val ctx = a[1] as Context
                 (a[2] as Int) + com.thunder.systemui.BarLayout.extraPx(ctx)
             }
+            "pin" -> { PinGlass.install(a[1] as android.view.View); null }
             "skinUpdate" -> ThunderSkin.update(a[1] as android.view.View, a[2] as Float, a[3] as Int, (a.getOrNull(4) as? Int) ?: 0, (a.getOrNull(5) as? Int) ?: -1, (a.getOrNull(6) as? Float) ?: 0f)
             "volume" -> VolumePanel.show(a[1], a[2] as Int)
             "power" -> PowerMenu.toggle(a[1]!!)
