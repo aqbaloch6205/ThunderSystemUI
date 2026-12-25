@@ -18,12 +18,13 @@ import android.view.animation.OvershootInterpolator
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.util.Random
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * v191: Thunder Core power menu. A lightning strike opens a reactor core; drag it onto an action and hold.
+ * v192: Thunder Core power menu. A lightning strike opens a reactor core; drag it onto an action and hold.
  * Own power off / restart animation. Bridge op "power"; thunder_power_menu 0 = stock.
  */
 @SuppressLint("StaticFieldLeak")
@@ -39,21 +40,51 @@ object PowerMenu {
             val funcs = dialog.javaClass.getField("mWindowManagerFuncs").get(dialog)!!
             val api = Class.forName("com.android.systemui.plugins.GlobalActions\$GlobalActionsManager", false, dialog.javaClass.classLoader)
             val v = MenuView(app, funcs, api)
-            val lp = WindowManager.LayoutParams(-1, -1, 2020 /* same layer as the stock menu */,
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
-                PixelFormat.TRANSLUCENT)
-            lp.blurBehindRadius = (40 * app.resources.displayMetrics.density).toInt()
-            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            lp.fitInsetsTypes = 0 // also cover the status and navigation bars
-            lp.title = "ThunderPower"
-            app.getSystemService(WindowManager::class.java).addView(v, lp)
+            app.getSystemService(WindowManager::class.java).addView(v, params(app))
             view = v
             // tells the system the menu is up, else it shows its own fallback menu
             try { api.getMethod("onGlobalActionsShown").invoke(funcs) } catch (t: Throwable) { Log.w("ThunderPower", "shown", t) }
             true
         }
     } catch (t: Throwable) { Log.e("ThunderPower", "show failed", t); false }
+
+    private fun params(app: Application): WindowManager.LayoutParams {
+        val lp = WindowManager.LayoutParams(-1, -1, 2020 /* same layer as the stock menu */,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or WindowManager.LayoutParams.FLAG_BLUR_BEHIND,
+            PixelFormat.TRANSLUCENT)
+        lp.blurBehindRadius = (40 * app.resources.displayMetrics.density).toInt()
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        lp.fitInsetsTypes = 0 // also cover the status and navigation bars
+        lp.title = "ThunderPower"
+        return lp
+    }
+
+    /**
+     * The system's shutdown screen (GlobalActionsImpl.showShutdownUi). true = ours is shown, stock is skipped.
+     * Covers our own menu and every other power off / restart (adb, low battery, updater).
+     */
+    fun shutdownUi(reboot: Boolean, reason: String?): Boolean = try {
+        val app = Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) as Application
+        if (Settings.System.getInt(app.contentResolver, "thunder_power_menu", 1) == 0) false
+        else {
+            val open = view
+            if (open != null && open.busy) true // already playing our animation
+            else {
+                open?.let { try { app.getSystemService(WindowManager::class.java).removeView(it) } catch (_: Throwable) {} }
+                val v = MenuView(app, Any(), Any::class.java)
+                v.preset(when {
+                    !reboot -> Node("Power off", OFF, 0f, 0xFFFF4D6A.toInt())
+                    reason == "recovery" -> Node("Recovery", RECOVERY, 0f, 0xFFB388FF.toInt())
+                    reason == "bootloader" -> Node("Bootloader", BOOT, 0f, 0xFF4DFFB4.toInt())
+                    else -> Node("Restart", RESTART, 0f, 0xFF4C9BFF.toInt())
+                })
+                app.getSystemService(WindowManager::class.java).addView(v, params(app))
+                view = v
+                true
+            }
+        }
+    } catch (t: Throwable) { Log.e("ThunderPower", "shutdown screen failed", t); false }
 
     private class Node(val label: String, val kind: Int, val angle: Float, val color: Int) { var x = 0f; var y = 0f }
     private const val OFF = 0
@@ -87,6 +118,10 @@ object PowerMenu {
             override fun onReceive(c: Context?, i: Intent?) { if (i?.getStringExtra("reason") != "globalactions") dismiss() }
         }
         private val timeout = Runnable { dismiss() }
+        private val icons = HashMap<Int, Path>()
+        val busy get() = fired != null
+
+        fun preset(n: Node) { fired = n; firedAt = SystemClock.uptimeMillis() }
 
         private fun run(to: Float, ms: Long, end: () -> Unit = {}) {
             anim?.cancel()
@@ -139,8 +174,8 @@ object PowerMenu {
             cx = w / 2f; cy = h * 0.52f
             val locked = context.getSystemService(KeyguardManager::class.java).isDeviceLocked
             nodes = listOf(Node("Restart", RESTART, -90f, 0xFF4C9BFF.toInt()), Node("Power off", OFF, 90f, 0xFFFF4D6A.toInt()),
-                Node("Emergency", SOS, 180f, 0xFFFF9F43.toInt())) + if (locked) emptyList() else
-                listOf(Node("Recovery", RECOVERY, -28f, 0xFFB388FF.toInt()), Node("Bootloader", BOOT, 28f, 0xFF4DFFB4.toInt()))
+                Node("Emergency", SOS, 0f, 0xFFFF9F43.toInt())) + if (locked) emptyList() else
+                listOf(Node("Recovery", RECOVERY, 180f, 0xFFB388FF.toInt()), Node("Bootloader", BOOT, 0f, 0xFF4DFFB4.toInt()))
         }
 
         private fun part(from: Float, to: Float, v: Float = intro) = ((v - from) / (to - from)).coerceIn(0f, 1f)
@@ -185,25 +220,25 @@ object PowerMenu {
             p.letterSpacing = 0f
         }
 
+        /** Material Symbols path data on a 24 unit grid. */
+        private fun iconData(kind: Int) = when (kind) {
+            OFF -> "M13,3h-2v10h2V3zM17.83,5.17l-1.42,1.42C17.99,7.86 19,9.81 19,12c0,3.87 -3.13,7 -7,7s-7,-3.13 -7,-7c0,-2.19 1.01,-4.14 2.58,-5.42L6.17,5.17C4.23,6.82 3,9.26 3,12c0,4.97 4.03,9 9,9s9,-4.03 9,-9c0,-2.74 -1.23,-5.18 -3.17,-6.83z"
+            RESTART -> "M12,5V2L8,6l4,4V7c3.31,0 6,2.69 6,6c0,2.97 -2.17,5.43 -5,5.91v2.02c3.95,-0.49 7,-3.85 7,-7.93C20,8.58 16.42,5 12,5zM6,13c0,-1.65 0.67,-3.15 1.76,-4.24L6.34,7.34C4.9,8.79 4,10.79 4,13c0,4.08 3.05,7.44 7,7.93v-2.02C8.17,18.43 6,15.97 6,13z"
+            SOS -> "M20.79,9.23l-2,-3.46L14,8.54V3h-4v5.54L5.21,5.77l-2,3.46L8,12l-4.79,2.77l2,3.46L10,15.46V21h4v-5.54l4.79,2.77l2,-3.46L16,12z"
+            RECOVERY -> "M22.7,19l-9.1,-9.1c0.9,-2.3 0.4,-5 -1.5,-6.9c-2,-2 -5,-2.4 -7.4,-1.3L9,6L6,9L1.6,4.7C0.4,7.1 0.9,10.1 2.9,12.1c1.9,1.9 4.6,2.4 6.9,1.5l9.1,9.1c0.4,0.4 1,0.4 1.4,0l2.3,-2.3c0.5,-0.4 0.5,-1.1 0.1,-1.4z"
+            else -> "M15,9H9v6h6V9zM13,13h-2v-2h2v2zM21,11V9h-2V7c0,-1.1 -0.9,-2 -2,-2h-2V3h-2v2h-2V3H9v2H7C5.9,5 5,5.9 5,7v2H3v2h2v2H3v2h2v2c0,1.1 0.9,2 2,2h2v2h2v-2h2v2h2v-2h2c1.1,0 2,-0.9 2,-2v-2h2v-2h-2v-2h2zM17,17H7V7h10v10z"
+        }
+
         private fun icon(c: Canvas, kind: Int, x: Float, y: Float, color: Int) {
-            line(2.4f, color)
-            val g = 10 * d
-            when (kind) {
-                OFF -> { c.drawArc(x - g, y - g, x + g, y + g, -55f, 290f, false, p); c.drawLine(x, y - g * 1.25f, x, y - g * 0.1f, p) }
-                RESTART, RECOVERY -> {
-                    c.drawArc(x - g, y - g, x + g, y + g, -30f, 300f, false, p)
-                    c.drawLine(x, y - g, x - 4 * d, y - g - 4 * d, p); c.drawLine(x, y - g, x - 4 * d, y - g + 4 * d, p)
-                    if (kind == RECOVERY) c.drawCircle(x, y, 2 * d, p)
-                }
-                BOOT -> {
-                    c.drawRoundRect(x - 7 * d, y - 7 * d, x + 7 * d, y + 7 * d, 3 * d, 3 * d, p)
-                    for (o in intArrayOf(-3, 3)) for (k in intArrayOf(-1, 1)) {
-                        c.drawLine(x + o * d, y + k * 7 * d, x + o * d, y + k * 11 * d, p)
-                        c.drawLine(x + k * 7 * d, y + o * d, x + k * 11 * d, y + o * d, p)
-                    }
-                }
-                else -> { c.drawLine(x - g, y, x + g, y, p); c.drawLine(x, y - g, x, y + g, p) }
+            val path = icons.getOrPut(kind) {
+                // hidden framework parser, open to SystemUI
+                try { Class.forName("android.util.PathParser").getMethod("createPathFromPathData", String::class.java).invoke(null, iconData(kind)) as Path }
+                catch (t: Throwable) { Log.w("ThunderPower", "icon", t); Path().apply { addCircle(12f, 12f, 6f, Path.Direction.CW) } }
             }
+            val k = 26 * d / 24f
+            c.save(); c.translate(x - 12 * k, y - 12 * k); c.scale(k, k)
+            p.style = Paint.Style.FILL; p.color = color; c.drawPath(path, p)
+            c.restore()
         }
 
         private fun thunder(c: Canvas, x: Float, y: Float, s: Float) {
@@ -244,7 +279,23 @@ object PowerMenu {
                 val k = part(0.3f + i * 0.07f, 0.7f + i * 0.07f)
                 val a = Math.toRadians((n.angle - 140f * (1f - k)).toDouble()).toFloat()
                 n.x = cx + cos(a) * radius * pop(k); n.y = cy + sin(a) * radius * pop(k)
+                val pill = n.kind == SOS
+                if (pill) { // bottom centre; bottom right on short (landscape) screens
+                    val wide = height < 560 * d
+                    n.x = if (wide) width - 100 * d else cx
+                    n.y = height - (if (wide) 48 else 96) * d + (1f - k) * 120 * d
+                }
                 if (k <= 0f) return@forEachIndexed
+                if (pill) {
+                    val on = lock === n
+                    if (on) bolt(c, x, y, n.x, n.y, now / 50, n.color, 1f)
+                    p.style = Paint.Style.FILL; p.color = fade(n.color, if (on) 0.9f else 0.16f * k)
+                    c.drawRoundRect(n.x - 84 * d, n.y - 27 * d, n.x + 84 * d, n.y + 27 * d, 27 * d, 27 * d, p)
+                    line(1.2f, fade(n.color, k)); c.drawRoundRect(n.x - 84 * d, n.y - 27 * d, n.x + 84 * d, n.y + 27 * d, 27 * d, 27 * d, p)
+                    icon(c, SOS, n.x - 52 * d, n.y, fade(Color.WHITE, k))
+                    text(c, "Emergency", n.x + 14 * d, n.y + 5 * d, 15f, k)
+                    return@forEachIndexed
+                }
                 val on = lock === n
                 val r = (if (on) 38 else 30) * d * k
                 if (on) bolt(c, x, y, n.x, n.y, now / 50, n.color, 1f)
@@ -279,6 +330,11 @@ object PowerMenu {
             text(c, "THUNDER", cx, height * 0.11f, 30f, a, 0.55f - 0.25f * a + 0.05f)
             text(c, lock?.let { if (it.kind == SOS) "Release to call" else "Hold to " + it.label.lowercase() } ?: "Drag the core to an action",
                 cx, height * 0.11f + 30 * d, 13f, 0.6f * a)
+            if (height > 560 * d) {
+                val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date())
+                val battery = context.getSystemService(android.os.BatteryManager::class.java).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                text(c, "$time  •  $battery%", cx, height * 0.11f + 58 * d, 13f, 0.45f * a)
+            }
             postInvalidateOnAnimation()
         }
 
@@ -359,7 +415,8 @@ object PowerMenu {
         override fun onTouchEvent(e: MotionEvent): Boolean {
             if (fired != null || closing) return true
             removeCallbacks(timeout); postDelayed(timeout, 15000)
-            fun near(n: Node) = hypot(e.x - n.x, e.y - n.y) < 52 * d
+            fun near(n: Node) = if (n.kind == SOS) abs(e.x - n.x) < 92 * d && abs(e.y - n.y) < 36 * d
+                else hypot(e.x - n.x, e.y - n.y) < (if (lock === n) 66 else 52) * d // sticky once locked
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     dragging = hypot(e.x - cx, e.y - cy) < 76 * d
