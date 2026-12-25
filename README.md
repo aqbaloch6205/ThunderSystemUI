@@ -380,3 +380,10 @@ The tile tap effect (`hook/SliderFx.kt`, `thunder_qs_tap`) plays on the levels; 
 ## Charging animation (v196, `ChargeActivity`, `hook/ChargeArt.kt`)
 `thunder_charge_anim` 0 / 1 (default 1). `thunder_charge_style`: 0 Particles (default), 1 Liquid, 2 Neon ring, 3 Bolt, 4 Bubbles, 5 Warp, 6 Aurora, 7 Cells. Ids are append-only.
 `ChargeArt` draws for both the SystemUI overlay (`ChargeAnim`) and the page preview. Restart SystemUI once after updating.
+
+## v207 (app only, versionCode 207)
+Glass PIN screen: placeholder rings removed before every frame (dots only for typed digits), glass Emergency pill,
+portrait layout with the input box above the keypad and the title above the box. Not compiled locally, not tested on a device.
+
+## v208 (app only, versionCode 208)
+Glass PIN screen follows the system theme: smoked glass with white content (dark), frosted white with dark content (light). Not compiled locally, not tested on a device.
