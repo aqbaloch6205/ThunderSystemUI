@@ -360,3 +360,8 @@ Spring rewritten: a pull down at the top of the list is taken away from stock (s
 
 ## v184: volume panel (`hook/VolumePanel.kt`)
 The tile tap effect (`hook/SliderFx.kt`, `thunder_qs_tap`) plays on the levels; an expand button slides out the other three volume sliders.
+
+## v185: volume panel card
+
+- Expanded panel is one glass card: title, four named sliders, ringer and close buttons.
+- Tile tap effects removed from the sliders (`SliderFx.kt` deleted); `thunder_qs_tap` now affects tiles only.

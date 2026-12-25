@@ -19,7 +19,8 @@ import kotlin.math.sin
 
 /**
  * v182: Thunder volume panel, a glass pill with a liquid level next to the volume keys.
- * v184: the tile tap effect ([SliderFx]) on the level, and an expand button that slides out the other volume sliders. Runs inside SystemUI.
+ * v184: an expand button that shows the other volume sliders. Runs inside SystemUI.
+ * v185: expanded = one glass card (title, four named sliders, two buttons); no tile tap effects on the sliders.
  * Bridge op "volume", controller, stream: true = shown here (the smali skips the stock dialog).
  * thunder_volume_panel 0 = stock; thunder_volume_side 0 = left (default), 1 = right.
  */
@@ -77,14 +78,18 @@ object VolumePanel {
     }
 
     private const val COL = 56   // dp, one slider
-    private const val STEP = 64  // dp, slider to slider
+    private const val SLIM = 52  // dp, one slider inside the card
+    private const val STEP = 68  // dp, slider to slider
+    private const val PAD = 16   // dp, card edge
+    private const val CARD = PAD * 2 + STEP * 3 + SLIM
+    private const val HEAD = 48  // dp, card title
+    private const val LOW = 92   // dp, names and buttons under the card sliders
     private const val FOOT = 112 // dp, the two buttons under the main slider
 
     private class Col(val stream: Int) {
         var value = 0f
         var shown = -1f
         var slosh = 1f
-        var blur: Drawable? = null
     }
 
     private class PanelView(ctx: Context) : View(ctx) {
@@ -92,6 +97,10 @@ object VolumePanel {
         private val am = ctx.getSystemService(AudioManager::class.java)
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         private val pill = RectF()
+        private val card = RectF()
+        private val ringerBtn = RectF()
+        private val expandBtn = RectF()
+        private var blur: Drawable? = null
         private val clip = Path()
         private val wave = Path()
         /** The first is the stream of the key press, the rest are the expanded ones. */
@@ -108,13 +117,12 @@ object VolumePanel {
         private fun lo(s: Int) = try { am.getStreamMinVolume(s) } catch (_: Throwable) { 0 }
         private fun hi(s: Int) = maxOf(lo(s) + 1, am.getStreamMaxVolume(s))
         private fun family(s: Int) = when (s) { 0, 6 -> 0; 1, 2, 5 -> 5; 4 -> 4; else -> 3 }
-        private fun key(col: Col) = "vol:${family(col.stream)}"
-        private fun tap() = Settings.System.getInt(context.contentResolver, "thunder_qs_tap", 1)
+        private fun name(s: Int) = when (s) { 0, 6 -> "Call"; 1 -> "System"; 2 -> "Ring"; 4 -> "Alarm"; 5 -> "Notify"; else -> "Media" }
 
         private fun read(col: Col) {
             if (col === drag) return
             val next = try { ((am.getStreamVolume(col.stream) - lo(col.stream)).toFloat() / (hi(col.stream) - lo(col.stream))).coerceIn(0f, 1f) } catch (_: Throwable) { 0f }
-            if (col.shown >= 0f && next != col.value) { col.slosh = 1f; SliderFx.fire(key(col), tap()) }
+            if (col.shown >= 0f && next != col.value) { col.slosh = 1f }
             col.value = next
             if (col.shown < 0f) col.shown = next
         }
@@ -123,7 +131,6 @@ object VolumePanel {
             if (cols[0].stream != s || cols.size == 1) {
                 val others = intArrayOf(3, 0, 5, 4).filter { it != family(s) }.take(3)
                 cols = (listOf(s) + others).map { n -> cols.firstOrNull { it.stream == n } ?: Col(n) }
-                if (isAttachedToWindow) makeBlur()
             }
             cols.forEach { read(it) }
             animate().translationX(0f).alpha(1f).setDuration(220).withEndAction(null).start()
@@ -140,7 +147,7 @@ object VolumePanel {
 
         private fun setWide(wide: Boolean) {
             val lp = layoutParams as? WindowManager.LayoutParams ?: return
-            lp.width = ((if (wide) COL + STEP * (cols.size - 1) else COL) * d).toInt()
+            lp.width = ((if (wide) CARD else COL) * d).toInt()
             try { context.getSystemService(WindowManager::class.java).updateViewLayout(this, lp) } catch (_: Throwable) {}
         }
 
@@ -150,7 +157,7 @@ object VolumePanel {
             anim?.cancel()
             if (open) {
                 setWide(true)
-                for (col in cols.drop(1)) { read(col); col.shown = 0f; col.slosh = 1f; SliderFx.fire(key(col), tap()) }
+                for (col in cols.drop(1)) { read(col); col.shown = 0f; col.slosh = 1f }
             }
             anim = ValueAnimator.ofFloat(f, if (open) 1f else 0f).apply {
                 duration = 320L
@@ -165,12 +172,10 @@ object VolumePanel {
         private fun makeBlur() {
             try { // real backdrop blur, SystemUI may use it
                 val root = View::class.java.getMethod("getViewRootImpl").invoke(this)!!
-                for (col in cols) if (col.blur == null) {
-                    val b = root.javaClass.getMethod("createBackgroundBlurDrawable").invoke(root) as Drawable
-                    b.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType).invoke(b, (28 * d).toInt())
-                    b.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType).invoke(b, 28 * d)
-                    col.blur = b
-                }
+                val b = root.javaClass.getMethod("createBackgroundBlurDrawable").invoke(root) as Drawable
+                b.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType).invoke(b, (28 * d).toInt())
+                b.javaClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType).invoke(b, 28 * d)
+                blur = b
             } catch (t: Throwable) { Log.w("ThunderVolume", "no blur", t) }
         }
 
@@ -188,21 +193,55 @@ object VolumePanel {
             try { context.getSystemService(WindowManager::class.java).updateViewLayout(this, lp) } catch (_: Throwable) {}
         }
 
+        private fun mix(a: Float, b: Float) = a + (b - a) * f
         private fun pillBottom() = height - FOOT * d
+        private fun trackTop() = mix(0f, HEAD * d)
+        private fun trackBottom() = mix(pillBottom(), height - LOW * d)
+        private fun trackWidth() = mix(COL * d, SLIM * d)
+
+        /** Distances are from the screen edge the panel sits on, so both sides share one layout. */
+        private fun fromEdge(offset: Float, w: Float) = if (right_) width - offset - w else offset
 
         /** The left edge of slider [i]: they come out from behind the main one, towards the middle of the screen. */
-        private fun left(i: Int) = if (right_) width - COL * d - i * STEP * d * f else i * STEP * d * f
+        private fun left(i: Int) = fromEdge(mix(0f, (PAD + i * STEP) * d), trackWidth())
+
+        /** The glass behind everything: the pill itself when closed, the whole card when open. */
+        private fun backdrop(c: Canvas) {
+            val w = mix(COL * d, CARD * d)
+            val x = fromEdge(0f, w)
+            card.set(x, 0f, x + w, mix(pillBottom(), height.toFloat()))
+            val r = 28 * d
+            blur?.let { it.setBounds(card.left.toInt(), 0, card.right.toInt(), card.bottom.toInt()); it.draw(c) }
+            p.style = Paint.Style.FILL
+            val alpha = if (blur != null) mix(0x40.toFloat(), 0xA6.toFloat()) else mix(0xD9.toFloat(), 0xF2.toFloat())
+            p.color = (alpha.toInt() shl 24) or 0x202430
+            c.drawRoundRect(card, r, r, p)
+            if (f > 0f) {
+                p.style = Paint.Style.STROKE; p.strokeWidth = d; p.color = (((0x33 * f).toInt()) shl 24) or 0xFFFFFF
+                c.drawRoundRect(card.left + d / 2, d / 2, card.right - d / 2, card.bottom - d / 2, r, r, p)
+                label(c, "Volume", card.centerX(), 30 * d, 16f, f, true)
+            }
+        }
+
+        private fun label(c: Canvas, text: String, x: Float, y: Float, sp: Float, alpha: Float, bold: Boolean, rgb: Int = 0xFFFFFF) {
+            p.style = Paint.Style.FILL
+            p.color = ((255 * alpha).toInt().coerceIn(0, 255) shl 24) or rgb
+            p.textSize = sp * d
+            p.textAlign = Paint.Align.CENTER
+            p.typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+            c.drawText(text, x, y, p)
+        }
 
         private fun column(c: Canvas, i: Int) {
             val col = cols[i]
-            val w = COL * d
+            val w = trackWidth()
             val x = left(i)
             val r = w / 2f
-            pill.set(x, 0f, x + w, pillBottom())
-            col.blur?.let { it.setBounds(x.toInt(), 0, (x + w).toInt(), pill.bottom.toInt()); it.alpha = (255 * (if (i == 0) 1f else f)).toInt(); it.draw(c) }
-            val layer0 = if (i == 0) -1 else c.saveLayerAlpha(x, 0f, x + w, pill.bottom, (255 * f).toInt())
+            pill.set(x, trackTop(), x + w, trackBottom())
+            val layer0 = if (i == 0) -1 else c.saveLayerAlpha(x, pill.top, x + w, pill.bottom + 24 * d, (255 * f).toInt())
+            // the track inside the card
             p.style = Paint.Style.FILL
-            p.color = if (col.blur != null) 0x40202430 else 0xD9282C38.toInt()
+            p.color = (((0x26 * f).toInt()) shl 24) or 0xFFFFFF
             c.drawRoundRect(pill, r, r, p)
 
             col.shown += (col.value - col.shown) * 0.28f
@@ -218,44 +257,62 @@ object VolumePanel {
                 p.color = if (layer == 0) 0x66FFFFFF else 0xF2FFFFFF.toInt()
                 c.drawPath(wave, p)
             }
+            c.restore()
             val kind = when (family(col.stream)) { 0 -> 1; 5 -> 2; 4 -> 3; else -> 0 }
             val accent = when (kind) { 1 -> 0xFF1FAF6B.toInt(); 2 -> 0xFF7A5CFF.toInt(); 3 -> 0xFFFF5A5F.toInt(); else -> 0xFF2F7BFF.toInt() }
-            if (SliderFx.draw(c, key(col), pill, wave, top, accent, d)) postInvalidateOnAnimation()
-            c.restore()
 
             // glass rim
             p.style = Paint.Style.STROKE; p.strokeWidth = d; p.color = 0x4DFFFFFF
-            c.drawRoundRect(x + d / 2, d / 2, x + w - d / 2, pill.bottom - d / 2, r, r, p)
+            c.drawRoundRect(x + d / 2, pill.top + d / 2, x + w - d / 2, pill.bottom - d / 2, r, r, p)
 
             val iy = pill.bottom - r
             ThunderSkin.OemIcons.draw(c, kind, x + r, iy, 22 * d, if (top < iy) accent else Color.WHITE, col.value)
+            if (f > 0f) label(c, name(col.stream), x + r, pill.bottom + 18 * d, 12f, f, false)
             if (layer0 >= 0) c.restoreToCount(layer0)
             if (col.slosh > 0.03f || abs(col.value - col.shown) > 0.002f) postInvalidateOnAnimation()
         }
 
+        /** A button: a circle under the pill when closed, half of the card's bottom row when open. */
+        private fun place(out: RectF, closedY: Float, closedR: Float, slot: Int) {
+            val half = (CARD - PAD * 2 - 12) / 2f
+            val w = mix(closedR * 2 * d, half * d)
+            val h = mix(closedR * 2 * d, 44 * d)
+            val x = fromEdge(mix((COL / 2f - closedR) * d, (PAD + slot * (half + 12)) * d), w)
+            val y = mix(closedY, height - 36 * d) - h / 2
+            out.set(x, y, x + w, y + h)
+        }
+
         override fun onDraw(c: Canvas) {
             phase += 0.22f
+            backdrop(c)
             if (f > 0f) for (i in cols.size - 1 downTo 1) column(c, i)
             column(c, 0)
 
-            // ringer button under the main slider
-            val x = left(0) + COL * d / 2f
-            val normal = am.ringerMode == AudioManager.RINGER_MODE_NORMAL
+            // ringer button
+            val mode = am.ringerMode
+            val normal = mode == AudioManager.RINGER_MODE_NORMAL
+            place(ringerBtn, pillBottom() + 36 * d, 24f, 0)
             p.style = Paint.Style.FILL; p.color = if (normal) 0xD9282C38.toInt() else 0xF2FFFFFF.toInt()
-            val cy = pillBottom() + 36 * d
-            c.drawCircle(x, cy, 24 * d, p)
+            c.drawRoundRect(ringerBtn, ringerBtn.height() / 2, ringerBtn.height() / 2, p)
             val ink = if (normal) Color.WHITE else 0xFFFFA32B.toInt()
+            val x = ringerBtn.centerX() - mix(0f, 30 * d)
+            val cy = ringerBtn.centerY()
             ThunderSkin.OemIcons.draw(c, 2, x, cy, 20 * d, ink)
             if (!normal) { p.style = Paint.Style.STROKE; p.strokeWidth = 2 * d; p.color = ink; c.drawLine(x - 9 * d, cy - 9 * d, x + 9 * d, cy + 9 * d, p) }
+            if (f > 0f) label(c, if (normal) "Ring" else if (mode == AudioManager.RINGER_MODE_VIBRATE) "Vibrate" else "Silent",
+                ringerBtn.centerX() + 12 * d, cy + 5 * d, 14f, f, true, ink and 0xFFFFFF)
 
-            // expand button: the chevron points where the sliders will go
-            val ey = pillBottom() + 88 * d
+            // expand button: the chevron points where the card will go
+            place(expandBtn, pillBottom() + 88 * d, 20f, 1)
             p.style = Paint.Style.FILL; p.color = 0xD9282C38.toInt()
-            c.drawCircle(x, ey, 20 * d, p)
+            c.drawRoundRect(expandBtn, expandBtn.height() / 2, expandBtn.height() / 2, p)
+            val ex = expandBtn.centerX() - mix(0f, 30 * d)
+            val ey = expandBtn.centerY()
             p.style = Paint.Style.STROKE; p.strokeWidth = 2.4f * d; p.strokeCap = Paint.Cap.ROUND; p.color = Color.WHITE
             val k = 3.5f * d * (1f - 2f * f) * (if (right_) -1f else 1f)
-            c.drawLine(x - k, ey - 7 * d, x + k, ey, p)
-            c.drawLine(x + k, ey, x - k, ey + 7 * d, p)
+            c.drawLine(ex - k, ey - 7 * d, ex + k, ey, p)
+            c.drawLine(ex + k, ey, ex - k, ey + 7 * d, p)
+            if (f > 0f) label(c, "Less", expandBtn.centerX() + 8 * d, ey + 5 * d, 14f, f, true)
         }
 
         private var startY = 0f
@@ -267,17 +324,17 @@ object VolumePanel {
             when (e.actionMasked) {
                 MotionEvent.ACTION_OUTSIDE -> dismiss()
                 MotionEvent.ACTION_DOWN -> {
-                    val i = (if (open) cols.indices.toList() else listOf(0)).firstOrNull { e.x >= left(it) - 4 * d && e.x <= left(it) + (COL + 4) * d }
-                    button = if (i != 0 || e.y <= pillBottom()) 0 else if (e.y < pillBottom() + 64 * d) 1 else 2
-                    drag = if (i != null && e.y <= pillBottom()) cols[i] else null
-                    drag?.let { startY = e.y; startValue = it.value; SliderFx.fire(key(it), tap()) }
+                    button = if (ringerBtn.contains(e.x, e.y)) 1 else if (expandBtn.contains(e.x, e.y)) 2 else 0
+                    val inTrack = e.y >= trackTop() && e.y <= trackBottom()
+                    val i = (if (open) cols.indices.toList() else listOf(0)).firstOrNull { e.x >= left(it) - 8 * d && e.x <= left(it) + trackWidth() + 8 * d }
+                    drag = if (button == 0 && inTrack && i != null) cols[i] else null
+                    drag?.let { startY = e.y; startValue = it.value }
                     armHide()
                     invalidate()
                 }
                 MotionEvent.ACTION_MOVE -> drag?.let {
-                    it.value = (startValue + (startY - e.y) / pillBottom()).coerceIn(0f, 1f)
+                    it.value = (startValue + (startY - e.y) / (trackBottom() - trackTop())).coerceIn(0f, 1f)
                     it.slosh = 1f
-                    SliderFx.fire(key(it), tap())
                     set(it.stream, Math.round(it.value * (hi(it.stream) - lo(it.stream))) + lo(it.stream))
                     invalidate()
                 }
