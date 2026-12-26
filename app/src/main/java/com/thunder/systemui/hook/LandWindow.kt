@@ -248,11 +248,18 @@ internal class LandWindow(private val ctx: Context) {
         else -> 152f
     }
 
+    /** The other live activities, listed under the open card: as many as fit, three at most. */
+    private fun others(act: LandAct): List<LandAct> {
+        if (act.ringing) return emptyList()
+        val room = ((screenH - (if (land) 12f else notchH + 12f) - cardH(act) - 16f) / ROW).toInt().coerceIn(0, 3)
+        return Thunderland.PRIORITY.filter { it != act.type }.mapNotNull { Thunderland.acts[it] }.take(room)
+    }
+
     private fun target(): FloatArray {
         val s = Thunderland
         val act = s.current
         if (act == null || s.hidden) return home()
-        if (s.open) return floatArrayOf(screenW / 2f, if (land) 12f else notchH + 12f, min(348f, screenW - 12f), cardH(act), 34f)
+        if (s.open) return floatArrayOf(screenW / 2f, if (land) 12f else notchH + 12f, min(348f, screenW - 12f), cardH(act) + others(act).size * ROW, 34f)
         if (land) {
             val h = min(170f, screenH - 140f)
             return floatArrayOf(edge(notchH + 31f), cx - h / 2 - (if (second != null) 24f else 0f), 36f, h, 18f)
@@ -317,7 +324,6 @@ internal class LandWindow(private val ctx: Context) {
         val dx = x - downX
         val dy = y - downY
         when (e.actionMasked) {
-            MotionEvent.ACTION_OUTSIDE -> s.outside()
             MotionEvent.ACTION_DOWN -> {
                 s.hold()
                 downX = x; downY = y; longDone = false
@@ -571,15 +577,34 @@ internal class LandWindow(private val ctx: Context) {
     }
 
     private fun drawCard(c: Canvas, act: LandAct) {
+        buttonAt.clear()
+        c.save()
+        c.clipRect(a.rect(box))
+        drawMain(c, act)
+        val w = target()[2]
+        val l = a.x - w / 2
+        others(act).forEachIndexed { i, other ->
+            val top = a.y + cardH(act) + i * ROW
+            val row = RectF(l + 10f, top, l + w - 10f, top + ROW - 8f)
+            fill.color = Color.WHITE; fill.alpha = (24 * fade).toInt()
+            c.drawRoundRect(row, 22f, 22f, fill)
+            mark(c, other, row.left + 8f, top + 6f, 36f, (255 * fade).toInt())
+            write(c, other.title, row.left + 54f, top + 21f, 13f, Color.WHITE, w - 150f, bold = true)
+            write(c, other.sub, row.left + 54f, top + 38f, 11f, 0x99FFFFFF.toInt(), w - 150f)
+            write(c, other.side(), row.right - 14f, top + 29f, 13f, other.color, 64f, Paint.Align.RIGHT, true)
+            // a tap on a row brings that activity up as the main card
+            buttonAt.add(row to LandButton(other.title, 0, null) { Thunderland.focus = other.type; Thunderland.refresh() })
+        }
+        c.restore()
+    }
+
+    private fun drawMain(c: Canvas, act: LandAct) {
         val to = target()
         val w = to[2]
         val l = a.x - w / 2
         val y = a.y
-        c.save()
-        c.clipRect(a.rect(box))
-        buttonAt.clear()
         val gray = 0x99FFFFFF.toInt()
-        if (act.type == "notif") { drawNotice(c, act, l, y, w); c.restore(); return }
+        if (act.type == "notif") { drawNotice(c, act, l, y, w); return }
         mark(c, act, l + 18f, y + 18f, 52f, (255 * fade).toInt())
         val reserve = if (act.ringing) 140f else if (act.type == "music") 50f else 70f
         write(c, act.title, l + 82f, y + 40f, 16f, Color.WHITE, w - 82f - reserve, bold = true)
@@ -626,7 +651,6 @@ internal class LandWindow(private val ctx: Context) {
                 }
             }
         }
-        c.restore()
     }
 
     private fun frame(c: Canvas) {
@@ -701,4 +725,6 @@ internal class LandWindow(private val ctx: Context) {
     }
 
     private var shownAt = 0f
+
+    private companion object { const val ROW = 56f }
 }

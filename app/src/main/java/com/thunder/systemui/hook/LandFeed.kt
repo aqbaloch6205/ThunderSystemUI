@@ -216,6 +216,7 @@ internal object LandFeed {
         Thunderland.put(LandAct("record_screen").apply {
             key = id; title = if (record) "Screen recording" else "Screen sharing"; sub = "Running"
             color = 0xFFFF453A.toInt(); glyph = "record"; side = { since(start) }
+            buttons = listOf(LandButton("Stop", 0xFFFF453A.toInt(), null) { Thunderland.stopCapture(record) })
         })
     }
 

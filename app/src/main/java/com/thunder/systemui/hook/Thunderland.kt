@@ -127,6 +127,9 @@ internal object Thunderland {
         lastTest = Settings.System.getInt(context.contentResolver, KEY_TEST, 0)
         for (k in listOf(KEY_ON, KEY_STYLE, KEY_OUT, KEY_NOTCH_W, KEY_NOTCH_H, KEY_WING, KEY_TIME, KEY_TEST, KEY_NOTIF))
             context.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, o)
+        context.contentResolver.registerContentObserver(Settings.Global.getUriFor(HEADS_UP), false, object : ContentObserver(main) {
+            override fun onChange(selfChange: Boolean) { safe { syncHeadsUp() } }
+        })
         main.post { safe { settings() } }
     }
 
@@ -290,14 +293,6 @@ internal object Thunderland {
         main.postDelayed(autoRest, if (open) wait + 1000L else wait)
     }
 
-    /** A tap anywhere else closes the island, like on stock phones. A ringing call stays. */
-    fun outside() {
-        if (focus == null || ringing || (hidden && !open)) return
-        hold()
-        open = false; hidden = true
-        refresh()
-    }
-
     /** Swiped away: it stays away until it ends or changes. */
     fun dismiss(act: LandAct) {
         if (act.ringing) return
@@ -401,6 +396,29 @@ internal object Thunderland {
             else -> Settings.ACTION_SETTINGS
         }
         return Intent(action)
+    }
+
+    /** Stop on the recording card: the recorder's own Stop action (it saves the file), else end the projection. */
+    fun stopCapture(record: Boolean) {
+        if (record) {
+            val stop = try {
+                listener?.activeNotifications?.filter {
+                    val who = "${it.packageName} ${it.notification.channelId}".lowercase()
+                    "record" in who && ("screen" in who || it.packageName == app!!.packageName)
+                }?.flatMap { it.notification.actions?.toList().orEmpty() }
+                    ?.firstOrNull { it.title?.toString()?.contains("stop", true) == true }
+            } catch (t: Throwable) { Log.w(TAG, "record stop", t); null }
+            if (stop != null && send(stop.actionIntent)) return
+        }
+        try {
+            val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
+                .invoke(null, "media_projection")
+            val service = Class.forName("android.media.projection.IMediaProjectionManager\$Stub")
+                .getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)!!
+            val m = service.javaClass.methods.first { it.name == "stopActiveProjection" }
+            // newer Android wants a stop reason (0 = unknown)
+            if (m.parameterTypes.isEmpty()) m.invoke(service) else m.invoke(service, 0)
+        } catch (t: Throwable) { Log.w(TAG, "projection stop", t) }
     }
 
     // ---- battery, screen, rotation ----
