@@ -1,5 +1,6 @@
 package com.thunder.systemui.hook
 
+import android.animation.ValueAnimator
 import android.content.res.ColorStateList
 import android.graphics.*
 import android.content.res.Configuration
@@ -18,11 +19,12 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.animation.OvershootInterpolator
 import android.widget.ImageView
 import android.widget.TextView
 import java.util.WeakHashMap
 
-/** Glass look and layout for the stock PIN and password screens. PIN check, face unlock and the Emergency action stay stock. `thunder_pin_glass`, default 0. */
+/** Glass look and layout for the stock PIN, password and pattern screens. PIN check, face unlock and the Emergency action stay stock. `thunder_pin_glass`, default 0. */
 internal object PinGlass {
     const val KEY = "thunder_pin_glass"
     private val hooked = WeakHashMap<View, Boolean>()
@@ -48,8 +50,9 @@ internal object PinGlass {
     fun install(pin: View) {
         val screen = pin.javaClass.simpleName
         val password = screen == "KeyguardPasswordView"
-        // pattern and SIM screens stay stock
-        if (!password && screen != "KeyguardPINView") return
+        val pattern = screen == "KeyguardPatternView"
+        // SIM screens stay stock
+        if (!password && !pattern && screen != "KeyguardPINView") return
         if (hooked.put(pin, true) != null) return
         // Pre-draw, not global layout: whatever SystemUI changes is corrected before the frame is shown.
         val ids = HashMap<String, Int>()
@@ -57,10 +60,11 @@ internal object PinGlass {
             val id = ids.getOrPut(name) { pin.resources.getIdentifier(name, "id", pin.context.packageName) }
             return if (id != 0) pin.findViewById(id) else null
         }
+        val motion = PinMotion(pin)
         val draw = ViewTreeObserver.OnPreDrawListener {
             try {
                 val on = Settings.System.getInt(pin.context.contentResolver, KEY, 0) != 0
-                val entry = find(if (password) "passwordEntry" else "pinEntry")
+                val entry = find(if (password) "passwordEntry" else if (pattern) "lockPatternView" else "pinEntry")
                 val night = pin.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
                 // theme switched: build the glass again (the stock backgrounds stay saved)
                 if (themed.put(pin, night) == !night) ours.keys.toList().forEach { ours.remove(it) }
@@ -68,20 +72,22 @@ internal object PinGlass {
                 (find("key_enter") as? ImageView)?.let { tick(it, on, night) }
                 // the password field draws its own dots and letters: only their colour changes
                 if (entry != null) {
-                    if (!password) ownDots(entry, on, night)
+                    if (pattern) patternInk(entry, on, night)
+                    else if (!password) ownDots(entry, on, night)
                     else if (on) content(entry, ink(night))
                     if (password && entry is TextView) middle(entry, on)
                 }
                 if (pin is ViewGroup) {
-                    if (!password) arrange(pin, on, entry, find("key1"))
-                    ownTitle(pin, on, night, entry, password)
+                    if (!password && !pattern) arrange(pin, on, entry, find("key1"))
+                    val title = ownTitle(pin, on, night, entry, password, pattern)
+                    motion.frame(on, entry, find("emergency_call_button"), title, pattern, if (pattern) ours[entry] as? Board else null)
                 }
             } catch (t: Throwable) { Log.w("ThunderPin", "sync", t) }
             true
         }
         pin.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) { v.viewTreeObserver.addOnPreDrawListener(draw) }
-            override fun onViewDetachedFromWindow(v: View) { v.viewTreeObserver.removeOnPreDrawListener(draw) }
+            override fun onViewDetachedFromWindow(v: View) { v.viewTreeObserver.removeOnPreDrawListener(draw); motion.finish() }
         })
         if (pin.isAttachedToWindow) pin.viewTreeObserver.addOnPreDrawListener(draw)
     }
@@ -175,6 +181,7 @@ internal object PinGlass {
                     when {
                         key -> keyGlass(v, night)
                         pill -> pillGlass(d, night)
+                        v.javaClass.simpleName == "LockPatternView" -> Board(v, night)
                         else -> Glass(d, Shape.BOX, night)
                     }
                 }
@@ -216,6 +223,66 @@ internal object PinGlass {
         if (v is TextView) texts.remove(v)?.let { v.setTextColor(it) }
         if (v is ImageView && icons.containsKey(v)) v.imageTintList = icons.remove(v)
         if (v is ViewGroup) for (i in 0 until v.childCount) uncontent(v.getChildAt(i))
+    }
+
+    private val patternStock = WeakHashMap<View, IntArray>()
+
+    /** LockPatternView draws the dots and the path itself: only give it the theme's colour. */
+    private fun patternInk(v: View, on: Boolean, night: Boolean) {
+        val names = arrayOf("mRegularColor", "mErrorColor", "mSuccessColor", "mDotColor", "mDotActivatedColor")
+        val now = names.map { field(v, it) as? Int ?: return }.toIntArray()
+        val want = if (on) {
+            val before = patternStock.getOrPut(v) { now.copyOf() }
+            // wrong-pattern and success colours stay stock
+            intArrayOf(ink(night), before[1], before[2], ink(night), ink(night))
+        } else patternStock.remove(v) ?: return
+        if (want.contentEquals(now)) return
+        val int = Int::class.javaPrimitiveType
+        v.javaClass.getMethod("setColors", int, int, int).invoke(v, want[0], want[1], want[2])
+        v.javaClass.getMethod("setDotColors", int, int).invoke(v, want[3], want[4])
+        v.invalidate()
+    }
+
+    /** A frosted card with one glass circle under each of the nine dots (same grid maths as LockPatternView). */
+    class Board(private val v: View, night: Boolean) : Drawable() {
+        private val d = v.resources.displayMetrics.density
+        private val body = if (night) 0x38000000 else 0x40FFFFFF
+        private val cell = if (night) 0x26FFFFFF else 0x52FFFFFF
+        private val edge = if (night) 0x33FFFFFF else 0x73FFFFFF
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val r = RectF()
+        private val spring = OvershootInterpolator(2f)
+
+        /** 0 to 1: the circles grow in one after another, corner to corner. */
+        var enter = 1f
+            set(value) { if (field != value) { field = value; invalidateSelf() } }
+
+        override fun draw(c: Canvas) {
+            r.set(bounds)
+            r.inset(d, d)
+            paint(c, body) { c.drawRoundRect(r, 28 * d, 28 * d, p) }
+            val w = (bounds.width() - v.paddingLeft - v.paddingRight) / 3f
+            val h = (bounds.height() - v.paddingTop - v.paddingBottom) / 3f
+            val radius = minOf(w, h) * 0.34f
+            for (row in 0..2) for (col in 0..2) {
+                val local = ((enter - (row + col) * 0.1f) / 0.6f).coerceIn(0f, 1f)
+                if (local <= 0f) continue
+                val x = v.paddingLeft + col * w + w / 2f
+                val y = v.paddingTop + row * h + h / 2f
+                val size = radius * spring.getInterpolation(local)
+                paint(c, cell) { c.drawCircle(x, y, size, p) }
+            }
+        }
+
+        /** Fill, then the bright rim. */
+        private inline fun paint(c: Canvas, fill: Int, shape: () -> Unit) {
+            p.style = Paint.Style.FILL; p.color = fill; shape()
+            p.style = Paint.Style.STROKE; p.strokeWidth = d; p.color = edge; shape()
+        }
+
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(filter: ColorFilter?) {}
+        @Deprecated("") override fun getOpacity() = PixelFormat.TRANSLUCENT
     }
 
     /** Stock dots and rings are hidden whatever view draws them; the box draws one dot per typed digit. */
@@ -261,36 +328,43 @@ internal object PinGlass {
     }
 
     /** Stock title hidden; its text (also "Wrong PIN" and countdowns) is redrawn just above the box. */
-    private fun ownTitle(pin: ViewGroup, on: Boolean, night: Boolean, entry: View?, tag: Boolean) {
+    private fun ownTitle(pin: ViewGroup, on: Boolean, night: Boolean, entry: View?, password: Boolean, pattern: Boolean): Title? {
         val stockViews = stockMessages(pin)
         stockViews.forEach { veil(it, on) }
         if (!on || entry == null || stockViews.isEmpty() || entry.height == 0) {
             titles.remove(pin)?.let { pin.overlay.remove(it) }
-            return
+            return null
         }
         val d = pin.resources.displayMetrics.density
         val title = titles.getOrPut(pin) { Title(d, 20 * d * pin.resources.configuration.fontScale).also { pin.overlay.add(it) } }
         val text = stockViews.filter { it.isShown }.map { it.text.toString().trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
-        val boxTop = place(pin, entry).exactCenterY() - minOf(entry.height.toFloat(), 58 * d) / 2f
+        // the pattern grid is a whole square, the input boxes are 58dp high in the middle of their view
+        val boxTop = if (pattern) place(pin, entry).top + 8 * d else place(pin, entry).exactCenterY() - minOf(entry.height.toFloat(), 58 * d) / 2f
         title.setBounds(0, 0, pin.width, pin.height)
-        title.style(tag, night)
+        title.style(password || pattern, night)
         title.show(text, boxTop - 24 * d)
+        return title
     }
 
     /**
      * PIN: white with a soft shadow. Password (tag): the text sits on a frosted tag in the theme's colours,
      * because the keyboard screen is often pale and white text gets lost there.
      */
-    private class Title(private val d: Float, size: Float) : Drawable() {
+    class Title(private val d: Float, size: Float) : Drawable() {
         private val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE; textSize = size; setShadowLayer(6 * d, 0f, d, 0xB0000000.toInt())
         }
         private var text = ""
+        val message: String get() = text
         private var bottom = 0f
         private var lines: StaticLayout? = null
 
         private val back = Paint(Paint.ANTI_ALIAS_FLAG)
         private var tag = false
+
+        /** 0 = hidden and a little low, 1 = in place. */
+        var enter = 1f
+            set(value) { if (field != value) { field = value; invalidateSelf() } }
 
         fun style(frost: Boolean, night: Boolean) {
             val text = if (frost && !night) 0xFF15171A.toInt() else Color.WHITE
@@ -317,8 +391,9 @@ internal object PinGlass {
 
         override fun draw(c: Canvas) {
             val l = lines ?: return
-            c.save()
-            c.translate(24 * d, bottom - l.height)
+            if (enter <= 0f) return
+            if (enter < 1f) c.saveLayerAlpha(null, (255 * enter).toInt()) else c.save()
+            c.translate(24 * d, bottom - l.height + (1f - enter) * 18 * d)
             if (tag) {
                 var most = 0f
                 for (i in 0 until l.lineCount) most = maxOf(most, l.getLineWidth(i))
@@ -380,7 +455,24 @@ internal object PinGlass {
         private var count = 0
         private var dot = Color.WHITE
 
-        fun dots(n: Int, color: Int) { if (n != count || color != dot) { count = n; dot = color; invalidateSelf() } }
+        private var pop = 1f
+        private var popper: ValueAnimator? = null
+
+        fun dots(n: Int, color: Int) {
+            if (n == count && color == dot) return
+            val typed = n > count
+            count = n; dot = color
+            if (typed) {
+                popper?.cancel()
+                popper = ValueAnimator.ofFloat(0.2f, 1f).apply {
+                    duration = 220
+                    interpolator = OvershootInterpolator(3f)
+                    addUpdateListener { pop = it.animatedValue as Float; invalidateSelf() }
+                    start()
+                }
+            } else pop = 1f
+            invalidateSelf()
+        }
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         private val r = RectF()
 
@@ -425,7 +517,7 @@ internal object PinGlass {
                 val step = minOf(24 * d, (r.width() - 32 * d) / count)
                 var x = r.centerX() - step * (count - 1) / 2f
                 for (i in 0 until count) {
-                    c.drawCircle(x, r.centerY(), minOf(5.5f * d, step * 0.32f), p)
+                    c.drawCircle(x, r.centerY(), minOf(5.5f * d, step * 0.32f) * (if (i == count - 1) pop else 1f), p)
                     x += step
                 }
             }

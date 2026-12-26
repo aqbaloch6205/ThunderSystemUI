@@ -398,3 +398,7 @@ Not compiled locally, not tested on a device.
 
 ## v211 (app only, versionCode 211)
 Password screen: dots and letters centred in the glass box. Not compiled locally, not tested on a device.
+
+## v212 (app only, versionCode 212)
+Glass pattern screen (no new smali: uses the KeyguardInputView hook). Entrance, key press, typed dot and wrong-entry
+animations on PIN, password and pattern (`hook/PinMotion.kt`). Not compiled locally, not tested on a device.
