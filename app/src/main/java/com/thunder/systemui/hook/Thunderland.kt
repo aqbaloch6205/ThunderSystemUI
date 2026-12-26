@@ -2,6 +2,7 @@ package com.thunder.systemui.hook
 
 import android.annotation.SuppressLint
 import android.app.ActivityOptions
+import android.app.DownloadManager
 import android.app.KeyguardManager
 import android.app.AppOpsManager
 import android.app.Notification
@@ -21,6 +22,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.hardware.camera2.CameraManager
+import android.hardware.display.DisplayManager
 import android.location.LocationManager
 import android.media.AudioManager
 import android.media.MediaMetadata
@@ -37,6 +39,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.AlarmClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -52,6 +55,8 @@ internal class LandAct(val type: String) {
     var title = ""
     var sub = ""
     var color = 0
+    var owner = ""                     // package of the app behind it, for opening
+    var appName = ""                   // its name, shown on a notification card
     var glyph: String? = null          // a LandIcons name, when the type alone does not say which
     var expand = true                  // a new one opens into its card by itself
     var icon: Drawable? = null
@@ -82,12 +87,15 @@ internal object Thunderland {
     const val KEY_NOTIF = "thunder_land_notif"   // notification popups, default on
     const val KEY_TEST = "thunder_land_test"         // the settings page writes a new number to ask for a test activity
     private const val TAG = "Thunderland"
+    private const val HEADS_UP = "heads_up_notifications_enabled"
     val PRIORITY = listOf("call", "alert", "notif", "charge", "record", "record_screen", "privacy", "nav", "timer", "torch", "progress", "ongoing", "music", "sports", "hotspot", "test")
 
     private val main = Handler(Looper.getMainLooper())
     private var app: Context? = null
     private var running = false
     private var broken = false
+    private var failures = 0
+    private val dismissed = HashMap<String, String>()   // type -> the one the user swiped away
     private var shade = false
     private var window: LandWindow? = null
 
@@ -117,7 +125,7 @@ internal object Thunderland {
             override fun onChange(selfChange: Boolean) { safe { settings() } }
         }
         lastTest = Settings.System.getInt(context.contentResolver, KEY_TEST, 0)
-        for (k in listOf(KEY_ON, KEY_STYLE, KEY_OUT, KEY_NOTCH_W, KEY_NOTCH_H, KEY_WING, KEY_TIME, KEY_TEST))
+        for (k in listOf(KEY_ON, KEY_STYLE, KEY_OUT, KEY_NOTCH_W, KEY_NOTCH_H, KEY_WING, KEY_TIME, KEY_TEST, KEY_NOTIF))
             context.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, o)
         main.post { safe { settings() } }
     }
@@ -131,7 +139,11 @@ internal object Thunderland {
         Log.e(TAG, "disabled after an error", t)
         if (broken) return
         broken = true
-        main.post { try { stop() } catch (e: Throwable) { Log.e(TAG, "stop", e) } }
+        main.post {
+            try { stop() } catch (e: Throwable) { Log.e(TAG, "stop", e) }
+            // try again a few times: one bad notification must not switch the island off until a restart
+            if (++failures <= 5) main.postDelayed({ broken = false; safe { settings() } }, 4000L)
+        }
     }
 
     private fun int(key: String, def: Int): Int = Settings.System.getInt(app!!.contentResolver, key, def)
@@ -151,6 +163,21 @@ internal object Thunderland {
         refresh()
         val test = int(KEY_TEST, 0)
         if (test != lastTest) { lastTest = test; if (running) test() }
+        syncHeadsUp()
+    }
+
+    /** While the island shows the notifications the stock heads-up is off; it comes back with either switch off. */
+    private fun syncHeadsUp() {
+        val cr = app?.contentResolver ?: return
+        try {
+            val want = running && !broken && listener != null && int(KEY_NOTIF, 1) != 0
+            val ours = Settings.Secure.getInt(cr, "thunder_land_hun_set", 0) == 1
+            if (want && Settings.Global.getInt(cr, HEADS_UP, 1) != 0) {
+                Settings.Global.putInt(cr, HEADS_UP, 0); Settings.Secure.putInt(cr, "thunder_land_hun_set", 1)
+            } else if (!want && ours) {
+                Settings.Global.putInt(cr, HEADS_UP, 1); Settings.Secure.putInt(cr, "thunder_land_hun_set", 0)
+            }
+        } catch (t: Throwable) { Log.w(TAG, "heads-up", t) }
     }
 
     private val testDone = Runnable { safe { drop("test") } }
@@ -168,6 +195,7 @@ internal object Thunderland {
 
     private fun start() {
         running = true
+        armedAt = SystemClock.uptimeMillis()
         val a = app!!
         val f = IntentFilter(Intent.ACTION_POWER_CONNECTED).apply {
             addAction(Intent.ACTION_POWER_DISCONNECTED); addAction(Intent.ACTION_SCREEN_OFF)
@@ -175,6 +203,7 @@ internal object Thunderland {
         }
         a.registerReceiver(receiver, f, Context.RECEIVER_EXPORTED)
         a.registerComponentCallbacks(config)
+        a.getSystemService(DisplayManager::class.java).registerDisplayListener(display, main)
         startMedia()
         startNotifications()
         startEvents()
@@ -187,13 +216,16 @@ internal object Thunderland {
         main.removeCallbacksAndMessages(null)
         try { a.unregisterReceiver(receiver) } catch (_: Throwable) {}
         try { a.unregisterComponentCallbacks(config) } catch (_: Throwable) {}
+        try { a.getSystemService(DisplayManager::class.java).unregisterDisplayListener(display) } catch (_: Throwable) {}
         stopMedia()
         stopNotifications()
         stopEvents()
         LandFeed.stop()
         hotspotOn = false
         acts.clear(); focus = null; open = false; hidden = false
+        dismissed.clear()
         window?.remove(); window = null
+        syncHeadsUp()
     }
 
     /** The shade moved: put the windows back in step. */
@@ -206,8 +238,7 @@ internal object Thunderland {
     private fun blocked(): Boolean {
         val a = app!!
         // the shade and the lock screen keep the island; it sits above both
-        return !a.getSystemService(PowerManager::class.java).isInteractive ||
-            a.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        return !a.getSystemService(PowerManager::class.java).isInteractive
     }
 
     /** Shows or removes the windows to match the state. */
@@ -267,6 +298,17 @@ internal object Thunderland {
         refresh()
     }
 
+    /** Swiped away: it stays away until it ends or changes. */
+    fun dismiss(act: LandAct) {
+        if (act.ringing) return
+        hold()
+        dismissed[act.type] = act.key + act.title
+        acts.remove(act.type)
+        if (focus == act.type) { focus = null; open = false }
+        refresh()
+        if (focus != null) { hidden = true; refresh() }
+    }
+
     /** The pill comes out of the notch first, then opens. */
     private fun pop(act: LandAct) {
         hold()
@@ -275,7 +317,11 @@ internal object Thunderland {
     }
 
     fun put(act: LandAct) {
+        if (dismissed[act.type] == act.key + act.title) return
+        dismissed.remove(act.type)
         val old = acts[act.type]
+        // what was already running when SystemUI started comes back quietly, in the wings
+        val restored = old == null && !act.ringing && act.type != "test" && SystemClock.uptimeMillis() - armedAt < 2500L
         val fresh = old == null || (act.ringing && !old.ringing) || ((act.type == "alert" || act.type == "notif") && old.key != act.key)
         val newSong = !fresh && act.type == "music" && (old?.title != act.title || old?.playing != act.playing) &&
             !(open && focus == "music")   // never close the card under the finger
@@ -286,26 +332,75 @@ internal object Thunderland {
             focus = act.type
             hidden = false
             open = act.ringing
+            if (restored) hidden = true
         }
         if (old != null && old.ringing && !act.ringing) open = false
         refresh()
-        if (take) { window?.visit(); if (fresh) pop(act) else rest() }
+        if (take) { window?.visit(); if (restored) return; if (fresh) pop(act) else rest() }
     }
 
     fun drop(type: String) {
+        dismissed.remove(type)
         if (acts.remove(type) == null) return
         if (focus == type) { open = false; focus = null }
         refresh()
         rest()
     }
 
-    fun send(p: PendingIntent?) {
-        if (p == null) return
-        try {
+    fun send(p: PendingIntent?): Boolean {
+        if (p == null) return false
+        return try {
             val o = ActivityOptions.makeBasic()
-                .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS)
             p.send(o.toBundle())
-        } catch (t: Throwable) { Log.w(TAG, "send", t) }
+            true
+        } catch (t: Throwable) { Log.w(TAG, "send", t); false }
+    }
+
+    /** A tap on a card: the notification's own screen, else the app, else the matching Settings page. */
+    fun openAct(act: LandAct) {
+        unlock()
+        if (!send(act.open)) {
+            val i = fallback(act)
+            if (i != null) try { app!!.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                catch (t: Throwable) { Log.w(TAG, "open", t) }
+        }
+        if (act.type == "notif") drop("notif")
+    }
+
+    private fun unlock() {
+        if (!app!!.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
+        try {
+            val wms = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null)!!
+            wms.javaClass.methods.first { it.name == "dismissKeyguard" }.invoke(wms, null, null)
+        } catch (t: Throwable) { Log.w(TAG, "unlock", t) }
+    }
+
+    private fun fallback(act: LandAct): Intent? {
+        if (act.owner.isNotEmpty()) app!!.packageManager.getLaunchIntentForPackage(act.owner)?.let { return it }
+        val id = if (act.type == "alert") act.key.substringBefore(':') else act.type
+        val action = when (id) {
+            "wifi" -> Settings.ACTION_WIFI_SETTINGS
+            "bt", "btpower", "headset" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "hotspot", "client" -> "android.settings.TETHER_SETTINGS"
+            "plane" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+            "ringer" -> Settings.ACTION_SOUND_SETTINGS
+            "dnd" -> "android.settings.ZEN_MODE_SETTINGS"
+            "saver" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "saverdata" -> "android.settings.DATA_SAVER_SETTINGS"
+            "charge", "low", "full" -> Intent.ACTION_POWER_USAGE_SUMMARY
+            "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            "nfc" -> Settings.ACTION_NFC_SETTINGS
+            "vpn" -> Settings.ACTION_VPN_SETTINGS
+            "rotate" -> Settings.ACTION_DISPLAY_SETTINGS
+            "alarm", "timer" -> AlarmClock.ACTION_SHOW_ALARMS
+            "progress", "done" -> DownloadManager.ACTION_VIEW_DOWNLOADS
+            "record", "record_screen", "privacy" -> Settings.ACTION_PRIVACY_SETTINGS
+            "music", "now" -> return Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC)
+            "call" -> Intent.ACTION_DIAL
+            else -> Settings.ACTION_SETTINGS
+        }
+        return Intent(action)
     }
 
     // ---- battery, screen, rotation ----
@@ -342,8 +437,25 @@ internal object Thunderland {
         }
     }
 
+    private val relayout = Runnable {
+        safe { if (window?.stale() == true) { window?.remove(); window = null; refresh() } }
+    }
+
+    /** After a turn of the screen (also 90 to 270, which is no configuration change) the windows are built again. */
+    private fun relayoutSoon() {
+        main.removeCallbacks(relayout)
+        main.post(relayout); main.postDelayed(relayoutAgain, 350L)
+    }
+    private val relayoutAgain = Runnable { relayout.run() }
+
+    private val display = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) { if (displayId == 0) relayoutSoon() }
+    }
+
     private val config = object : ComponentCallbacks {
-        override fun onConfigurationChanged(newConfig: Configuration) { main.post { safe { window?.remove(); window = null; refresh() } } }
+        override fun onConfigurationChanged(newConfig: Configuration) { relayoutSoon() }
         @Deprecated("Deprecated in Java")
         override fun onLowMemory() {}
     }
@@ -514,6 +626,7 @@ internal object Thunderland {
             val label = try { pm.getApplicationLabel(pm.getApplicationInfo(who, 0)).toString() } catch (_: Throwable) { who }
             val camera = last.value == AppOpsManager.OPSTR_CAMERA
             put(LandAct("privacy").apply {
+                owner = who
                 key = "privacy"; title = if (camera) "Camera in use" else "Microphone in use"; sub = label
                 glyph = if (camera) "camera" else "mic"; color = if (camera) 0xFF30D158.toInt() else 0xFFFF9F1C.toInt()
                 expand = false; side = { label.take(9) }
@@ -524,7 +637,6 @@ internal object Thunderland {
     private fun startEvents() {
         try {
             val a = app!!
-            armedAt = SystemClock.uptimeMillis()
             val f = IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION).apply {
                 addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED); addAction("android.net.wifi.WIFI_AP_STATE_CHANGED")
                 addAction(BluetoothDevice.ACTION_ACL_CONNECTED); addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
@@ -610,7 +722,9 @@ internal object Thunderland {
         // players report "stopped" for a moment between two songs: wait before believing it
         if (c == null || state == null || (!playing && !paused)) { if ("music" in acts) main.postDelayed(musicGone, 1500L); return }
         // a paused player that was never shown stays hidden
-        if (paused && "music" !in acts) return
+        val justStarted = SystemClock.uptimeMillis() - armedAt < 2500L &&
+            SystemClock.elapsedRealtime() - state.lastPositionUpdateTime < 10 * 60 * 1000L
+        if (paused && "music" !in acts && !justStarted) return
         val meta = c.metadata
         val length = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
         fun position(): Long = (state.position +
@@ -623,6 +737,7 @@ internal object Thunderland {
             art = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             this.playing = playing
             open = c.sessionActivity
+            owner = c.packageName
             if (length > 0) progress = { position().toFloat() / length }
             buttons = listOf(
                 LandButton("Previous", 0, "prev") { c.transportControls.skipToPrevious() },
@@ -687,7 +802,10 @@ internal object Thunderland {
         val name = x.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val body = x.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         if (!loud || int(KEY_NOTIF, 1) == 0) return
-        if (n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE or Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        // a ringing alarm is ongoing but must still be seen
+        if (n.category != Notification.CATEGORY_ALARM &&
+            n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE) != 0) return
         if (n.category == Notification.CATEGORY_TRANSPORT || sbn.packageName == app!!.packageName) return
         if (name.isEmpty() && body.isEmpty()) return
         val seen = "$name|$body"
@@ -702,9 +820,10 @@ internal object Thunderland {
             key = sbn.key
             // no names or text on the lock screen
             title = if (locked) from else name.ifEmpty { from }
-            sub = if (locked) "New notification" else body
+            sub = if (locked) "New notification" else x.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.replace('\n', ' ') ?: body
             color = tint(n.color)
-            open = n.contentIntent
+            owner = sbn.packageName; appName = from
+            open = n.contentIntent ?: n.fullScreenIntent
             icon = try {
                 (if (locked) null else n.getLargeIcon()?.loadDrawable(app!!)) ?: pm.getApplicationIcon(sbn.packageName)
             } catch (_: Throwable) { null }
@@ -713,7 +832,7 @@ internal object Thunderland {
                 LandButton(a.title?.toString().orEmpty().take(18), 0, null) { send(a.actionIntent); drop("notif") }
             }
         })
-        main.postDelayed(notifDone, wait + 3000L)
+        main.postDelayed(notifDone, wait + 4000L)
     }
 
     /** The app's own colour, brightened until it reads on black. */
@@ -769,7 +888,7 @@ internal object Thunderland {
             LandButton(label, 0, LandIcons.forAction(label)) { send(a.actionIntent) }
         }.orEmpty()
         put(LandAct(type).apply {
-            key = sbn.key
+            key = sbn.key; owner = sbn.packageName
             title = name.ifEmpty { if (type == "call") "Call" else if (type == "nav") "Navigation" else if (type == "progress") "Download" else "Timer" }
             sub = text
             open = n.contentIntent ?: n.fullScreenIntent

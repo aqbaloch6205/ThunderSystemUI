@@ -3,12 +3,15 @@ package com.thunder.systemui.hook
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.*
+import android.hardware.display.DisplayManager
 import android.os.SystemClock
 import android.text.TextPaint
 import android.text.TextUtils
+import android.view.Display
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import kotlin.math.abs
@@ -46,22 +49,62 @@ internal class LandWindow(private val ctx: Context) {
     private val wm = ctx.getSystemService(WindowManager::class.java)
     private val d = ctx.resources.displayMetrics.density
     private val screen = wm.maximumWindowMetrics.bounds
-    private val cutout = wm.maximumWindowMetrics.windowInsets.displayCutout?.boundingRectTop
+    private fun rotation() = ctx.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).rotation
+    private val rot = rotation()
+    private val land = screen.width() > screen.height()
+    private val onLeft = rot != Surface.ROTATION_270      // landscape: the side the notch is on
+    private val cutout = wm.maximumWindowMetrics.windowInsets.displayCutout?.let {
+        if (!land) it.boundingRectTop else if (onLeft) it.boundingRectLeft else it.boundingRectRight
+    }
+    private val noCut = cutout == null || cutout.isEmpty
 
-    // notch geometry in dp, from the real cutout
-    val cx = (if (cutout == null || cutout.isEmpty) screen.width() / 2f else cutout.exactCenterX()) / d
+    private val screenW = screen.width() / d
+    private val screenH = screen.height() / d
+
+    // notch geometry in dp, from the real cutout. [cx] is its centre along the edge it sits on.
+    val cx = (if (noCut) (if (land) screen.height() else screen.width()) / 2f
+        else if (land) cutout!!.exactCenterY() else cutout!!.exactCenterX()) / d
     // the size picked on the Thunderland page wins over what the ROM declares
     private val notchH = if (Thunderland.notchHt > 0) Thunderland.notchHt.toFloat()
-        else if (cutout == null || cutout.isEmpty) 32f else (cutout.bottom / d).coerceIn(20f, 56f)
+        else if (noCut) 32f else ((if (!land) cutout!!.bottom else cutout!!.width()) / d).coerceIn(20f, 56f)
     private val notchHalf = if (Thunderland.notchW > 0) Thunderland.notchW / 2f
-        else if (cutout == null || cutout.isEmpty) 28f else (cutout.width() / d / 2f).coerceIn(16f, 70f)
+        else if (noCut) 28f else ((if (!land) cutout!!.width() else cutout!!.height()) / d / 2f).coerceIn(16f, 70f)
     private val wingIn = notchHalf + 10f
     private val wingLen = Thunderland.wingLen.toFloat()
     private var drawH = 0
-    private val screenW = screen.width() / d
 
-    private val a = Blob(cx, 4f, 22f, 20f, 10f)
-    private val b = Blob(cx, 4f, 20f, 20f, 10f)
+    /** A distance from the notch's edge, as a screen x in landscape. */
+    private fun edge(v: Float) = if (onLeft) v else screenW - v
+
+    private fun home(size: Float = 22f): FloatArray = if (land) floatArrayOf(edge(12f), cx - 10f, size, 20f, 10f)
+        else floatArrayOf(cx, 4f, size, 20f, 10f)
+
+    /** Draws the notch and the wings, written for the top edge, on the side the notch really is. */
+    private fun framed(c: Canvas, draw: () -> Unit) {
+        c.save()
+        if (land) {
+            if (onLeft) { c.translate(0f, cx); c.rotate(-90f) } else { c.translate(screenW, cx); c.rotate(90f) }
+            c.translate(-cx, 0f)
+        }
+        draw()
+        c.restore()
+    }
+
+    /** Inside [framed]: turns icons and words back so they read upright. */
+    private fun upright(c: Canvas, x: Float, y: Float, draw: () -> Unit) {
+        c.save()
+        if (land) c.rotate(if (onLeft) 90f else -90f, x, y)
+        draw()
+        c.restore()
+    }
+
+    fun stale(): Boolean {
+        val now = wm.maximumWindowMetrics.bounds
+        return rotation() != rot || now.width() != screen.width() || now.height() != screen.height()
+    }
+
+    private val a = home().let { Blob(it[0], it[1], it[2], it[3], it[4]) }
+    private val b = home(20f).let { Blob(it[0], it[1], it[2], it[3], it[4]) }
     private var wing = 0f
     private var wingV = 0f
     private var last = 0L
@@ -87,6 +130,19 @@ internal class LandWindow(private val ctx: Context) {
         override fun onTouchEvent(e: MotionEvent): Boolean { Thunderland.safe { touched(e) }; return true }
     }
     private val touchLp = params(1, 1, true)
+    private val dot = object : View(ctx) {
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_UP) Thunderland.safe {
+                val other = second ?: return@safe
+                Thunderland.hold()
+                Thunderland.focus = other; Thunderland.hidden = false; Thunderland.open = true
+                Thunderland.refresh(); Thunderland.rest()
+            }
+            return true
+        }
+    }
+    private val dotLp = params(1, 1, true).apply { flags = flags and WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH.inv() }
 
     private fun params(w: Int, h: Int, touchable: Boolean) = WindowManager.LayoutParams(w, h, 2020,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -119,7 +175,7 @@ internal class LandWindow(private val ctx: Context) {
     private fun fit() {
         if (!added) return
         val s = Thunderland
-        val full = s.naag && !naag.gone || s.naagOut
+        val full = land || s.naag && !naag.gone || s.naagOut
         val to = target()
         val need = if (full) screen.height() else ((max(to[1] + to[3], a.y + a.h) + 40f) * d).toInt().coerceAtLeast(((notchH + 90f) * d).toInt())
         // grow at once, shrink only when clearly smaller, so the windows are not resized every frame
@@ -137,10 +193,11 @@ internal class LandWindow(private val ctx: Context) {
             1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 22f, -2550f))
         goo.setRenderEffect(RenderEffect.createColorFilterEffect(alphaCut,
             RenderEffect.createBlurEffect(7f * d, 7f * d, Shader.TileMode.DECAL)))
-        drawH = ((notchH + 90f) * d).toInt()
+        drawH = if (land) screen.height() else ((notchH + 90f) * d).toInt()
         wm.addView(goo, params(screen.width(), drawH, false))
         wm.addView(top, params(screen.width(), drawH, false))
         wm.addView(touch, touchLp)
+        wm.addView(dot, dotLp)
         added = true
         if (Thunderland.naagOut) naag.emerge()
     }
@@ -148,7 +205,7 @@ internal class LandWindow(private val ctx: Context) {
     fun remove() {
         if (!added) return
         added = false
-        for (v in listOf(goo, top, touch)) try { wm.removeViewImmediate(v) } catch (_: Throwable) {}
+        for (v in listOf(goo, top, touch, dot)) try { wm.removeViewImmediate(v) } catch (_: Throwable) {}
     }
 
     // ---- leaving ----
@@ -166,7 +223,7 @@ internal class LandWindow(private val ctx: Context) {
         changed()
     }
 
-    fun naagBusy() = Thunderland.naag && !naag.gone
+    fun naagBusy() = Thunderland.naag && !land && !naag.gone
     fun visit() { if (Thunderland.naag) naag.visit(1f, null) }
     fun tuck(done: () -> Unit) = naag.visit(.8f, done)
 
@@ -184,6 +241,7 @@ internal class LandWindow(private val ctx: Context) {
     private fun cardH(act: LandAct): Float = when {
         act.type == "music" -> 188f
         act.type == "charge" -> 112f
+        act.type == "notif" -> if (act.buttons.isEmpty()) 104f else 164f
         act.type == "progress" && act.buttons.isEmpty() -> 100f
         act.ringing -> 88f
         act.buttons.isEmpty() -> 88f
@@ -193,27 +251,49 @@ internal class LandWindow(private val ctx: Context) {
     private fun target(): FloatArray {
         val s = Thunderland
         val act = s.current
-        if (act == null || s.hidden) return floatArrayOf(cx, 4f, 22f, 20f, 10f)
-        if (s.open) return floatArrayOf(screenW / 2f, notchH + 12f, min(348f, screenW - 12f), cardH(act), 34f)
+        if (act == null || s.hidden) return home()
+        if (s.open) return floatArrayOf(screenW / 2f, if (land) 12f else notchH + 12f, min(348f, screenW - 12f), cardH(act), 34f)
+        if (land) {
+            val h = min(170f, screenH - 140f)
+            return floatArrayOf(edge(notchH + 31f), cx - h / 2 - (if (second != null) 24f else 0f), 36f, h, 18f)
+        }
         return floatArrayOf(if (second != null) cx - 24f else cx, notchH + 13f, min(196f, screenW - 80f), 36f, 18f)
+    }
+
+    /** Where the bubble of the second activity sits: beside the pill, or small under the notch while in the wings. */
+    private fun bubble(to: FloatArray): FloatArray = when {
+        second == null -> home(20f)
+        Thunderland.hidden -> if (land) floatArrayOf(edge(notchH + 18f), cx - 11f, 22f, 22f, 11f)
+            else floatArrayOf(cx, notchH + 6f, 22f, 22f, 11f)
+        land -> floatArrayOf(to[0], to[1] + to[3] + 10f, 36f, 36f, 18f)
+        else -> floatArrayOf(to[0] + to[2] / 2 + 28f, notchH + 13f, 36f, 36f, 18f)
+    }
+
+    private fun place(v: View, lp: WindowManager.LayoutParams, r: RectF) {
+        lp.x = (r.left * d).toInt(); lp.y = (r.top * d).toInt()
+        lp.width = max(1, (r.width() * d).toInt()); lp.height = max(1, (r.height() * d).toInt())
+        // nothing to touch = the window takes no touch at all
+        lp.flags = if (r.isEmpty) lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            else lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        wm.updateViewLayout(v, lp)
     }
 
     private fun placeTouch() {
         if (!added) return
         val s = Thunderland
-        second = if (!s.open && !s.hidden) s.PRIORITY.firstOrNull { it != s.focus && it in s.acts } else null
+        second = if (!s.open && s.current != null) s.PRIORITY.firstOrNull { it != s.focus && it in s.acts } else null
         val to = target()
+        val span = wingIn + wingLen
         val r = when {
-            s.current == null -> RectF(0f, 0f, 0f, 0f)
-            s.hidden -> RectF(cx - wingIn - wingLen, 0f, cx + wingIn + wingLen, 30f)
-            else -> RectF(to[0] - to[2] / 2, to[1], to[0] + to[2] / 2 + if (second != null) 46f else 0f, to[1] + to[3])
+            s.current == null -> RectF()
+            s.hidden && land -> RectF(if (onLeft) 0f else screenW - 30f, cx - span, if (onLeft) 30f else screenW, cx + span)
+            s.hidden -> RectF(cx - span, 0f, cx + span, 30f)
+            else -> RectF(to[0] - to[2] / 2, to[1], to[0] + to[2] / 2 + (if (second != null && !land) 46f else 0f),
+                to[1] + to[3] + (if (second != null && land) 46f else 0f))
         }
-        touchLp.x = (r.left * d).toInt(); touchLp.y = (r.top * d).toInt()
-        touchLp.width = max(1, (r.width() * d).toInt()); touchLp.height = max(1, (r.height() * d).toInt())
-        // nothing to touch = the window takes no touch at all
-        touchLp.flags = if (r.isEmpty) touchLp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            else touchLp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        wm.updateViewLayout(touch, touchLp)
+        place(touch, touchLp, r)
+        val o = bubble(to)
+        place(dot, dotLp, if (s.hidden && second != null) RectF(o[0] - 14f, o[1] - 3f, o[0] + 14f, o[1] + 25f) else RectF())
     }
 
     // ---- gestures ----
@@ -245,7 +325,7 @@ internal class LandWindow(private val ctx: Context) {
             }
             MotionEvent.ACTION_MOVE -> {
                 if (hypot(dx, dy) > 8f) touch.removeCallbacks(longPress)
-                if (!s.hidden) {
+                if (!s.hidden && (!land || s.open)) {
                     dragY = if (s.open) min(0f, dy * .4f) else (dy * .5f).coerceIn(0f, 40f)
                     dragX = if (s.open) 0f else dx * .5f
                     top.invalidate()
@@ -261,8 +341,12 @@ internal class LandWindow(private val ctx: Context) {
         }
     }
 
-    private fun released(x: Float, y: Float, dx: Float, dy: Float) {
+    private fun released(x: Float, y: Float, sx: Float, sy: Float) {
         val s = Thunderland
+        // the pill and wings are turned in landscape: "down" is away from the notch's edge
+        val turned = land && !s.open
+        val dx = if (turned) sy else sx
+        val dy = if (turned) (if (onLeft) sx else -sx) else sy
         val act = s.current ?: return
         val tap = hypot(dx, dy) < 10f
         val side = abs(dx) > 40f && abs(dx) > abs(dy)
@@ -271,10 +355,11 @@ internal class LandWindow(private val ctx: Context) {
             s.focus = keys[(keys.indexOf(s.focus) + (if (dx < 0) 1 else keys.size - 1)) % keys.size]
         }
         if (s.hidden) {
+            if (dy < -14f && !act.ringing) { s.dismiss(act); return }
             if (dy > 20f) s.hidden = false
             else if (tap) { s.hidden = false; s.open = true }
             else if (side) next()
-        } else if (!s.open && second != null && x > a.x + a.w / 2 + 4f && tap) {
+        } else if (!s.open && second != null && tap && (if (land) y > a.y + a.h + 4f else x > a.x + a.w / 2 + 4f)) {
             s.focus = second
         } else {
             if (tap && s.open) {
@@ -283,9 +368,11 @@ internal class LandWindow(private val ctx: Context) {
                     touch.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                     hit.second.run(); s.rest(); return
                 }
-                s.send(act.open); s.open = false
+                s.open = false; s.openAct(act)
             } else if (act.ringing) {
                 return
+            } else if (s.open && act.type == "notif" && dy < -20f) {
+                s.dismiss(act); return
             } else if (side) {
                 if (s.open) next() else s.hidden = true
             } else if (dy < -20f) {
@@ -317,7 +404,7 @@ internal class LandWindow(private val ctx: Context) {
     private fun drawShapes(c: Canvas) {
         c.scale(d, d)
         if (Thunderland.current == null && leaveDone == null) return
-        c.drawPath(notchPath(), black)
+        framed(c) { c.drawPath(notchPath(), black) }
         if (a.h > 21f || a.w > 24f) c.drawRoundRect(a.rect(box), min(a.r, a.h / 2), min(a.r, a.h / 2), black)
         if (b.w > 21f) c.drawRoundRect(b.rect(box), b.r, b.r, black)
     }
@@ -415,10 +502,16 @@ internal class LandWindow(private val ctx: Context) {
         }
         fade = ((wing - .7f) * 3.3f).coerceIn(0f, 1f)
         if (fade <= 0f) return
-        mark(c, act, cx - wingIn - wingLen + 8f, 5f, 18f, (255 * fade).toInt())
-        ring(c, act, cx - wingIn - wingLen + 17f, 14f, 11.5f)
-        if (act.type == "music") bars(c, act, cx + wingIn + wingLen - 10f, 14f, .9f)
-        else write(c, act.side(), cx + wingIn + wingLen - 8f, 18f, 12f, Color.WHITE, wingLen - 14f, Paint.Align.RIGHT, true)
+        val ix = cx - wingIn - wingLen + 17f
+        upright(c, ix, 14f) {
+            mark(c, act, ix - 9f, 5f, 18f, (255 * fade).toInt())
+            ring(c, act, ix, 14f, 11.5f)
+        }
+        val tx = cx + wingIn + wingLen - 19f
+        upright(c, tx, 14f) {
+            if (act.type == "music") bars(c, act, tx + 9f, 14f, .9f)
+            else write(c, act.side(), tx, 18f, 12f, Color.WHITE, if (land) 24f else wingLen - 14f, Paint.Align.CENTER, true)
+        }
     }
 
     private fun drawCapsule(c: Canvas, act: LandAct) {
@@ -426,10 +519,45 @@ internal class LandWindow(private val ctx: Context) {
         val l = box.left
         val top = box.top
         val r = box.right
+        val bottom = box.bottom
+        if (land) {
+            mark(c, act, a.x - 11f, top + 9f, 22f, (255 * fade).toInt())
+            ring(c, act, a.x, top + 20f, 14f)
+            if (act.type == "music") bars(c, act, a.x + 9f, bottom - 18f, 1f)
+            else write(c, act.side(), a.x, bottom - 12f, 11f, act.color, 34f, Paint.Align.CENTER, true)
+            return
+        }
         mark(c, act, l + 9f, top + 7f, 22f, (255 * fade).toInt())
         ring(c, act, l + 20f, top + 18f, 14f)
         if (act.type == "music") bars(c, act, r - 13f, top + 18f, 1f)
         else write(c, act.side(), r - 14f, top + 23f, 13f, act.color, a.w - 60f, Paint.Align.RIGHT, true)
+    }
+
+    /** [s] on up to two lines of width [w]. */
+    private fun twoLines(c: Canvas, s: String, x: Float, y: Float, size: Float, color: Int, w: Float) {
+        text.textSize = size; text.typeface = Typeface.DEFAULT
+        var n = text.breakText(s, true, w, null)
+        if (n < s.length) s.lastIndexOf(' ', n).let { if (it > n / 2) n = it }
+        write(c, s.substring(0, n), x, y, size, color, w)
+        if (n < s.length) write(c, s.substring(n).trim(), x, y + size + 4f, size, color, w)
+    }
+
+    /** A notification: app icon, app name, title, two lines of text and its buttons. */
+    private fun drawNotice(c: Canvas, act: LandAct, l: Float, y: Float, w: Float) {
+        mark(c, act, l + 18f, y + 24f, 46f, (255 * fade).toInt())
+        val x = l + 78f
+        val room = w - 96f
+        write(c, act.appName, x, y + 25f, 11f, act.color, room, bold = true)
+        write(c, act.title, x, y + 45f, 15f, Color.WHITE, room, bold = true)
+        twoLines(c, act.sub, x, y + 64f, 12.5f, 0xB3FFFFFF.toInt(), room)
+        val n = act.buttons.size
+        if (n > 0) {
+            val bw = (w - 36f - (n - 1) * 10f) / n
+            act.buttons.forEachIndexed { i, btn ->
+                val bl = l + 18f + i * (bw + 10f)
+                button(c, btn, RectF(bl, y + 108f, bl + bw, y + 150f))
+            }
+        }
     }
 
     private fun button(c: Canvas, btn: LandButton, r: RectF) {
@@ -451,6 +579,7 @@ internal class LandWindow(private val ctx: Context) {
         c.clipRect(a.rect(box))
         buttonAt.clear()
         val gray = 0x99FFFFFF.toInt()
+        if (act.type == "notif") { drawNotice(c, act, l, y, w); c.restore(); return }
         mark(c, act, l + 18f, y + 18f, 52f, (255 * fade).toInt())
         val reserve = if (act.ringing) 140f else if (act.type == "music") 50f else 70f
         write(c, act.title, l + 82f, y + 40f, 16f, Color.WHITE, w - 82f - reserve, bold = true)
@@ -512,7 +641,7 @@ internal class LandWindow(private val ctx: Context) {
         val act = live ?: if (leaving) ghost else null
         val to = target()
         to[3] += dragY; to[2] -= abs(dragY) * .5f; to[0] += dragX
-        val bTo = if (second != null) floatArrayOf(to[0] + to[2] / 2 + 28f, notchH + 13f, 36f, 36f, 18f) else floatArrayOf(cx, 4f, 20f, 20f, 10f)
+        val bTo = bubble(to)
         // opening overshoots a little, closing settles without a bounce
         val closing = to[2] < a.w - 1f
         repeat(4) { a.step(to, dt / 4, if (closing) 320f else 260f, if (closing) 34f else 25f); b.step(bTo, dt / 4, 190f, 22f) }
@@ -525,7 +654,7 @@ internal class LandWindow(private val ctx: Context) {
         val key = "${s.focus}${s.open}${s.hidden}${act?.ringing}"
         if (!leaving && key != shownKey) { shownKey = key; fade = 0f; shownAt = t }
         if (act != null) {
-            drawWings(c, act)
+            framed(c) { drawWings(c, act) }
             fade = if (leaving) (1f - (now - leftAt) / 160f).coerceIn(0f, 1f)
                 else ((t - shownAt - .08f) * 7f).coerceIn(0f, 1f)
             // the content grows with the shape and never spills out of it
@@ -539,9 +668,12 @@ internal class LandWindow(private val ctx: Context) {
                 c.restore()
             }
             val other = second?.let { s.acts[it] }
-            if (other != null && b.w > 30f) mark(c, other, b.x - 11f, b.y + 7f, 22f, 255)
+            if (other != null) {
+                if (s.hidden) { if (b.w > 21f) mark(c, other, b.x - 7f, b.y + 4f, 14f, 255) }
+                else if (b.w > 30f) mark(c, other, b.x - 11f, b.y + 7f, 22f, 255)
+            }
             // the thunder line on the notch: it keeps running in the Naag style, in Cloud only while no card is open
-            if (s.naag || !s.open) {
+            if (s.naag || !s.open) framed(c) {
                 val path = notchPath()
                 line.color = act.color; line.strokeWidth = 2f; line.alpha = 70
                 c.drawPath(path, line)
@@ -554,7 +686,7 @@ internal class LandWindow(private val ctx: Context) {
                 c.drawPath(dash, line)
             }
         }
-        if (s.naag) {
+        if (s.naag && !land) {   // the Naag lives on the upright screen only
             naag.frame(c, dt, act?.color ?: 0xFF8FA8FF.toInt(), s.ringing && s.focus == "call")
             if (naag.gone && act == null && !s.naagOut) top.post { s.safe { s.refresh() } }
         }
@@ -562,8 +694,8 @@ internal class LandWindow(private val ctx: Context) {
             val done = leaveDone
             top.post { s.safe { done?.invoke() } }
         }
-        val moving = leaving || a.speed > 1f || b.speed > 1f || abs(wingV) > .02f || fade < 1f || (s.naag && !naag.gone) || s.open
-        val tall = s.naag && !naag.gone || s.naagOut
+        val moving = leaving || a.speed > 1f || b.speed > 1f || abs(wingV) > .02f || fade < 1f || (s.naag && !land && !naag.gone) || s.open
+        val tall = land || s.naag && !naag.gone || s.naagOut
         if (tall != (drawH == screen.height())) top.post { s.safe { fit() } }
         if (moving) top.postInvalidateOnAnimation() else top.postInvalidateDelayed(33)
     }
