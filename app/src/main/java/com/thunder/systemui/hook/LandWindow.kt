@@ -246,15 +246,17 @@ internal class LandWindow(private val ctx: Context) {
         act.type == "notif" -> if (act.buttons.isEmpty()) 104f else 164f
         act.type == "progress" && act.buttons.isEmpty() -> 100f
         act.ringing -> 88f
-        act.type == "idle" && act.apps.isNotEmpty() -> 208f
         act.buttons.isEmpty() -> 88f
         else -> 152f
     }
 
+    private fun stripH(act: LandAct): Float =
+        if (!act.ringing && Thunderland.userOpen && Thunderland.recent.isNotEmpty()) STRIP else 0f
+
     /** The other live activities, listed under the open card: as many as fit, three at most. */
     private fun others(act: LandAct): List<LandAct> {
         if (act.ringing || !Thunderland.userOpen) return emptyList()
-        val room = ((screenH - (if (land) 12f else notchH + 12f) - cardH(act) - 16f) / ROW).toInt().coerceIn(0, 3)
+        val room = ((screenH - (if (land) 12f else notchH + 12f) - cardH(act) - stripH(act) - 16f) / ROW).toInt().coerceIn(0, 3)
         return Thunderland.PRIORITY.filter { it != act.type }.mapNotNull { Thunderland.acts[it] }.take(room)
     }
 
@@ -262,7 +264,7 @@ internal class LandWindow(private val ctx: Context) {
         val s = Thunderland
         val act = s.current
         if (act == null || s.hidden) return home()
-        if (s.open) return floatArrayOf(screenW / 2f, if (land) 12f else notchH + 12f, min(348f, screenW - 12f), cardH(act) + others(act).size * ROW, 34f)
+        if (s.open) return floatArrayOf(screenW / 2f, if (land) 12f else notchH + 12f, min(400f, screenW - 10f), cardH(act) + others(act).size * ROW + stripH(act), 34f)
         if (land) {
             val h = min(170f, screenH - 140f)
             return floatArrayOf(edge(notchH + 31f), cx - h / 2 - (if (second != null) 24f else 0f), 36f, h, 18f)
@@ -311,6 +313,12 @@ internal class LandWindow(private val ctx: Context) {
     private var downX = 0f
     private var downY = 0f
     private var longDone = false
+    private val stripBox = RectF()
+    private var scroll = 0f
+    private var scrollMax = 0f
+    private var scrollFrom = 0f
+    private var onStrip = false
+    private var slid = false
     private val longPress = Runnable {
         Thunderland.safe {
             longDone = true
@@ -331,10 +339,16 @@ internal class LandWindow(private val ctx: Context) {
             MotionEvent.ACTION_DOWN -> {
                 s.hold()
                 downX = x; downY = y; longDone = false
+                onStrip = s.open && stripBox.contains(x, y); slid = false; scrollFrom = scroll
                 if (!s.open && !s.hidden) touch.postDelayed(longPress, 450)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (hypot(dx, dy) > 8f) touch.removeCallbacks(longPress)
+                if (onStrip) {
+                    if (abs(dx) > 8f) slid = true
+                    if (slid) { scroll = (scrollFrom - dx).coerceIn(0f, scrollMax); top.invalidate() }
+                    return
+                }
                 if (!s.hidden && (!land || s.open)) {
                     dragY = if (s.open) min(0f, dy * .4f) else (dy * .5f).coerceIn(0f, 40f)
                     dragX = if (s.open) 0f else dx * .5f
@@ -346,6 +360,8 @@ internal class LandWindow(private val ctx: Context) {
                 touch.removeCallbacks(longPress)
                 dragX = 0f; dragY = 0f
                 if (longDone) return
+                // a slide of the apps is neither a tap nor a swipe of the card
+                if (slid) { s.rest(); return }
                 released(x, y, dx, dy)
             }
         }
@@ -378,6 +394,7 @@ internal class LandWindow(private val ctx: Context) {
                     touch.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                     hit.second.run(); s.rest(); return
                 }
+                if (onStrip) { s.rest(); return }
                 s.open = false; s.openAct(act)
             } else if (act.ringing) {
                 return
@@ -582,6 +599,7 @@ internal class LandWindow(private val ctx: Context) {
 
     private fun drawCard(c: Canvas, act: LandAct) {
         buttonAt.clear()
+        stripBox.setEmpty()
         c.save()
         c.clipRect(a.rect(box))
         drawMain(c, act)
@@ -598,6 +616,28 @@ internal class LandWindow(private val ctx: Context) {
             write(c, other.side(), row.right - 14f, top + 29f, 13f, other.color, 64f, Paint.Align.RIGHT, true)
             // a tap on a row brings that activity up as the main card
             buttonAt.add(row to LandButton(other.title, 0, null) { Thunderland.focus = other.type; Thunderland.refresh() })
+        }
+        if (stripH(act) > 0f) drawStrip(c, l, a.y + cardH(act) + others(act).size * ROW, w)
+        c.restore()
+    }
+
+    /** Recent apps in one line that slides left and right. */
+    private fun drawStrip(c: Canvas, l: Float, top: Float, w: Float) {
+        val apps = Thunderland.recent
+        stripBox.set(l + 14f, top, l + w - 14f, top + STRIP - 8f)
+        scrollMax = max(0f, apps.size * TILE - stripBox.width())
+        scroll = scroll.coerceIn(0f, scrollMax)
+        c.save()
+        c.clipRect(stripBox)
+        apps.forEachIndexed { i, (icon, run) ->
+            val x = stripBox.left + i * TILE - scroll + (TILE - 42f) / 2f
+            if (x > stripBox.right || x + 42f < stripBox.left) return@forEachIndexed
+            c.save()
+            c.translate(x, top + 4f); c.scale(42f / 96f, 42f / 96f)
+            icon.setBounds(0, 0, 96, 96); icon.alpha = (255 * fade).toInt(); icon.draw(c)
+            c.restore()
+            val hit = RectF(x - 6f, top, x + 48f, top + 50f)
+            if (hit.intersect(stripBox)) buttonAt.add(hit to LandButton("", 0, null, run))
         }
         c.restore()
     }
@@ -652,16 +692,6 @@ internal class LandWindow(private val ctx: Context) {
                         val bl = l + 18f + i * (bw + 10f)
                         button(c, btn, RectF(bl, y + 86f, bl + bw, y + 134f))
                     }
-                }
-                val step = (w - 36f) / 5f
-                act.apps.forEachIndexed { i, (icon, run) ->
-                    val x = l + 18f + i * step + (step - 40f) / 2f
-                    val iy = y + 150f
-                    c.save()
-                    c.translate(x, iy); c.scale(40f / 96f, 40f / 96f)
-                    icon.setBounds(0, 0, 96, 96); icon.alpha = (255 * fade).toInt(); icon.draw(c)
-                    c.restore()
-                    buttonAt.add(RectF(x - 6f, iy - 4f, x + 46f, iy + 48f) to LandButton("", 0, null, run))
                 }
             }
         }
@@ -746,5 +776,5 @@ internal class LandWindow(private val ctx: Context) {
 
     private var shownAt = 0f
 
-    private companion object { const val ROW = 56f }
+    private companion object { const val ROW = 56f; const val STRIP = 60f; const val TILE = 56f }
 }

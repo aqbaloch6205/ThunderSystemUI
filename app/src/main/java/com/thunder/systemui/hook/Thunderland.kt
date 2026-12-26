@@ -64,7 +64,6 @@ internal class LandAct(val type: String) {
     var ringing = false
     var playing = false
     var buttons: List<LandButton> = emptyList()
-    var apps: List<Pair<Drawable, () -> Unit>> = emptyList()   // recent apps, on the resting card
     var open: PendingIntent? = null
     var side: () -> String = { "" }    // short live text: right wing and capsule
     var progress: () -> Float = { -1f } // 0..1, -1 = no bar
@@ -112,11 +111,14 @@ internal object Thunderland {
         private set
     var notchHt = 0
         private set
-    var wingLen = 52
+    var wingLen = 50
         private set
     private var wait = 3000L
     private var lastTest = 0
     private var always = false
+    var recent: List<Pair<Drawable, () -> Unit>> = emptyList()   // recent apps, under an opened card
+        private set
+    private var recentAt = 0L
 
     val current: LandAct? get() = focus?.let { acts[it] }
     val ringing: Boolean get() = acts["call"]?.ringing == true
@@ -162,9 +164,9 @@ internal object Thunderland {
         naagOut = naag && int(KEY_OUT, 0) != 0
         always = int(KEY_ALWAYS, 0) != 0
         wait = longArrayOf(2000L, 3000L, 5000L)[int(KEY_TIME, 1).coerceIn(0, 2)]
-        val w = int(KEY_NOTCH_W, 0)
-        val h = int(KEY_NOTCH_H, 0)
-        val wing = int(KEY_WING, 52).coerceIn(40, 70)
+        val w = int(KEY_NOTCH_W, 45)
+        val h = int(KEY_NOTCH_H, 31)
+        val wing = int(KEY_WING, 50).coerceIn(40, 70)
         // the windows measure the notch once: build them again when the size changes
         if (w != notchW || h != notchHt || wing != wingLen) { notchW = w; notchHt = h; wingLen = wing; window?.remove(); window = null }
         if (on && !running) start() else if (!on && running) stop()
@@ -263,6 +265,7 @@ internal object Thunderland {
             window?.leave { safe { if (current == null) { window?.remove(); window = null } } }
             return
         }
+        if (open && userOpen) loadRecent()
         val w = window ?: LandWindow(app!!).also { window = it; it.add() }
         w.changed()
     }
@@ -483,7 +486,6 @@ internal object Thunderland {
         // who they are from, busiest first; no app names on the lock screen
         val from = if (locked) "" else notes.groupingBy { it.packageName }.eachCount().entries.sortedByDescending { it.value }
             .take(2).joinToString(", ") { "${label(it.key)} ${it.value}" }
-        act.apps = if (locked) emptyList() else recents()
         val alarm = app!!.getSystemService(android.app.AlarmManager::class.java).nextAlarmClock
             ?.takeIf { it.triggerTime - System.currentTimeMillis() < 12 * 3600_000L }
             ?.let { android.text.format.DateFormat.getTimeFormat(app!!).format(java.util.Date(it.triggerTime)) }
@@ -500,20 +502,29 @@ internal object Thunderland {
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
     } catch (_: Throwable) { pkg.substringAfterLast('.') }
 
-    /** Up to five recent apps, newest first; a tap switches to that task. */
+    /** Read again when a card is opened, at most every 2 s; nothing on the lock screen. */
+    private fun loadRecent() {
+        if (app!!.getSystemService(KeyguardManager::class.java).isKeyguardLocked) { recent = emptyList(); return }
+        val now = SystemClock.elapsedRealtime()
+        if (recent.isNotEmpty() && now - recentAt < 2000L) return
+        recentAt = now
+        recent = recents()
+    }
+
+    /** Up to twelve recent apps, newest first; a tap switches to that task. */
     private fun recents(): List<Pair<Drawable, () -> Unit>> = try {
         val pm = app!!.packageManager
         val home = pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName
         @Suppress("DEPRECATION")
         val tasks = app!!.getSystemService(android.app.ActivityManager::class.java)
-            .getRecentTasks(12, android.app.ActivityManager.RECENT_IGNORE_UNAVAILABLE)
+            .getRecentTasks(30, android.app.ActivityManager.RECENT_IGNORE_UNAVAILABLE)
         tasks.mapNotNull { task ->
             val pkg = task.baseIntent.component?.packageName ?: return@mapNotNull null
             if (pkg == home || pkg == app!!.packageName) return@mapNotNull null
             val icon = try { pm.getApplicationIcon(pkg) } catch (_: Throwable) { return@mapNotNull null }
             val id = task.taskId
             pkg to (icon to { switchTo(id) })
-        }.distinctBy { it.first }.take(5).map { it.second }
+        }.distinctBy { it.first }.take(12).map { it.second }
     } catch (t: Throwable) { Log.w(TAG, "recents", t); emptyList() }
 
     private fun switchTo(id: Int) {
@@ -967,7 +978,12 @@ internal object Thunderland {
 
     private var loud = false
     private val told = HashMap<String, String>()     // key -> what was already shown for it
-    private val notifDone = Runnable { safe { drop("notif") } }
+    private val notifDone: Runnable = Runnable {
+        safe {
+            if (open && userOpen && focus == "notif") main.postDelayed(notifAgain, 2000L) else drop("notif")
+        }
+    }
+    private val notifAgain: Runnable = Runnable { notifDone.run() }
 
     /** A new message or other notification pops out of the notch. */
     private fun message(sbn: StatusBarNotification, n: Notification) {
@@ -987,7 +1003,7 @@ internal object Thunderland {
         val pm = app!!.packageManager
         val from = try { pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString() } catch (_: Throwable) { "" }
         val locked = app!!.getSystemService(KeyguardManager::class.java).isKeyguardLocked
-        main.removeCallbacks(notifDone)
+        main.removeCallbacks(notifDone); main.removeCallbacks(notifAgain)
         acts.remove("notif")
         put(LandAct("notif").apply {
             key = sbn.key

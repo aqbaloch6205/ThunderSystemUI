@@ -68,13 +68,9 @@ class LandActivity : Activity() {
         col.addView(toggle("Naag bulao", "It roams the screen (needs Thunder Naag)", Thunderland.KEY_OUT), top())
 
         section(col, "Fit to your notch")
-        val d = resources.displayMetrics.density
-        val cut = windowManager.maximumWindowMetrics.windowInsets.displayCutout?.boundingRectTop
-        val autoW = if (cut == null || cut.isEmpty) 56 else (cut.width() / d).toInt()
-        val autoH = if (cut == null || cut.isEmpty) 32 else (cut.bottom / d).toInt()
-        col.addView(slider("Notch width", Thunderland.KEY_NOTCH_W, 32, 140, autoW), top())
-        col.addView(slider("Notch height", Thunderland.KEY_NOTCH_H, 20, 60, autoH), top())
-        col.addView(slider("Wing length", Thunderland.KEY_WING, 40, 70, 52), top())
+        col.addView(slider("Notch width", Thunderland.KEY_NOTCH_W, 32, 140, 45), top())
+        col.addView(slider("Notch height", Thunderland.KEY_NOTCH_H, 20, 60, 31), top())
+        col.addView(slider("Wing length", Thunderland.KEY_WING, 40, 70, 50), top())
         col.addView(button("Show test on the notch") {
             if (StatusKeys.int(contentResolver, Thunderland.KEY_ON, 0) == 0) Toast.makeText(this, "Turn Thunderland on first", Toast.LENGTH_SHORT).show()
             else put(Thunderland.KEY_TEST, (System.currentTimeMillis() % 1000000).toInt())
