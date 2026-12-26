@@ -351,15 +351,21 @@ internal class LandWindow(private val ctx: Context) {
             fill.alpha = alpha
             c.drawBitmap(art!!, null, box, fill)
             c.restore()
-        } else if (icon != null && (act.type == "nav" || act.type == "call")) {
+        } else if (icon != null && act.type in listOf("nav", "call", "progress", "ongoing")) {
             val p = (s * .5f)
             c.save()
             val clip = Path().apply { addCircle(x + p, y + p, p, Path.Direction.CW) }
             c.clipPath(clip)
             icon.setBounds(0, 0, 96, 96)
             icon.alpha = alpha
-            c.translate(x, y); c.scale(s / 96f, s / 96f); icon.draw(c)
+            c.translate(x, y); c.scale(s / 96f, s / 96f);             icon.draw(c)
             c.restore()
+            // downloads: a small arrow badge on the big card
+            if (act.type == "progress" && s > 30f) {
+                fill.color = act.color; fill.alpha = alpha
+                c.drawCircle(x + s - 6f, y + s - 6f, 10f, fill)
+                LandIcons.draw(c, "download", x + s - 6f, y + s - 6f, 13f, Color.WHITE, alpha)
+            }
         } else {
             val kind = act.glyph ?: when (act.type) { "charge" -> "bolt"; "call" -> "phone"; "nav" -> "nav"; "timer" -> "timer"; "music" -> "music"; "torch" -> "torch"; else -> "bolt" }
             // on the big card the icon sits on a tinted circle
@@ -369,6 +375,16 @@ internal class LandWindow(private val ctx: Context) {
                 LandIcons.draw(c, kind, x + s / 2, y + s / 2, s * .55f, act.color, alpha)
             } else LandIcons.draw(c, kind, x + s / 2, y + s / 2, s, act.color, alpha)
         }
+    }
+
+    /** A thin ring around the small icon that fills with the download. */
+    private fun ring(c: Canvas, act: LandAct, cx: Float, cy: Float, r: Float) {
+        val p = act.progress()
+        if (act.type != "progress" || p < 0f) return
+        line.color = act.color; line.strokeWidth = 2f; line.alpha = (60 * fade).toInt()
+        c.drawCircle(cx, cy, r, line)
+        line.alpha = (255 * fade).toInt()
+        c.drawArc(cx - r, cy - r, cx + r, cy + r, -90f, 360f * p.coerceIn(0f, 1f), false, line)
     }
 
     private fun bars(c: Canvas, act: LandAct, right: Float, cy: Float, k: Float) {
@@ -400,6 +416,7 @@ internal class LandWindow(private val ctx: Context) {
         fade = ((wing - .7f) * 3.3f).coerceIn(0f, 1f)
         if (fade <= 0f) return
         mark(c, act, cx - wingIn - wingLen + 8f, 5f, 18f, (255 * fade).toInt())
+        ring(c, act, cx - wingIn - wingLen + 17f, 14f, 11.5f)
         if (act.type == "music") bars(c, act, cx + wingIn + wingLen - 10f, 14f, .9f)
         else write(c, act.side(), cx + wingIn + wingLen - 8f, 18f, 12f, Color.WHITE, wingLen - 14f, Paint.Align.RIGHT, true)
     }
@@ -410,6 +427,7 @@ internal class LandWindow(private val ctx: Context) {
         val top = box.top
         val r = box.right
         mark(c, act, l + 9f, top + 7f, 22f, (255 * fade).toInt())
+        ring(c, act, l + 20f, top + 18f, 14f)
         if (act.type == "music") bars(c, act, r - 13f, top + 18f, 1f)
         else write(c, act.side(), r - 14f, top + 23f, 13f, act.color, a.w - 60f, Paint.Align.RIGHT, true)
     }
@@ -468,6 +486,7 @@ internal class LandWindow(private val ctx: Context) {
             }
             else -> {
                 write(c, act.side(), l + w - 18f, y + 49f, 17f, act.color, 64f, Paint.Align.RIGHT, true)
+                if (p >= 0f) bar(y + 74f)
                 val n = act.buttons.size
                 if (n > 0) {
                     val bw = (w - 36f - (n - 1) * 10f) / n

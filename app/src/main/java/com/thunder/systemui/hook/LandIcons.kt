@@ -108,6 +108,20 @@ internal object LandIcons {
                 c.drawLine(12f, 4f, 12f, 15f, line); c.drawLine(7f, 10.5f, 12f, 15.5f, line)
                 c.drawLine(17f, 10.5f, 12f, 15.5f, line); c.drawLine(5f, 20f, 19f, 20f, line)
             }
+            "record" -> { c.drawCircle(12f, 12f, 5f, solid); c.drawCircle(12f, 12f, 9f, line) }
+            "vpn" -> {
+                c.drawCircle(8f, 12f, 4.5f, line)
+                c.drawLine(12.5f, 12f, 21f, 12f, line); c.drawLine(18f, 12f, 18f, 16f, line)
+            }
+            "copy" -> {
+                c.drawRoundRect(8f, 8f, 20f, 21f, 2.5f, 2.5f, line)
+                c.drawLine(4f, 16f, 4f, 3f, line); c.drawLine(4f, 3f, 15f, 3f, line)
+            }
+            "unlock" -> {
+                c.drawRoundRect(5f, 11f, 19f, 21f, 2.5f, 2.5f, solid)
+                c.drawArc(8f, 3f, 16f, 11f, 180f, 180f, false, line); c.drawLine(8f, 7f, 8f, 11f, line)
+            }
+            "done" -> { c.drawLine(5f, 12.5f, 10f, 17.5f, line); c.drawLine(10f, 17.5f, 19f, 7f, line) }
             "nav" -> c.drawPath(shape(12f, 2.5f, 20f, 20.5f, 12f, 16.5f, 4f, 20.5f), solid)
             "timer" -> {
                 c.drawCircle(12f, 13.5f, 7.8f, line)

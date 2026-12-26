@@ -2,7 +2,6 @@ package com.thunder.systemui.hook
 
 import android.annotation.SuppressLint
 import android.app.ActivityOptions
-import android.app.KeyguardManager
 import android.app.Notification
 import android.app.PendingIntent
 import android.bluetooth.BluetoothDevice
@@ -71,7 +70,7 @@ internal object Thunderland {
     const val KEY_TIME = "thunder_land_time"         // how fast things close: 0 = 2 s, 1 = 3 s (default), 2 = 5 s
     const val KEY_TEST = "thunder_land_test"         // the settings page writes a new number to ask for a test activity
     private const val TAG = "Thunderland"
-    val PRIORITY = listOf("call", "alert", "charge", "nav", "timer", "torch", "progress", "music", "test")
+    val PRIORITY = listOf("call", "alert", "charge", "record", "nav", "timer", "torch", "progress", "ongoing", "music", "sports", "hotspot", "test")
 
     private val main = Handler(Looper.getMainLooper())
     private var app: Context? = null
@@ -101,6 +100,7 @@ internal object Thunderland {
     fun install(context: Context) {
         if (app != null) return
         app = context
+        safe { LandFeed.install(context) }
         val o = object : ContentObserver(main) {
             override fun onChange(selfChange: Boolean) { safe { settings() } }
         }
@@ -166,6 +166,7 @@ internal object Thunderland {
         startMedia()
         startNotifications()
         startEvents()
+        LandFeed.start()
     }
 
     private fun stop() {
@@ -177,11 +178,13 @@ internal object Thunderland {
         stopMedia()
         stopNotifications()
         stopEvents()
+        LandFeed.stop()
+        hotspotOn = false
         acts.clear(); focus = null; open = false; hidden = false
         window?.remove(); window = null
     }
 
-    /** The notification shade is open (from the stock shade's expanded height): stay out of its way. */
+    /** The shade moved: put the windows back in step. */
     fun shade(expanded: Boolean) {
         if (expanded == shade) return
         shade = expanded
@@ -190,8 +193,8 @@ internal object Thunderland {
 
     private fun blocked(): Boolean {
         val a = app!!
-        return shade || !a.getSystemService(PowerManager::class.java).isInteractive ||
-            a.getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
+        // the shade and the lock screen keep the island; it sits above both
+        return !a.getSystemService(PowerManager::class.java).isInteractive ||
             a.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     }
 
@@ -259,7 +262,7 @@ internal object Thunderland {
         if (act.expand && !act.ringing) main.postDelayed(autoOpen, if (naag && !naagOut) 1400L else 420L)
     }
 
-    private fun put(act: LandAct) {
+    fun put(act: LandAct) {
         val old = acts[act.type]
         val fresh = old == null || (act.ringing && !old.ringing) || (act.type == "alert" && old.key != act.key)
         val newSong = !fresh && act.type == "music" && act.playing && old?.title != act.title
@@ -276,7 +279,7 @@ internal object Thunderland {
         if (take) { window?.visit(); if (fresh) pop(act) else rest() }
     }
 
-    private fun drop(type: String) {
+    fun drop(type: String) {
         if (acts.remove(type) == null) return
         if (focus == type) { open = false; focus = null }
         refresh()
@@ -296,6 +299,18 @@ internal object Thunderland {
 
     private val chargeDone = Runnable { safe { drop("charge") } }
 
+    private var chargeLeft = ""
+    private var wireless = false
+
+    /** Time to full from the ROM, shown on the charging card. */
+    fun chargeInfo(left: String, noWire: Boolean) {
+        chargeLeft = left; wireless = noWire
+        val act = acts["charge"] ?: return
+        act.sub = left
+        if (noWire) act.title = "Wireless charging"
+        refresh()
+    }
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) = safe {
             when (i?.action) {
@@ -303,7 +318,8 @@ internal object Thunderland {
                     val b = app!!.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
                     main.removeCallbacks(chargeDone)
                     put(LandAct("charge").apply {
-                        title = "Charging"; color = 0xFF35F08A.toInt(); side = { "$b%" }; progress = { b / 100f }
+                        title = if (wireless) "Wireless charging" else "Charging"; sub = chargeLeft
+                        color = 0xFF35F08A.toInt(); side = { "$b%" }; progress = { b / 100f }
                     })
                     main.postDelayed(chargeDone, wait + 2500L)
                 }
@@ -324,7 +340,7 @@ internal object Thunderland {
     private val alertDone = Runnable { safe { drop("alert") } }
 
     /** A short notice. [expand] = it also opens into a card. */
-    private fun alert(id: String, title: String, short: String, glyph: String, color: Int, sub: String = "", expand: Boolean = false) {
+    fun alert(id: String, title: String, short: String, glyph: String, color: Int, sub: String = "", expand: Boolean = false) {
         main.removeCallbacks(alertDone)
         put(LandAct("alert").apply {
             key = "$id:$short"; this.title = title; this.sub = sub.ifEmpty { short }; this.glyph = glyph
@@ -333,10 +349,43 @@ internal object Thunderland {
         main.postDelayed(alertDone, wait + if (expand) 2000L else 500L)
     }
 
+    /** Battery levels from the ROM: fills the card that is already up instead of popping a second one. */
+    fun bluetooth(name: String, short: String, info: String) {
+        val act = acts["alert"]
+        if (act != null && act.key.startsWith("bt:")) {
+            act.title = name; act.sub = info; act.side = { short }
+            refresh()
+        } else alert("bt", name, short, "bt", 0xFF4DA3FF.toInt(), info, true)
+    }
+
+    private var hotspotOn = false
+
+    private fun hotspot() {
+        if (!hotspotOn) { drop("hotspot"); return }
+        val names = LandFeed.clients
+        put(LandAct("hotspot").apply {
+            key = "hotspot"; title = "Hotspot"; glyph = "hotspot"; color = 0xFF35F08A.toInt()
+            sub = if (names.isEmpty()) "No devices connected" else "${names.size} connected: ${names.joinToString(", ")}"
+            side = { "${names.size}" }
+            buttons = listOf(LandButton("Turn off", 0, null) { LandFeed.turnHotspotOff() })
+        })
+    }
+
+    fun hotspotClients(before: List<String>, now: List<String>) {
+        if (!hotspotOn) return
+        hotspot()
+        if (now.size == before.size) return
+        val joined = now.size > before.size
+        val name = (if (joined) now.toMutableList().also { l -> before.forEach { l.remove(it) } }
+            else before.toMutableList().also { l -> now.forEach { l.remove(it) } }).firstOrNull() ?: "Device"
+        alert("client", name, if (joined) "Joined" else "Left", "hotspot", if (joined) 0xFF35F08A.toInt() else 0xFFB0B6C3.toInt(),
+            "${now.size} on your hotspot", true)
+    }
+
     private val events = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) = safe {
             // the value that is replayed on registering is not an event
-            if (i == null || isInitialStickyBroadcast) return@safe
+            if (i == null || (isInitialStickyBroadcast && i.action != "android.net.wifi.WIFI_AP_STATE_CHANGED")) return@safe
             val grey = 0xFFB0B6C3.toInt()
             val blue = 0xFF4DA3FF.toInt()
             val green = 0xFF35F08A.toInt()
@@ -351,8 +400,8 @@ internal object Thunderland {
                     alert("plane", "Airplane mode", if (on) "On" else "Off", "plane", if (on) 0xFFFF9F1C.toInt() else grey)
                 }
                 "android.net.wifi.WIFI_AP_STATE_CHANGED" -> when (i.getIntExtra("wifi_state", 0)) {
-                    13 -> alert("hotspot", "Hotspot", "On", "hotspot", green)
-                    11 -> alert("hotspot", "Hotspot", "Off", "hotspot", grey)
+                    13 -> { hotspotOn = true; hotspot() }
+                    11 -> { hotspotOn = false; hotspot() }
                 }
                 BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                     val on = i.action == BluetoothDevice.ACTION_ACL_CONNECTED
@@ -496,7 +545,22 @@ internal object Thunderland {
         listener = null
     }
 
+    private val rates = HashMap<String, Pair<Long, Float>>()   // download key -> first time and fraction seen
+
+    /** Time left, worked out from how fast the bar has moved so far. */
+    private fun left(key: String, done: Float): String {
+        val now = SystemClock.elapsedRealtime()
+        val first = rates[key]?.takeIf { it.second <= done } ?: (now to done).also { rates[key] = it }
+        val moved = done - first.second
+        if (moved < .02f || now - first.first < 3000L) return ""
+        val s = ((1f - done) / moved * (now - first.first) / 1000f).toLong()
+        return if (s >= 3600) "${s / 3600} h ${s / 60 % 60} min left" else if (s >= 60) "${s / 60} min left" else "$s s left"
+    }
+
     private fun removed(key: String) {
+        rates.remove(key)
+        val done = acts["progress"]?.takeIf { it.key == key && it.progress() >= .95f }
+        if (done != null) alert("done", done.title, "Done", "done", 0xFF35F08A.toInt(), "Download complete", true)
         for (type in acts.values.filter { it.key == key }.map { it.type }) drop(type)
     }
 
@@ -540,7 +604,12 @@ internal object Thunderland {
             if (type == "progress") {
                 glyph = "download"
                 val now = x.getInt(Notification.EXTRA_PROGRESS, 0)
-                progress = { (now.toFloat() / max).coerceIn(0f, 1f) }
+                val part = (now.toFloat() / max).coerceIn(0f, 1f)
+                progress = { part }
+                val pm = app!!.packageManager
+                val from = try { pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString() } catch (_: Throwable) { "" }
+                icon = try { pm.getApplicationIcon(sbn.packageName) } catch (_: Throwable) { icon }
+                sub = listOf(from, "${(part * 100).toInt()}%", left(sbn.key, part), text).filter { it.isNotEmpty() }.joinToString("  ·  ")
             }
             side = when {
                 type == "progress" -> { val pc = (progress() * 100).toInt(); { "$pc%" } }
