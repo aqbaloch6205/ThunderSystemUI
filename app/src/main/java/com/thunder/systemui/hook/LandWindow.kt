@@ -136,7 +136,7 @@ internal class LandWindow(private val ctx: Context) {
             if (e.actionMasked == MotionEvent.ACTION_UP) Thunderland.safe {
                 val other = second ?: return@safe
                 Thunderland.hold()
-                Thunderland.focus = other; Thunderland.hidden = false; Thunderland.open = true
+                Thunderland.focus = other; Thunderland.hidden = false; Thunderland.userOpen = true; Thunderland.open = true
                 Thunderland.refresh(); Thunderland.rest()
             }
             return true
@@ -250,7 +250,7 @@ internal class LandWindow(private val ctx: Context) {
 
     /** The other live activities, listed under the open card: as many as fit, three at most. */
     private fun others(act: LandAct): List<LandAct> {
-        if (act.ringing) return emptyList()
+        if (act.ringing || !Thunderland.userOpen) return emptyList()
         val room = ((screenH - (if (land) 12f else notchH + 12f) - cardH(act) - 16f) / ROW).toInt().coerceIn(0, 3)
         return Thunderland.PRIORITY.filter { it != act.type }.mapNotNull { Thunderland.acts[it] }.take(room)
     }
@@ -311,7 +311,7 @@ internal class LandWindow(private val ctx: Context) {
     private val longPress = Runnable {
         Thunderland.safe {
             longDone = true
-            Thunderland.open = true
+            Thunderland.userOpen = true; Thunderland.open = true
             touch.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             Thunderland.refresh(); Thunderland.rest()
         }
@@ -324,6 +324,7 @@ internal class LandWindow(private val ctx: Context) {
         val dx = x - downX
         val dy = y - downY
         when (e.actionMasked) {
+            MotionEvent.ACTION_OUTSIDE -> s.outside()
             MotionEvent.ACTION_DOWN -> {
                 s.hold()
                 downX = x; downY = y; longDone = false
@@ -363,7 +364,7 @@ internal class LandWindow(private val ctx: Context) {
         if (s.hidden) {
             if (dy < -14f && !act.ringing) { s.dismiss(act); return }
             if (dy > 20f) s.hidden = false
-            else if (tap) { s.hidden = false; s.open = true }
+            else if (tap) { s.hidden = false; s.userOpen = true; s.open = true }
             else if (side) next()
         } else if (!s.open && second != null && tap && (if (land) y > a.y + a.h + 4f else x > a.x + a.w / 2 + 4f)) {
             s.focus = second
@@ -383,7 +384,7 @@ internal class LandWindow(private val ctx: Context) {
                 if (s.open) next() else s.hidden = true
             } else if (dy < -20f) {
                 if (s.open) s.open = false else s.hidden = true
-            } else if (tap || dy > 24f) s.open = true
+            } else if (tap || dy > 24f) { s.userOpen = true; s.open = true }
         }
         s.refresh()
         s.rest()

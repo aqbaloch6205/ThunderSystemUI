@@ -102,6 +102,7 @@ internal object Thunderland {
     val acts = LinkedHashMap<String, LandAct>()
     var focus: String? = null
     var open = false
+    var userOpen = false               // the person opened the card: only then the other activities are listed
     var hidden = false
     var naag = false
     var naagOut = false
@@ -174,6 +175,8 @@ internal object Thunderland {
         val cr = app?.contentResolver ?: return
         try {
             val want = running && !broken && listener != null && int(KEY_NOTIF, 1) != 0
+            // read by the smali hook in PeekDisabledSuppressor.shouldSuppress (same process)
+            System.getProperties()["thunder.hun.off"] = want
             val ours = Settings.Secure.getInt(cr, "thunder_land_hun_set", 0) == 1
             if (want && Settings.Global.getInt(cr, HEADS_UP, 1) != 0) {
                 Settings.Global.putInt(cr, HEADS_UP, 0); Settings.Secure.putInt(cr, "thunder_land_hun_set", 1)
@@ -277,7 +280,7 @@ internal object Thunderland {
     private val autoOpen: Runnable = Runnable {
         safe {
             if (current?.expand != true || ringing || hidden) return@safe
-            open = true; refresh(); rest()
+            userOpen = false; open = true; refresh(); rest()
         }
     }
 
@@ -291,6 +294,15 @@ internal object Thunderland {
         main.removeCallbacks(autoRest); main.removeCallbacks(autoRestAgain)
         if (focus == null || hidden || ringing) return
         main.postDelayed(autoRest, if (open) wait + 1000L else wait)
+    }
+
+    /** A tap anywhere else only shrinks the open card to the pill, which then stays for its own time. */
+    fun outside() {
+        if (!open || ringing) return
+        hold()
+        open = false
+        refresh()
+        rest()
     }
 
     /** Swiped away: it stays away until it ends or changes. */
@@ -326,6 +338,7 @@ internal object Thunderland {
         if (take) {
             focus = act.type
             hidden = false
+            userOpen = false
             open = act.ringing
             if (restored) hidden = true
         }
