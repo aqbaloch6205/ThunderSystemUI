@@ -67,6 +67,7 @@ internal class LandAct(val type: String) {
     var open: PendingIntent? = null
     var side: () -> String = { "" }    // short live text: right wing and capsule
     var progress: () -> Float = { -1f } // 0..1, -1 = no bar
+    var times: (() -> Pair<String, String>)? = null   // played and full length, under the music bar
 }
 
 /**
@@ -86,6 +87,9 @@ internal object Thunderland {
     const val KEY_TIME = "thunder_land_time"         // how fast things close: 0 = 2 s, 1 = 3 s (default), 2 = 5 s
     const val KEY_NOTIF = "thunder_land_notif"   // notification popups, default on
     const val KEY_ALWAYS = "thunder_land_always"   // 1 = the wings stay when nothing is going on
+    const val KEY_RECENT = "thunder_land_recent" // recent apps under an opened card, default on
+    const val KEY_REMIND = "thunder_land_remind" // reminders about hotspot and torch, default on
+    const val KEY_PLAY = "thunder_land_play"     // the resting Naag plays between the wings, default on
     const val KEY_TEST = "thunder_land_test"         // the settings page writes a new number to ask for a test activity
     private const val TAG = "Thunderland"
     private const val HEADS_UP = "heads_up_notifications_enabled"
@@ -116,6 +120,10 @@ internal object Thunderland {
     private var wait = 3000L
     private var lastTest = 0
     private var always = false
+    private var recentOn = true
+    private var remindOn = true
+    var playOn = true
+        private set
     var recent: List<Pair<Drawable, () -> Unit>> = emptyList()   // recent apps, under an opened card
         private set
     private var recentAt = 0L
@@ -131,7 +139,7 @@ internal object Thunderland {
             override fun onChange(selfChange: Boolean) { safe { settings() } }
         }
         lastTest = Settings.System.getInt(context.contentResolver, KEY_TEST, 0)
-        for (k in listOf(KEY_ON, KEY_STYLE, KEY_OUT, KEY_NOTCH_W, KEY_NOTCH_H, KEY_WING, KEY_TIME, KEY_TEST, KEY_NOTIF, KEY_ALWAYS))
+        for (k in listOf(KEY_ON, KEY_STYLE, KEY_OUT, KEY_NOTCH_W, KEY_NOTCH_H, KEY_WING, KEY_TIME, KEY_TEST, KEY_NOTIF, KEY_ALWAYS, KEY_RECENT, KEY_REMIND, KEY_PLAY))
             context.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, o)
         context.contentResolver.registerContentObserver(Settings.Global.getUriFor(HEADS_UP), false, object : ContentObserver(main) {
             override fun onChange(selfChange: Boolean) { safe { syncHeadsUp() } }
@@ -163,6 +171,10 @@ internal object Thunderland {
         naag = int(KEY_STYLE, 0) == 1
         naagOut = naag && int(KEY_OUT, 0) != 0
         always = int(KEY_ALWAYS, 0) != 0
+        recentOn = int(KEY_RECENT, 1) != 0
+        remindOn = int(KEY_REMIND, 1) != 0
+        playOn = int(KEY_PLAY, 1) != 0
+        if (!recentOn) recent = emptyList()
         wait = longArrayOf(2000L, 3000L, 5000L)[int(KEY_TIME, 1).coerceIn(0, 2)]
         val w = int(KEY_NOTCH_W, 45)
         val h = int(KEY_NOTCH_H, 31)
@@ -232,6 +244,7 @@ internal object Thunderland {
         stopMedia()
         stopNotifications()
         stopEvents()
+        LandReply.close()
         LandFeed.stop()
         hotspotOn = false
         acts.clear(); focus = null; open = false; hidden = false
@@ -504,6 +517,7 @@ internal object Thunderland {
 
     /** Read again when a card is opened, at most every 2 s; nothing on the lock screen. */
     private fun loadRecent() {
+        if (!recentOn) { recent = emptyList(); return }
         if (app!!.getSystemService(KeyguardManager::class.java).isKeyguardLocked) { recent = emptyList(); return }
         val now = SystemClock.elapsedRealtime()
         if (recent.isNotEmpty() && now - recentAt < 2000L) return
@@ -581,7 +595,7 @@ internal object Thunderland {
                     main.postDelayed(chargeDone, wait + 2500L)
                 }
                 Intent.ACTION_POWER_DISCONNECTED -> drop("charge")
-                else -> refresh()
+                else -> { if (i?.action == Intent.ACTION_SCREEN_OFF) LandReply.close(); refresh() }
             }
         }
     }
@@ -640,6 +654,7 @@ internal object Thunderland {
 
     /** Asks once, after a while, about something that was left on. */
     private fun remind(title: String, sub: String, glyph: String, off: () -> Unit) {
+        if (!remindOn) return
         main.removeCallbacks(alertDone)
         put(LandAct("alert").apply {
             key = "remind:$title"; this.title = title; this.sub = sub; this.glyph = glyph
@@ -923,6 +938,11 @@ internal object Thunderland {
             open = c.sessionActivity
             owner = c.packageName
             if (length > 0) progress = { position().toFloat() / length }
+            fun clock(ms: Long): String {
+                val s = ms / 1000
+                return if (s >= 3600) String.format("%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) else String.format("%d:%02d", s / 60, s % 60)
+            }
+            if (length > 0) times = { clock(position()) to clock(length) }
             buttons = listOf(
                 LandButton("Previous", 0, "prev") { c.transportControls.skipToPrevious() },
                 LandButton("Play or pause", 0, if (playing) "pause" else "play") { if (playing) c.transportControls.pause() else c.transportControls.play() },
@@ -977,6 +997,8 @@ internal object Thunderland {
     }
 
     private var loud = false
+    private var quietKey = ""
+    private var quietUntil = 0L
     private val told = HashMap<String, String>()     // key -> what was already shown for it
     private val notifDone: Runnable = Runnable {
         safe {
@@ -1000,6 +1022,7 @@ internal object Thunderland {
         val seen = "$name|$body"
         val before = told.put(sbn.key, seen)
         if (before == seen || (before != null && n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)) return
+        if (sbn.key == quietKey && SystemClock.elapsedRealtime() < quietUntil) return
         val pm = app!!.packageManager
         val from = try { pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString() } catch (_: Throwable) { "" }
         val locked = app!!.getSystemService(KeyguardManager::class.java).isKeyguardLocked
@@ -1017,7 +1040,17 @@ internal object Thunderland {
                 (if (locked) null else n.getLargeIcon()?.loadDrawable(app!!)) ?: pm.getApplicationIcon(sbn.packageName)
             } catch (_: Throwable) { null }
             side = { from.take(10) }
-            buttons = if (locked) emptyList() else n.actions.orEmpty().filter { it.remoteInputs.isNullOrEmpty() }.take(2).map { a ->
+            val reply = n.actions?.firstOrNull { a -> a.remoteInputs?.any { it.allowFreeFormInput } == true }
+            val who = title
+            val said = sub
+            val key = sbn.key
+            buttons = if (locked) emptyList() else listOfNotNull(reply?.let { a ->
+                LandButton("Reply", 0xFF2F7BFF.toInt(), null) {
+                    drop("notif")
+                    // the app updates its notification after a reply: that is not news
+                    LandReply.open(app!!, who, said, a) { quietKey = key; quietUntil = SystemClock.elapsedRealtime() + 5000L }
+                }
+            }) + n.actions.orEmpty().filter { it.remoteInputs.isNullOrEmpty() }.take(2).map { a ->
                 LandButton(a.title?.toString().orEmpty().take(18), 0, null) { send(a.actionIntent); drop("notif") }
             }
         })

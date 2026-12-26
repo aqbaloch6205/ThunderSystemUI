@@ -664,6 +664,10 @@ internal class LandWindow(private val ctx: Context) {
             act.type == "music" -> {
                 bars(c, act, l + w - 20f, y + 44f, 1f)
                 if (p >= 0f) bar(y + 88f)
+                act.times?.invoke()?.let { (played, full) ->
+                    write(c, played, l + 18f, y + 110f, 11f, gray, 70f)
+                    write(c, full, l + w - 18f, y + 110f, 11f, gray, 70f, Paint.Align.RIGHT)
+                }
                 act.buttons.forEachIndexed { i, btn ->
                     val mid = a.x + (i - 1) * 76f
                     LandIcons.draw(c, btn.icon ?: "play", mid, y + 140f, 30f, Color.WHITE, (255 * fade).toInt())
@@ -755,7 +759,7 @@ internal class LandWindow(private val ctx: Context) {
             }
         }
         val resting = live?.type == "idle" && s.hidden
-        if (resting && s.naag && !land && naag.gone && now > nextPlay) {
+        if (resting && s.playOn && s.naag && !land && naag.gone && now > nextPlay) {
             naag.play(wingIn + wingLen - 6f)
             nextPlay = now + 20_000L
         }
