@@ -122,6 +122,22 @@ internal object LandIcons {
                 c.drawArc(8f, 3f, 16f, 11f, 180f, 180f, false, line); c.drawLine(8f, 7f, 8f, 11f, line)
             }
             "done" -> { c.drawLine(5f, 12.5f, 10f, 17.5f, line); c.drawLine(10f, 17.5f, 19f, 7f, line) }
+            "wifi" -> {
+                for (r in floatArrayOf(6f, 11f)) c.drawArc(12f - r, 18f - r, 12f + r, 18f + r, 225f, 90f, false, line)
+                c.drawCircle(12f, 18f, 2f, solid)
+            }
+            "nfc" -> {
+                c.drawRoundRect(4f, 4f, 20f, 20f, 3f, 3f, line)
+                c.drawLine(9f, 16f, 9f, 8f, line); c.drawLine(9f, 8f, 15f, 16f, line); c.drawLine(15f, 16f, 15f, 8f, line)
+            }
+            "rotate" -> {
+                c.drawArc(4f, 4f, 20f, 20f, 30f, 280f, false, line)
+                c.drawLine(17.1f, 5.9f, 17.6f, 10f, line); c.drawLine(17.1f, 5.9f, 13f, 5.5f, line)
+            }
+            "camera" -> {
+                c.drawRoundRect(3f, 7f, 21f, 19f, 3f, 3f, line); c.drawCircle(12f, 13f, 3.5f, line)
+                c.drawLine(8.5f, 4.5f, 15.5f, 4.5f, line)
+            }
             "nav" -> c.drawPath(shape(12f, 2.5f, 20f, 20.5f, 12f, 16.5f, 4f, 20.5f), solid)
             "timer" -> {
                 c.drawCircle(12f, 13.5f, 7.8f, line)

@@ -2,8 +2,12 @@ package com.thunder.systemui.hook
 
 import android.annotation.SuppressLint
 import android.app.ActivityOptions
+import android.app.KeyguardManager
+import android.app.AppOpsManager
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks
@@ -14,13 +18,20 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.database.ContentObserver
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.hardware.camera2.CameraManager
+import android.location.LocationManager
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
@@ -68,9 +79,10 @@ internal object Thunderland {
     const val KEY_NOTCH_H = "thunder_land_notch_h"   // notch height in dp, 0 = from the display cutout
     const val KEY_WING = "thunder_land_wing"         // side wing length in dp, default 52
     const val KEY_TIME = "thunder_land_time"         // how fast things close: 0 = 2 s, 1 = 3 s (default), 2 = 5 s
+    const val KEY_NOTIF = "thunder_land_notif"   // notification popups, default on
     const val KEY_TEST = "thunder_land_test"         // the settings page writes a new number to ask for a test activity
     private const val TAG = "Thunderland"
-    val PRIORITY = listOf("call", "alert", "charge", "record", "nav", "timer", "torch", "progress", "ongoing", "music", "sports", "hotspot", "test")
+    val PRIORITY = listOf("call", "alert", "notif", "charge", "record", "record_screen", "privacy", "nav", "timer", "torch", "progress", "ongoing", "music", "sports", "hotspot", "test")
 
     private val main = Handler(Looper.getMainLooper())
     private var app: Context? = null
@@ -264,8 +276,9 @@ internal object Thunderland {
 
     fun put(act: LandAct) {
         val old = acts[act.type]
-        val fresh = old == null || (act.ringing && !old.ringing) || (act.type == "alert" && old.key != act.key)
-        val newSong = !fresh && act.type == "music" && act.playing && old?.title != act.title
+        val fresh = old == null || (act.ringing && !old.ringing) || ((act.type == "alert" || act.type == "notif") && old.key != act.key)
+        val newSong = !fresh && act.type == "music" && (old?.title != act.title || old?.playing != act.playing) &&
+            !(open && focus == "music")   // never close the card under the finger
         acts[act.type] = act
         // nothing may cover or collapse a ringing call
         val take = (fresh || newSong) && (!ringing || act.ringing)
@@ -341,6 +354,8 @@ internal object Thunderland {
 
     /** A short notice. [expand] = it also opens into a card. */
     fun alert(id: String, title: String, short: String, glyph: String, color: Int, sub: String = "", expand: Boolean = false) {
+        // switching Thunderland on replays the present state: that is not news
+        if (SystemClock.uptimeMillis() - armedAt < 2500L) return
         main.removeCallbacks(alertDone)
         put(LandAct("alert").apply {
             key = "$id:$short"; this.title = title; this.sub = sub.ifEmpty { short }; this.glyph = glyph
@@ -359,6 +374,8 @@ internal object Thunderland {
     }
 
     private var hotspotOn = false
+    private var armedAt = 0L
+    private var full = false
 
     private fun hotspot() {
         if (!hotspotOn) { drop("hotspot"); return }
@@ -394,6 +411,37 @@ internal object Thunderland {
                     AudioManager.RINGER_MODE_SILENT -> alert("ringer", "Sound", "Silent", "mute", 0xFFFF453A.toInt())
                     AudioManager.RINGER_MODE_VIBRATE -> alert("ringer", "Sound", "Vibrate", "vibrate", 0xFFFF9F1C.toInt())
                     AudioManager.RINGER_MODE_NORMAL -> alert("ringer", "Sound", "Ring", "bell", green)
+                }
+                PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
+                    val on = app!!.getSystemService(PowerManager::class.java).isPowerSaveMode
+                    alert("saver", "Battery saver", if (on) "On" else "Off", "battery", if (on) 0xFFFF9F1C.toInt() else grey)
+                }
+                NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
+                    val on = app!!.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
+                    alert("dnd", "Do Not Disturb", if (on) "On" else "Off", if (on) "mute" else "bell", if (on) 0xFF9B8CFF.toInt() else grey)
+                }
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    val now = i.getIntExtra(BatteryManager.EXTRA_STATUS, 0) == BatteryManager.BATTERY_STATUS_FULL &&
+                        i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+                    if (now && !full) alert("full", "Fully charged", "100%", "battery", green, "You can unplug", true)
+                    full = now
+                }
+                LocationManager.MODE_CHANGED_ACTION -> {
+                    val on = app!!.getSystemService(LocationManager::class.java).isLocationEnabled
+                    alert("location", "Location", if (on) "On" else "Off", "nav", if (on) blue else grey)
+                }
+                BluetoothAdapter.ACTION_STATE_CHANGED -> when (i.getIntExtra(BluetoothAdapter.EXTRA_STATE, 0)) {
+                    BluetoothAdapter.STATE_ON -> alert("btpower", "Bluetooth", "On", "bt", blue)
+                    BluetoothAdapter.STATE_OFF -> alert("btpower", "Bluetooth", "Off", "bt", grey)
+                }
+                "android.nfc.action.ADAPTER_STATE_CHANGED" -> when (i.getIntExtra("android.nfc.extra.ADAPTER_STATE", 0)) {
+                    3 -> alert("nfc", "NFC", "On", "nfc", blue)
+                    1 -> alert("nfc", "NFC", "Off", "nfc", grey)
+                }
+                ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED -> {
+                    val on = app!!.getSystemService(ConnectivityManager::class.java).restrictBackgroundStatus ==
+                        ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+                    alert("saverdata", "Data saver", if (on) "On" else "Off", "download", if (on) green else grey)
                 }
                 Intent.ACTION_AIRPLANE_MODE_CHANGED -> {
                     val on = i.getBooleanExtra("state", false)
@@ -434,46 +482,102 @@ internal object Thunderland {
         }
     }
 
+    private val wifiNet = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = safe {
+            @Suppress("DEPRECATION")
+            val ssid = try { app!!.getSystemService(WifiManager::class.java).connectionInfo?.ssid?.trim('"') } catch (_: Throwable) { null }
+            val name = ssid?.takeIf { it.isNotEmpty() && !it.startsWith("<") } ?: "Wi-Fi"
+            alert("wifi", name, "Wi-Fi", "wifi", 0xFF4DA3FF.toInt(), "Connected")
+        }
+        override fun onLost(network: Network) = safe { alert("wifi", "Wi-Fi", "Lost", "wifi", 0xFFB0B6C3.toInt(), "Disconnected") }
+    }
+
+    private val rotation = object : ContentObserver(main) {
+        override fun onChange(selfChange: Boolean) = safe {
+            val auto = Settings.System.getInt(app!!.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) != 0
+            alert("rotate", "Auto rotate", if (auto) "On" else "Off", "rotate", if (auto) 0xFF4DA3FF.toInt() else 0xFFB0B6C3.toInt())
+        }
+    }
+
+    private val using = LinkedHashMap<String, String>()     // "op|package" -> op
+
+    /** Camera or microphone in use by an app. */
+    private val ops = AppOpsManager.OnOpActiveChangedListener { op, _, pkg, active ->
+        safe {
+            // the assistant listens all the time, that is not news
+            if (pkg == app!!.packageName || pkg == "com.google.android.googlequicksearchbox" || pkg == "com.google.android.as") return@safe
+            if (active) using["$op|$pkg"] = op else using.remove("$op|$pkg")
+            val last = using.entries.lastOrNull()
+            if (last == null) { drop("privacy"); return@safe }
+            val who = last.key.substringAfter('|')
+            val pm = app!!.packageManager
+            val label = try { pm.getApplicationLabel(pm.getApplicationInfo(who, 0)).toString() } catch (_: Throwable) { who }
+            val camera = last.value == AppOpsManager.OPSTR_CAMERA
+            put(LandAct("privacy").apply {
+                key = "privacy"; title = if (camera) "Camera in use" else "Microphone in use"; sub = label
+                glyph = if (camera) "camera" else "mic"; color = if (camera) 0xFF30D158.toInt() else 0xFFFF9F1C.toInt()
+                expand = false; side = { label.take(9) }
+            })
+        }
+    }
+
     private fun startEvents() {
         try {
             val a = app!!
+            armedAt = SystemClock.uptimeMillis()
             val f = IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION).apply {
                 addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED); addAction("android.net.wifi.WIFI_AP_STATE_CHANGED")
                 addAction(BluetoothDevice.ACTION_ACL_CONNECTED); addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
                 addAction(Intent.ACTION_HEADSET_PLUG); addAction(Intent.ACTION_BATTERY_LOW)
+                addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED); addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+                addAction(Intent.ACTION_BATTERY_CHANGED); addAction(LocationManager.MODE_CHANGED_ACTION)
+                addAction(BluetoothAdapter.ACTION_STATE_CHANGED); addAction("android.nfc.action.ADAPTER_STATE_CHANGED")
+                addAction(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED)
             }
             a.registerReceiver(events, f, Context.RECEIVER_EXPORTED)
             a.getSystemService(CameraManager::class.java).registerTorchCallback(torch, main)
         } catch (t: Throwable) { Log.w(TAG, "events", t) }
+        // each on its own: one that the ROM refuses must not take the others with it
+        try { app!!.getSystemService(ConnectivityManager::class.java).registerNetworkCallback(
+            NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiNet, main) }
+        catch (t: Throwable) { Log.w(TAG, "wifi", t) }
+        try { app!!.getSystemService(AppOpsManager::class.java).startWatchingActive(
+            arrayOf(AppOpsManager.OPSTR_CAMERA, AppOpsManager.OPSTR_RECORD_AUDIO), { main.post(it) }, ops) }
+        catch (t: Throwable) { Log.w(TAG, "privacy", t) }
+        app!!.contentResolver.registerContentObserver(Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION), false, rotation)
     }
 
     private fun stopEvents() {
         val a = app ?: return
         try { a.unregisterReceiver(events) } catch (_: Throwable) {}
         try { a.getSystemService(CameraManager::class.java).unregisterTorchCallback(torch) } catch (_: Throwable) {}
+        try { a.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(wifiNet) } catch (_: Throwable) {}
+        try { a.getSystemService(AppOpsManager::class.java).stopWatchingActive(ops) } catch (_: Throwable) {}
+        try { a.contentResolver.unregisterContentObserver(rotation) } catch (_: Throwable) {}
+        using.clear(); told.clear()
     }
 
     // ---- music ----
 
     private var controller: MediaController? = null
-    private val musicGone: Runnable = Runnable {
-        safe { if (open && focus == "music") main.postDelayed(musicGoneAgain, wait) else drop("music") }
-    }
-    private val musicGoneAgain: Runnable = Runnable { musicGone.run() }
+    private val musicGone = Runnable { safe { drop("music") } }
 
     private val sessions = MediaSessionManager.OnActiveSessionsChangedListener { list -> safe { pick(list) } }
 
     private val mediaCallback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) = safe { music() }
         override fun onMetadataChanged(metadata: MediaMetadata?) = safe { music() }
-        override fun onSessionDestroyed() = safe { pick(null) }
+        override fun onSessionDestroyed() = safe { pick(activeSessions()) }
     }
+
+    private fun activeSessions(): List<MediaController>? = try {
+        app!!.getSystemService(MediaSessionManager::class.java).getActiveSessions(null)
+    } catch (t: Throwable) { Log.w(TAG, "media", t); null }
 
     private fun startMedia() {
         try {
-            val m = app!!.getSystemService(MediaSessionManager::class.java)
-            m.addOnActiveSessionsChangedListener(sessions, null, main)
-            pick(m.getActiveSessions(null))
+            app!!.getSystemService(MediaSessionManager::class.java).addOnActiveSessionsChangedListener(sessions, null, main)
+            pick(activeSessions())
         } catch (t: Throwable) { Log.w(TAG, "media", t) }
     }
 
@@ -483,7 +587,10 @@ internal object Thunderland {
     }
 
     private fun pick(list: List<MediaController>?) {
-        val next = list?.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: list?.firstOrNull()
+        // whoever plays wins; else stay with the player we already show
+        val next = list?.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            ?: list?.firstOrNull { it.sessionToken == controller?.sessionToken }
+            ?: list?.firstOrNull()
         if (next?.sessionToken != controller?.sessionToken) {
             controller?.unregisterCallback(mediaCallback)
             controller = next
@@ -495,11 +602,15 @@ internal object Thunderland {
     private fun music() {
         val c = controller
         val state = c?.playbackState
-        val playing = state?.state == PlaybackState.STATE_PLAYING || state?.state == PlaybackState.STATE_BUFFERING
+        val playing = state != null && state.state in intArrayOf(PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING,
+            PlaybackState.STATE_CONNECTING, PlaybackState.STATE_SKIPPING_TO_NEXT, PlaybackState.STATE_SKIPPING_TO_PREVIOUS,
+            PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM, PlaybackState.STATE_FAST_FORWARDING, PlaybackState.STATE_REWINDING)
+        val paused = state?.state == PlaybackState.STATE_PAUSED
+        main.removeCallbacks(musicGone)
+        // players report "stopped" for a moment between two songs: wait before believing it
+        if (c == null || state == null || (!playing && !paused)) { if ("music" in acts) main.postDelayed(musicGone, 1500L); return }
         // a paused player that was never shown stays hidden
-        if (c == null || state == null || (!playing && (state.state != PlaybackState.STATE_PAUSED || "music" !in acts))) {
-            main.removeCallbacks(musicGone); drop("music"); return
-        }
+        if (paused && "music" !in acts) return
         val meta = c.metadata
         val length = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
         fun position(): Long = (state.position +
@@ -518,8 +629,8 @@ internal object Thunderland {
                 LandButton("Play or pause", 0, if (playing) "pause" else "play") { if (playing) c.transportControls.pause() else c.transportControls.play() },
                 LandButton("Next", 0, "next") { c.transportControls.skipToNext() })
         })
-        main.removeCallbacks(musicGone); main.removeCallbacks(musicGoneAgain)
-        if (!playing) main.postDelayed(musicGone, wait)
+        // paused music rests in the wings; it leaves only after a long silence
+        if (paused) main.postDelayed(musicGone, 10 * 60 * 1000L)
     }
 
     // ---- notifications: calls, timers, navigation ----
@@ -531,6 +642,15 @@ internal object Thunderland {
             val l = object : NotificationListenerService() {
                 override fun onListenerConnected() = safe { activeNotifications?.forEach { posted(it) } }
                 override fun onNotificationPosted(sbn: StatusBarNotification?) = safe { if (sbn != null) posted(sbn) }
+                override fun onNotificationPosted(sbn: StatusBarNotification?, map: NotificationListenerService.RankingMap?) = safe {
+                    if (sbn == null) return@safe
+                    val r = NotificationListenerService.Ranking()
+                    // only what would really make a sound, and nothing Do Not Disturb holds back
+                    loud = map != null && map.getRanking(sbn.key, r) && r.importance >= NotificationManager.IMPORTANCE_DEFAULT &&
+                        r.matchesInterruptionFilter()
+                    posted(sbn)
+                    loud = false
+                }
                 override fun onNotificationRemoved(sbn: StatusBarNotification?) = safe { if (sbn != null) removed(sbn.key) }
             }
             NotificationListenerService::class.java
@@ -557,11 +677,60 @@ internal object Thunderland {
         return if (s >= 3600) "${s / 3600} h ${s / 60 % 60} min left" else if (s >= 60) "${s / 60} min left" else "$s s left"
     }
 
-    private fun removed(key: String) {
+    private var loud = false
+    private val told = HashMap<String, String>()     // key -> what was already shown for it
+    private val notifDone = Runnable { safe { drop("notif") } }
+
+    /** A new message or other notification pops out of the notch. */
+    private fun message(sbn: StatusBarNotification, n: Notification) {
+        val x = n.extras ?: return
+        val name = x.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val body = x.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        if (!loud || int(KEY_NOTIF, 1) == 0) return
+        if (n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE or Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if (n.category == Notification.CATEGORY_TRANSPORT || sbn.packageName == app!!.packageName) return
+        if (name.isEmpty() && body.isEmpty()) return
+        val seen = "$name|$body"
+        val before = told.put(sbn.key, seen)
+        if (before == seen || (before != null && n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)) return
+        val pm = app!!.packageManager
+        val from = try { pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString() } catch (_: Throwable) { "" }
+        val locked = app!!.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        main.removeCallbacks(notifDone)
+        acts.remove("notif")
+        put(LandAct("notif").apply {
+            key = sbn.key
+            // no names or text on the lock screen
+            title = if (locked) from else name.ifEmpty { from }
+            sub = if (locked) "New notification" else body
+            color = tint(n.color)
+            open = n.contentIntent
+            icon = try {
+                (if (locked) null else n.getLargeIcon()?.loadDrawable(app!!)) ?: pm.getApplicationIcon(sbn.packageName)
+            } catch (_: Throwable) { null }
+            side = { from.take(10) }
+            buttons = if (locked) emptyList() else n.actions.orEmpty().filter { it.remoteInputs.isNullOrEmpty() }.take(2).map { a ->
+                LandButton(a.title?.toString().orEmpty().take(18), 0, null) { send(a.actionIntent); drop("notif") }
+            }
+        })
+        main.postDelayed(notifDone, wait + 3000L)
+    }
+
+    /** The app's own colour, brightened until it reads on black. */
+    fun tint(color: Int): Int {
+        if (color == 0) return 0xFF4DA3FF.toInt()
+        var c = color or 0xFF000000.toInt()
+        var tries = 0
+        while (Color.luminance(c) < .25f && tries++ < 6) c = Color.rgb(
+            Color.red(c) + (255 - Color.red(c)) / 4, Color.green(c) + (255 - Color.green(c)) / 4, Color.blue(c) + (255 - Color.blue(c)) / 4)
+        return c
+    }
+
+    private fun removed(key: String, updated: Boolean = false) {
         rates.remove(key)
         val done = acts["progress"]?.takeIf { it.key == key && it.progress() >= .95f }
         if (done != null) alert("done", done.title, "Done", "done", 0xFF35F08A.toInt(), "Download complete", true)
-        for (type in acts.values.filter { it.key == key }.map { it.type }) drop(type)
+        for (type in acts.values.filter { it.key == key && !(updated && (it.type == "notif" || it.type == "ongoing")) }.map { it.type }) drop(type)
     }
 
     private fun posted(sbn: StatusBarNotification) {
@@ -581,7 +750,12 @@ internal object Thunderland {
             ongoing && ((chrono && down) || n.category == Notification.CATEGORY_STOPWATCH ||
                 (sbn.packageName.contains("deskclock") && !n.actions.isNullOrEmpty())) -> "timer"
             ongoing && max > 0 && n.category != Notification.CATEGORY_TRANSPORT -> "progress"
-            else -> { removed(sbn.key); return }
+            else -> {
+                // a paused timer or download keeps its place while its notification still looks alive
+                acts.values.firstOrNull { it.key == sbn.key && it.type in listOf("nav", "timer", "progress") }
+                    ?.takeIf { ongoing || max > 0 }?.type
+                    ?: run { removed(sbn.key, updated = true); message(sbn, n); return }
+            }
         }
         val name = x.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = x.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()

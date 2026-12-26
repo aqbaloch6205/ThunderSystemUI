@@ -62,6 +62,7 @@ class LandActivity : Activity() {
 
         section(col, "General")
         col.addView(toggle("Thunderland", "Music, calls, timer, navigation, charging, downloads, hotspot and system alerts", Thunderland.KEY_ON), top())
+        col.addView(toggle("Notification popups", "Messages and alerts come out of the notch", Thunderland.KEY_NOTIF, 1), top())
         col.addView(toggle("Thunder Naag", "The Naag style", Thunderland.KEY_STYLE), top())
         col.addView(toggle("Naag bulao", "It roams the screen (needs Thunder Naag)", Thunderland.KEY_OUT), top())
 
@@ -138,7 +139,7 @@ class LandActivity : Activity() {
         return ok
     }
 
-    private fun toggle(title: String, sub: String, key: String): LinearLayout {
+    private fun toggle(title: String, sub: String, key: String, def: Int = 0): LinearLayout {
         val box = card()
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(TextView(this).apply { text = title; textSize = 16f; typeface = Typeface.DEFAULT_BOLD; setTextColor(pal.text) })
@@ -146,7 +147,7 @@ class LandActivity : Activity() {
         box.addView(texts, LinearLayout.LayoutParams(0, wrap, 1f).apply { rightMargin = dp(12) })
         val sw = OemSwitch(this, 0xFF30D158.toInt())
         sw.offTrack = if (pal.night) 0x66FFFFFF else 0x40000000
-        sw.setChecked(StatusKeys.int(contentResolver, key, 0) != 0, animate = false, notify = false)
+        sw.setChecked(StatusKeys.int(contentResolver, key, def) != 0, animate = false, notify = false)
         sw.onChange = { on -> if (!put(key, if (on) 1 else 0)) sw.setChecked(!on, animate = true, notify = false) }
         box.addView(sw)
         return box

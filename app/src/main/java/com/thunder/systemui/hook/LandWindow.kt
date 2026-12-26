@@ -351,7 +351,7 @@ internal class LandWindow(private val ctx: Context) {
             fill.alpha = alpha
             c.drawBitmap(art!!, null, box, fill)
             c.restore()
-        } else if (icon != null && act.type in listOf("nav", "call", "progress", "ongoing")) {
+        } else if (icon != null && act.type in listOf("nav", "call", "progress", "ongoing", "notif")) {
             val p = (s * .5f)
             c.save()
             val clip = Path().apply { addCircle(x + p, y + p, p, Path.Direction.CW) }

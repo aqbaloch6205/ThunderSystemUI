@@ -26,6 +26,12 @@ internal object LandFeed {
     private const val HOOK = "thunder.island.hook"
     private const val BAR = "ax_dynamic_bar_enabled"
     private const val BAR_SET = "thunder_land_bar_set"
+    private const val TYPES = "ax_dynamic_bar_events"          // JSON list of the event types switched off in the ROM
+    private const val TYPES_OLD = "thunder_land_bar_events"
+    // shown from a better source of our own, or nothing a person needs to see
+    private val OWN = setOf("Media", "Call", "Notification", "AppSwitch", "RingerMode", "Torch", "Hotspot", "Charging",
+        "Timer", "Stopwatch", "Bluetooth", "Alarm", "AudioRecording", "Vpn", "Clipboard", "BiometricUnlock", "NowPlaying",
+        "Sports", "PromotedOngoing", "KeyguardIndication", "AospChip")
 
     private val main = Handler(Looper.getMainLooper())
     private var app: Context? = null
@@ -60,6 +66,9 @@ internal object LandFeed {
             if (Settings.Secure.getInt(cr, BAR_SET, 0) == 1) {
                 Settings.Secure.putInt(cr, BAR, 0); Settings.Secure.putInt(cr, BAR_SET, 0)
             }
+            Settings.Secure.getString(cr, TYPES_OLD)?.takeIf { it.isNotEmpty() }?.let {
+                Settings.Secure.putString(cr, TYPES, it); Settings.Secure.putString(cr, TYPES_OLD, "")
+            }
         } catch (t: Throwable) { Log.w(TAG, "bar restore", t) }
     }
 
@@ -69,6 +78,11 @@ internal object LandFeed {
         try {
             if (Settings.Secure.getInt(cr, BAR, 0) != 1) {
                 Settings.Secure.putInt(cr, BAR, 1); Settings.Secure.putInt(cr, BAR_SET, 1)
+            }
+            // every event type on while the island shows them
+            val off = Settings.Secure.getString(cr, TYPES)
+            if (!off.isNullOrBlank() && off != "[]") {
+                Settings.Secure.putString(cr, TYPES_OLD, off); Settings.Secure.putString(cr, TYPES, "[]")
             }
         } catch (t: Throwable) { Log.w(TAG, "bar", t) }
     }
@@ -105,6 +119,16 @@ internal object LandFeed {
     private fun apply(list: List<Any>) {
         val byKind = list.associateBy { it.javaClass.name.substringAfterLast('$') }
         val t = Thunderland
+
+        chip(byKind["AospChip"])
+        byKind["KeyguardIndication"]?.let { e ->
+            val words = text(e, "text")
+            val kind = text(e, "indicationType").uppercase()
+            if (words.isNotEmpty() && "CHARG" !in kind && "BATTERY" !in kind &&
+                app!!.getSystemService(KeyguardManager::class.java).isKeyguardLocked &&
+                changed("hint", words.replace(Regex("\\d+"), ""))) t.alert("hint", words, "Info", "bell", 0xFFB0B6C3.toInt())
+        }
+        for ((kind, e) in byKind) if (kind !in OWN) generic(kind, e)
 
         byKind["Charging"]?.let { e -> t.chargeInfo(text(e, "timeRemaining"), flag(e, "isWireless")) }
 
@@ -179,6 +203,28 @@ internal object LandFeed {
                 buttons = buttons(e)
             })
         }
+    }
+
+    /** Screen recording and casting come as a stock status chip. */
+    private fun chip(e: Any?) {
+        val active = e?.let { field(it, "active") }
+        val id = active?.let { text(it, "key") }.orEmpty().lowercase()
+        val record = "record" in id
+        if (active == null || (!record && "cast" !in id && "share" !in id && "projection" !in id)) { Thunderland.drop("record_screen"); return }
+        if (Thunderland.acts["record_screen"]?.key == id) return
+        val start = SystemClock.elapsedRealtime()
+        Thunderland.put(LandAct("record_screen").apply {
+            key = id; title = if (record) "Screen recording" else "Screen sharing"; sub = "Running"
+            color = 0xFFFF453A.toInt(); glyph = "record"; side = { since(start) }
+        })
+    }
+
+    /** An event type this code does not know yet: shown from whatever words it carries. */
+    private fun generic(kind: String, e: Any) {
+        fun first(vararg names: String) = names.firstNotNullOfOrNull { text(e, it).ifEmpty { null } }.orEmpty()
+        val title = first("title", "label", "appName", "deviceName").ifEmpty { kind.replace(Regex("(?<=[a-z])(?=[A-Z])"), " ") }
+        val body = first("text", "shortText", "preview", "statusDetail", "sourceName")
+        if (changed("new:$kind", title + body)) Thunderland.alert(kind, title, "New", "bell", 0xFF4DA3FF.toInt(), body, true)
     }
 
     // ---- hotspot devices ----
