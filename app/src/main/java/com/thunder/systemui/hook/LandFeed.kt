@@ -76,6 +76,7 @@ internal object LandFeed {
     private fun takeBar() {
         val cr = app?.contentResolver ?: return
         try {
+            if (Settings.Secure.getInt(cr, BAR_SET, 0) == 2) { Settings.Secure.putInt(cr, BAR, 1); Settings.Secure.putInt(cr, BAR_SET, 0) }
             if (Settings.Secure.getInt(cr, BAR, 0) != 1) {
                 Settings.Secure.putInt(cr, BAR, 1); Settings.Secure.putInt(cr, BAR_SET, 1)
             }

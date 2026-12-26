@@ -64,6 +64,7 @@ internal class LandAct(val type: String) {
     var ringing = false
     var playing = false
     var buttons: List<LandButton> = emptyList()
+    var apps: List<Pair<Drawable, () -> Unit>> = emptyList()   // recent apps, on the resting card
     var open: PendingIntent? = null
     var side: () -> String = { "" }    // short live text: right wing and capsule
     var progress: () -> Float = { -1f } // 0..1, -1 = no bar
@@ -474,17 +475,55 @@ internal object Thunderland {
     /** What matters right now: a low battery first, then waiting notifications, else the battery. */
     private fun glance(act: LandAct): String {
         val battery = app!!.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-        val waiting = try {
-            listener?.activeNotifications?.count { it.isClearable && it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 } ?: 0
-        } catch (_: Throwable) { 0 }
+        val locked = app!!.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        val notes = try {
+            listener?.activeNotifications?.filter { it.isClearable && it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }.orEmpty()
+        } catch (_: Throwable) { emptyList() }
+        val waiting = notes.size
+        // who they are from, busiest first; no app names on the lock screen
+        val from = if (locked) "" else notes.groupingBy { it.packageName }.eachCount().entries.sortedByDescending { it.value }
+            .take(2).joinToString(", ") { "${label(it.key)} ${it.value}" }
+        act.apps = if (locked) emptyList() else recents()
         val alarm = app!!.getSystemService(android.app.AlarmManager::class.java).nextAlarmClock
             ?.takeIf { it.triggerTime - System.currentTimeMillis() < 12 * 3600_000L }
             ?.let { android.text.format.DateFormat.getTimeFormat(app!!).format(java.util.Date(it.triggerTime)) }
         val low = battery <= 20
         act.color = if (low) 0xFFFF453A.toInt() else 0xFF8FA8FF.toInt()
-        act.sub = listOfNotNull(if (low) "Charge me: $battery%" else "Battery $battery%",
-            if (waiting > 0) "$waiting new" else null, alarm?.let { "Alarm $it" }).joinToString("  ·  ")
+        act.title = if (waiting > 0) "$waiting notifications" else "All caught up"
+        act.sub = listOfNotNull(if (low) "Charge me: $battery%" else null, from.ifEmpty { null },
+            alarm?.let { "Alarm $it" }, if (low) null else "Battery $battery%").joinToString("  ·  ")
         return if (!low && waiting > 0) "$waiting new" else "$battery%"
+    }
+
+    private fun label(pkg: String): String = try {
+        val pm = app!!.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    } catch (_: Throwable) { pkg.substringAfterLast('.') }
+
+    /** Up to five recent apps, newest first; a tap switches to that task. */
+    private fun recents(): List<Pair<Drawable, () -> Unit>> = try {
+        val pm = app!!.packageManager
+        val home = pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName
+        @Suppress("DEPRECATION")
+        val tasks = app!!.getSystemService(android.app.ActivityManager::class.java)
+            .getRecentTasks(12, android.app.ActivityManager.RECENT_IGNORE_UNAVAILABLE)
+        tasks.mapNotNull { task ->
+            val pkg = task.baseIntent.component?.packageName ?: return@mapNotNull null
+            if (pkg == home || pkg == app!!.packageName) return@mapNotNull null
+            val icon = try { pm.getApplicationIcon(pkg) } catch (_: Throwable) { return@mapNotNull null }
+            val id = task.taskId
+            pkg to (icon to { switchTo(id) })
+        }.distinctBy { it.first }.take(5).map { it.second }
+    } catch (t: Throwable) { Log.w(TAG, "recents", t); emptyList() }
+
+    private fun switchTo(id: Int) {
+        unlock()
+        try {
+            val service = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)!!
+            Class.forName("android.app.IActivityTaskManager")
+                .getMethod("startActivityFromRecents", Int::class.javaPrimitiveType, android.os.Bundle::class.java)
+                .invoke(service, id, null)
+        } catch (t: Throwable) { Log.w(TAG, "switch", t) }
     }
 
     private fun torchOn() {
@@ -588,9 +627,31 @@ internal object Thunderland {
     private var armedAt = 0L
     private var full = false
 
+    /** Asks once, after a while, about something that was left on. */
+    private fun remind(title: String, sub: String, glyph: String, off: () -> Unit) {
+        main.removeCallbacks(alertDone)
+        put(LandAct("alert").apply {
+            key = "remind:$title"; this.title = title; this.sub = sub; this.glyph = glyph
+            color = 0xFFFF9F1C.toInt(); side = { "On" }
+            buttons = listOf(
+                LandButton("Turn off", 0xFFFF453A.toInt(), null) { off(); drop("alert") },
+                LandButton("Keep on", 0, null) { drop("alert") })
+        })
+        main.postDelayed(alertDone, 12_000L)
+    }
+
+    private val hotspotUnused = Runnable {
+        safe {
+            if (hotspotOn && LandFeed.clients.isEmpty())
+                remind("Hotspot unused", "No one is connected", "hotspot") { LandFeed.turnHotspotOff() }
+        }
+    }
+
     private fun hotspot() {
+        main.removeCallbacks(hotspotUnused)
         if (!hotspotOn) { drop("hotspot"); return }
         val names = LandFeed.clients
+        if (names.isEmpty()) main.postDelayed(hotspotUnused, 2 * 60_000L)
         put(LandAct("hotspot").apply {
             key = "hotspot"; title = "Hotspot"; glyph = "hotspot"; color = 0xFF35F08A.toInt()
             sub = if (names.isEmpty()) "No devices connected" else "${names.size} connected: ${names.joinToString(", ")}"
@@ -680,9 +741,22 @@ internal object Thunderland {
         }
     }
 
+    private var torchId = ""
+    private val torchLeft = Runnable {
+        safe {
+            remind("Flashlight still on", "On for 3 minutes", "torch") {
+                try { app!!.getSystemService(CameraManager::class.java).setTorchMode(torchId, false) }
+                catch (t: Throwable) { Log.w(TAG, "torch", t) }
+            }
+        }
+    }
+
     private val torch = object : CameraManager.TorchCallback() {
         override fun onTorchModeChanged(cameraId: String, enabled: Boolean) = safe {
+            main.removeCallbacks(torchLeft)
             if (!enabled) { if (acts["torch"]?.key == cameraId) drop("torch"); return@safe }
+            torchId = cameraId
+            main.postDelayed(torchLeft, 3 * 60_000L)
             put(LandAct("torch").apply {
                 key = cameraId; title = "Flashlight"; sub = "On"; color = 0xFFFFD60A.toInt(); side = { "On" }
                 buttons = listOf(LandButton("Turn off", 0, null) {

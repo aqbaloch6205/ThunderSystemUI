@@ -246,6 +246,7 @@ internal class LandWindow(private val ctx: Context) {
         act.type == "notif" -> if (act.buttons.isEmpty()) 104f else 164f
         act.type == "progress" && act.buttons.isEmpty() -> 100f
         act.ringing -> 88f
+        act.type == "idle" && act.apps.isNotEmpty() -> 208f
         act.buttons.isEmpty() -> 88f
         else -> 152f
     }
@@ -651,6 +652,16 @@ internal class LandWindow(private val ctx: Context) {
                         val bl = l + 18f + i * (bw + 10f)
                         button(c, btn, RectF(bl, y + 86f, bl + bw, y + 134f))
                     }
+                }
+                val step = (w - 36f) / 5f
+                act.apps.forEachIndexed { i, (icon, run) ->
+                    val x = l + 18f + i * step + (step - 40f) / 2f
+                    val iy = y + 150f
+                    c.save()
+                    c.translate(x, iy); c.scale(40f / 96f, 40f / 96f)
+                    icon.setBounds(0, 0, 96, 96); icon.alpha = (255 * fade).toInt(); icon.draw(c)
+                    c.restore()
+                    buttonAt.add(RectF(x - 6f, iy - 4f, x + 46f, iy + 48f) to LandButton("", 0, null, run))
                 }
             }
         }
