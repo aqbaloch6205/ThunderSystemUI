@@ -195,7 +195,7 @@ internal class LandNaag(private val cx: Float, private val capsule: () -> Blob) 
 
     private val dark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF06070D.toInt() }
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
-    private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; textSize = 13f; typeface = Typeface.DEFAULT_BOLD }
+    private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; }
 
     private fun draw(c: Canvas, color: Int) {
         if (len < 4f) return
@@ -248,16 +248,6 @@ internal class LandNaag(private val cx: Float, private val capsule: () -> Blob) 
         c.restore()
     }
 
-    private fun bubble(c: Canvas, s: String, bx: Float, by: Float) {
-        val w = white.measureText(s) + 22f
-        val px = bx.coerceIn(w / 2 + 6f, maxOf(w / 2 + 6f, cx * 2 - w / 2 - 6f))
-        dark.clearShadowLayer()
-        dark.alpha = 220
-        c.drawRoundRect(px - w / 2, by - 19f, px + w / 2, by + 9f, 14f, 14f, dark)
-        dark.alpha = 255
-        c.drawText(s, px, by, white)
-    }
-
     fun frame(c: Canvas, dt: Float, color: Int, ringing: Boolean) {
         t += dt
         if (st == ORBIT && (Thunderland.current == null || Thunderland.hidden)) { done = null; go(if (Thunderland.naagOut) ROAM else HOME) }
@@ -266,17 +256,6 @@ internal class LandNaag(private val cx: Float, private val capsule: () -> Blob) 
         move(dt, ringing)
         if (st == GONE) return
         draw(c, color)
-        if (st != ROAM) return
-        val q = t - actAt
-        if (act == 1 && q > 1f) bubble(c, "z z z", x + 30f, y - 12f)
-        if (act == 7) {
-            if (q < 2.2f) bubble(c, if (q < 1.1f) "aa\u2026" else "aaa\u2026 aaa\u2026", x, y - 22f)
-            else if (q < 3.4f) bubble(c, "CHHOOO!", x, y - 28f)
-        }
-        if (act == 8) {
-            c.save(); c.scale(-1f, 1f, cx, 0f); draw(c, color); c.restore()
-            bubble(c, "Main asli hoon!", x, y - 24f)
-        }
-        if (act == 6 && q > 2f) bubble(c, "\u2764 sirf aap ke liye", cx, 290f)
+        if (st == ROAM && act == 8) { c.save(); c.scale(-1f, 1f, cx, 0f); draw(c, color); c.restore() }
     }
 }

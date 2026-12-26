@@ -36,6 +36,9 @@ class SystemUiActivity : Activity() {
     private class Group(val title: String, val entries: List<Entry>)
 
     private val groups = listOf(
+        Group("Notch", listOf(
+            Entry("Thunderland", "Live activities around the notch", "island", 0xFFFF5FA2.toInt(), 0xFF8B5CF6.toInt(), LandActivity::class.java)
+        )),
         Group("Status bar", listOf(
             Entry("Status bar", "Signal, Wi-Fi, battery, size and position", "bar", 0xFF38BDF8.toInt(), 0xFF3A86FF.toInt(), StatusBarActivity::class.java)
         )),
@@ -135,13 +138,6 @@ class SystemUiActivity : Activity() {
         pinCard.addView(pin)
         col.addView(pinCard, LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(20) })
 
-        // Thunderland (hook/Thunderland.kt), read live by SystemUI
-        for ((label, k) in listOf(
-            "Thunderland (beta)" to "thunder_land",
-            "Thunderland: Thunder Naag style" to "thunder_land_style",
-            "Naag bulao (ghoomta rahe)" to "thunder_land_naag_out"
-        )) col.addView(switchCard(label, k, night), LinearLayout.LayoutParams(full, wrap).apply { topMargin = dp(12) })
-
         col.addView(TextView(this).apply {
             text = "Thunder OS  ·  Powered by QcloudFx"
             textSize = 12f
@@ -152,31 +148,6 @@ class SystemUiActivity : Activity() {
 
         setContentView(root)
         barsFor(night)
-    }
-
-    /** A card with one on / off switch for a Settings.System key (0 / 1, default off). */
-    private fun switchCard(label: String, key: String, night: Boolean): View {
-        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
-        val card = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = FrostDrawable(this@SystemUiActivity, night, 28)
-            setPadding(dp(20), dp(16), dp(20), dp(16))
-        }
-        card.addView(TextView(this).apply { text = label; textSize = 16f; setTextColor(pal.text) },
-            LinearLayout.LayoutParams(0, wrap, 1f))
-        val sw = OemSwitch(this, 0xFF30D158.toInt())
-        sw.offTrack = if (night) 0x66FFFFFF else 0x40000000
-        sw.setChecked(android.provider.Settings.System.getInt(contentResolver, key, 0) != 0, animate = false, notify = false)
-        sw.onChange = { on ->
-            val ok = try { android.provider.Settings.System.putInt(contentResolver, key, if (on) 1 else 0) } catch (_: Throwable) { false }
-            if (!ok) {
-                sw.setChecked(!on, animate = true, notify = false)
-                Toast.makeText(this, "Allow \"Modify system settings\" for this app, then try again", Toast.LENGTH_LONG).show()
-                try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, android.net.Uri.parse("package:$packageName"))) } catch (_: Throwable) {}
-            }
-        }
-        card.addView(sw)
-        return card
     }
 
     private fun row(e: Entry): View {

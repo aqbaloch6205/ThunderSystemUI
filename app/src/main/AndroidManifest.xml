@@ -50,6 +50,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Thunderland page -->
+        <activity
+            android:name=".LandActivity"
+            android:exported="false"
+            android:theme="@style/Theme.SystemUi" />
+
         <!-- Charging animation page: styles and preview -->
         <activity
             android:name=".ChargeActivity"
