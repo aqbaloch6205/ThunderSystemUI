@@ -175,7 +175,7 @@ internal class LandWindow(private val ctx: Context) {
     private fun fit() {
         if (!added) return
         val s = Thunderland
-        val full = land || s.naag && !naag.gone || s.naagOut
+        val full = land || s.naag && !naag.gone && !naag.local || s.naagOut
         val to = target()
         val need = if (full) screen.height() else ((max(to[1] + to[3], a.y + a.h) + 40f) * d).toInt().coerceAtLeast(((notchH + 90f) * d).toInt())
         // grow at once, shrink only when clearly smaller, so the windows are not resized every frame
@@ -226,6 +226,8 @@ internal class LandWindow(private val ctx: Context) {
     fun naagBusy() = Thunderland.naag && !land && !naag.gone
     fun visit() { if (Thunderland.naag) naag.visit(1f, null) }
     fun tuck(done: () -> Unit) = naag.visit(.8f, done)
+
+    private var nextPlay = SystemClock.uptimeMillis() + 3000L
 
     fun changed() {
         if (Thunderland.current != null) leaveDone = null
@@ -698,7 +700,7 @@ internal class LandWindow(private val ctx: Context) {
                 else if (b.w > 30f) mark(c, other, b.x - 11f, b.y + 7f, 22f, 255)
             }
             // the thunder line on the notch: it keeps running in the Naag style, in Cloud only while no card is open
-            if (s.naag || !s.open) framed(c) {
+            if ((s.naag || !s.open) && act.type != "idle") framed(c) {
                 val path = notchPath()
                 line.color = act.color; line.strokeWidth = 2f; line.alpha = 70
                 c.drawPath(path, line)
@@ -711,6 +713,11 @@ internal class LandWindow(private val ctx: Context) {
                 c.drawPath(dash, line)
             }
         }
+        val resting = live?.type == "idle" && s.hidden
+        if (resting && s.naag && !land && naag.gone && now > nextPlay) {
+            naag.play(wingIn + wingLen - 6f)
+            nextPlay = now + 20_000L
+        }
         if (s.naag && !land) {   // the Naag lives on the upright screen only
             naag.frame(c, dt, act?.color ?: 0xFF8FA8FF.toInt(), s.ringing && s.focus == "call")
             if (naag.gone && act == null && !s.naagOut) top.post { s.safe { s.refresh() } }
@@ -720,9 +727,10 @@ internal class LandWindow(private val ctx: Context) {
             top.post { s.safe { done?.invoke() } }
         }
         val moving = leaving || a.speed > 1f || b.speed > 1f || abs(wingV) > .02f || fade < 1f || (s.naag && !land && !naag.gone) || s.open
-        val tall = land || s.naag && !naag.gone || s.naagOut
+        val tall = land || s.naag && !naag.gone && !naag.local || s.naagOut
         if (tall != (drawH == screen.height())) top.post { s.safe { fit() } }
-        if (moving) top.postInvalidateOnAnimation() else top.postInvalidateDelayed(33)
+        // at rest with nothing going on, a slow tick saves the battery
+        if (moving) top.postInvalidateOnAnimation() else top.postInvalidateDelayed(if (resting) 500L else 33L)
     }
 
     private var shownAt = 0f

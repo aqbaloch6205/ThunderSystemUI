@@ -85,10 +85,11 @@ internal object Thunderland {
     const val KEY_WING = "thunder_land_wing"         // side wing length in dp, default 52
     const val KEY_TIME = "thunder_land_time"         // how fast things close: 0 = 2 s, 1 = 3 s (default), 2 = 5 s
     const val KEY_NOTIF = "thunder_land_notif"   // notification popups, default on
+    const val KEY_ALWAYS = "thunder_land_always"   // 1 = the wings stay when nothing is going on
     const val KEY_TEST = "thunder_land_test"         // the settings page writes a new number to ask for a test activity
     private const val TAG = "Thunderland"
     private const val HEADS_UP = "heads_up_notifications_enabled"
-    val PRIORITY = listOf("call", "alert", "notif", "charge", "record", "record_screen", "privacy", "nav", "timer", "torch", "progress", "ongoing", "music", "sports", "hotspot", "test")
+    val PRIORITY = listOf("call", "alert", "notif", "charge", "record", "record_screen", "privacy", "nav", "timer", "torch", "progress", "ongoing", "music", "sports", "hotspot", "test", "idle")
 
     private val main = Handler(Looper.getMainLooper())
     private var app: Context? = null
@@ -114,6 +115,7 @@ internal object Thunderland {
         private set
     private var wait = 3000L
     private var lastTest = 0
+    private var always = false
 
     val current: LandAct? get() = focus?.let { acts[it] }
     val ringing: Boolean get() = acts["call"]?.ringing == true
@@ -126,7 +128,7 @@ internal object Thunderland {
             override fun onChange(selfChange: Boolean) { safe { settings() } }
         }
         lastTest = Settings.System.getInt(context.contentResolver, KEY_TEST, 0)
-        for (k in listOf(KEY_ON, KEY_STYLE, KEY_OUT, KEY_NOTCH_W, KEY_NOTCH_H, KEY_WING, KEY_TIME, KEY_TEST, KEY_NOTIF))
+        for (k in listOf(KEY_ON, KEY_STYLE, KEY_OUT, KEY_NOTCH_W, KEY_NOTCH_H, KEY_WING, KEY_TIME, KEY_TEST, KEY_NOTIF, KEY_ALWAYS))
             context.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, o)
         context.contentResolver.registerContentObserver(Settings.Global.getUriFor(HEADS_UP), false, object : ContentObserver(main) {
             override fun onChange(selfChange: Boolean) { safe { syncHeadsUp() } }
@@ -157,6 +159,7 @@ internal object Thunderland {
         val on = int(KEY_ON, 0) != 0
         naag = int(KEY_STYLE, 0) == 1
         naagOut = naag && int(KEY_OUT, 0) != 0
+        always = int(KEY_ALWAYS, 0) != 0
         wait = longArrayOf(2000L, 3000L, 5000L)[int(KEY_TIME, 1).coerceIn(0, 2)]
         val w = int(KEY_NOTCH_W, 0)
         val h = int(KEY_NOTCH_H, 0)
@@ -250,6 +253,7 @@ internal object Thunderland {
     /** Shows or removes the windows to match the state. */
     fun refresh() {
         if (!running || broken) { window?.remove(); window = null; return }
+        idle()
         if (focus !in acts) focus = PRIORITY.firstOrNull { it in acts }
         if (focus == null) { open = false; hidden = false }
         if (blocked()) { window?.remove(); window = null; return }
@@ -307,7 +311,7 @@ internal object Thunderland {
 
     /** Swiped away: it stays away until it ends or changes. */
     fun dismiss(act: LandAct) {
-        if (act.ringing) return
+        if (act.ringing || act.type == "idle") return
         hold()
         dismissed[act.type] = act.key + act.title
         acts.remove(act.type)
@@ -367,6 +371,7 @@ internal object Thunderland {
 
     /** A tap on a card: the notification's own screen, else the app, else the matching Settings page. */
     fun openAct(act: LandAct) {
+        if (act.type == "idle") return   // the resting card has only its buttons
         unlock()
         if (!send(act.open)) {
             val i = fallback(act)
@@ -432,6 +437,69 @@ internal object Thunderland {
             // newer Android wants a stop reason (0 = unknown)
             if (m.parameterTypes.isEmpty()) m.invoke(service) else m.invoke(service, 0)
         } catch (t: Throwable) { Log.w(TAG, "projection stop", t) }
+    }
+
+    // ---- always on: the resting island ----
+
+    /** With "Always on" and nothing else going on, a quiet activity holds the wings. Upright screen only. */
+    private fun idle() {
+        val want = always && app!!.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE &&
+            acts.keys.none { it != "idle" }
+        if (!want) {
+            if (acts.remove("idle") != null && focus == "idle") { focus = null; open = false }
+            return
+        }
+        if ("idle" in acts) return
+        val act = LandAct("idle")
+        var read = 0L
+        var short = ""
+        act.title = "Thunderland"
+        act.glyph = "bolt"
+        act.expand = false
+        // read again at most every 5 s: this is asked for on every frame
+        act.side = {
+            val now = SystemClock.elapsedRealtime()
+            if (read == 0L || now - read > 5000L) { read = now; short = glance(act) }
+            short
+        }
+        act.buttons = listOf(
+            LandButton("Torch", 0, null) { torchOn() },
+            LandButton("Camera", 0, null) { start(Intent("android.media.action.STILL_IMAGE_CAMERA")) },
+            LandButton("Alarms", 0, null) { start(Intent(AlarmClock.ACTION_SHOW_ALARMS)) })
+        act.side()
+        acts["idle"] = act
+        focus = "idle"; open = false; hidden = true
+    }
+
+    /** What matters right now: a low battery first, then waiting notifications, else the battery. */
+    private fun glance(act: LandAct): String {
+        val battery = app!!.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val waiting = try {
+            listener?.activeNotifications?.count { it.isClearable && it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 } ?: 0
+        } catch (_: Throwable) { 0 }
+        val alarm = app!!.getSystemService(android.app.AlarmManager::class.java).nextAlarmClock
+            ?.takeIf { it.triggerTime - System.currentTimeMillis() < 12 * 3600_000L }
+            ?.let { android.text.format.DateFormat.getTimeFormat(app!!).format(java.util.Date(it.triggerTime)) }
+        val low = battery <= 20
+        act.color = if (low) 0xFFFF453A.toInt() else 0xFF8FA8FF.toInt()
+        act.sub = listOfNotNull(if (low) "Charge me: $battery%" else "Battery $battery%",
+            if (waiting > 0) "$waiting new" else null, alarm?.let { "Alarm $it" }).joinToString("  ·  ")
+        return if (!low && waiting > 0) "$waiting new" else "$battery%"
+    }
+
+    private fun torchOn() {
+        try {
+            val cm = app!!.getSystemService(CameraManager::class.java)
+            val id = cm.cameraIdList.firstOrNull {
+                cm.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return
+            cm.setTorchMode(id, true)
+        } catch (t: Throwable) { Log.w(TAG, "torch", t) }
+    }
+
+    private fun start(i: Intent) {
+        unlock()
+        try { app!!.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (t: Throwable) { Log.w(TAG, "start", t) }
     }
 
     // ---- battery, screen, rotation ----

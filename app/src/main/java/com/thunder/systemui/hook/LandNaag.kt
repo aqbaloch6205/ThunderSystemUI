@@ -16,6 +16,7 @@ private const val EMERGE = 3
 private const val ROAM = 4
 private const val HOME = 5
 private const val SINK = 6
+private const val PLAY = 7
 private const val LEN = 150f
 
 /** The Thunder Naag: comes out of the notch, runs round the capsule, roams when called, and sinks back. Units are dp. */
@@ -37,6 +38,11 @@ internal class LandNaag(private val cx: Float, private val capsule: () -> Blob) 
     private val trail = ArrayList<PointF>()
 
     val gone get() = st == GONE
+    /** True while it only plays by the notch: the windows need not grow for that. */
+    var local = false
+        private set
+    private var span = 80f
+    fun play(reach: Float) { if (st != GONE) return; wake(); local = true; span = reach; go(PLAY) }
     val roaming get() = st == ROAM || st == EMERGE
 
     private fun go(next: Int) { st = next; st0 = 0f; fromX = x; fromY = y }
@@ -47,8 +53,8 @@ internal class LandNaag(private val cx: Float, private val capsule: () -> Blob) 
         trail.clear(); trail.add(PointF(x, y))
     }
 
-    fun visit(rounds: Float, after: (() -> Unit)?) { wake(); laps = rounds; done = after; go(LEAD) }
-    fun emerge() { if (st == ROAM || st == EMERGE || st == LEAD || st == ORBIT) return; wake(); go(EMERGE) }
+    fun visit(rounds: Float, after: (() -> Unit)?) { local = false; wake(); laps = rounds; done = after; go(LEAD) }
+    fun emerge() { if (st == ROAM || st == EMERGE || st == LEAD || st == ORBIT) return; local = false; wake(); go(EMERGE) }
     fun goHome() { done = null; if (st != GONE && st != SINK && st != HOME) go(HOME) }
 
     /** A point on the outline of the capsule / card, s = 0..1 clockwise from the top centre. */
@@ -145,6 +151,12 @@ internal class LandNaag(private val cx: Float, private val capsule: () -> Blob) 
                 val e = ease(u)
                 path(bezier(fromX, fromX + vx * .04f, cx, cx, e), bezier(fromY, fromY + vy * .04f, 70f, 13f, e), if (u < .1f) 0f else dt)
                 if (u == 1f) go(SINK)
+            }
+            PLAY -> {
+                // weaves from one wing to the other, dipping under them, then goes back in
+                val grow = min(st0 / .8f, 1f)
+                path(cx + sin(st0 * 1.9f) * span * grow, 15f + 13f * sin(st0 * 3.8f) * grow + 8f * grow, dt)
+                if (st0 > 6.6f) go(HOME)
             }
             SINK -> {
                 len -= LEN * 2.6f * dt

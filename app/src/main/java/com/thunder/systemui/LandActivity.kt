@@ -62,6 +62,7 @@ class LandActivity : Activity() {
 
         section(col, "General")
         col.addView(toggle("Thunderland", "Music, calls, timer, navigation, charging, downloads, hotspot and system alerts", Thunderland.KEY_ON), top())
+        col.addView(toggle("Always on", "Wings stay on the upright screen; with Thunder Naag it plays between them", Thunderland.KEY_ALWAYS), top())
         col.addView(toggle("Notification popups", "Shown on the notch; the stock heads-up is off meanwhile", Thunderland.KEY_NOTIF, 1), top())
         col.addView(toggle("Thunder Naag", "The Naag style", Thunderland.KEY_STYLE), top())
         col.addView(toggle("Naag bulao", "It roams the screen (needs Thunder Naag)", Thunderland.KEY_OUT), top())
