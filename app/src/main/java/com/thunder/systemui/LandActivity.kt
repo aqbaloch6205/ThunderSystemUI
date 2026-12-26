@@ -61,7 +61,7 @@ class LandActivity : Activity() {
         })
 
         section(col, "General")
-        col.addView(toggle("Thunderland", "Music, call, timer, navigation, charging", Thunderland.KEY_ON), top())
+        col.addView(toggle("Thunderland", "Music, calls, timer, navigation, charging, downloads and system alerts", Thunderland.KEY_ON), top())
         col.addView(toggle("Thunder Naag", "The Naag style", Thunderland.KEY_STYLE), top())
         col.addView(toggle("Naag bulao", "It roams the screen (needs Thunder Naag)", Thunderland.KEY_OUT), top())
 

@@ -5,6 +5,7 @@ import android.app.ActivityOptions
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.PendingIntent
+import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks
 import android.content.ComponentName
@@ -15,6 +16,8 @@ import android.content.res.Configuration
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -39,6 +42,8 @@ internal class LandAct(val type: String) {
     var title = ""
     var sub = ""
     var color = 0
+    var glyph: String? = null          // a LandIcons name, when the type alone does not say which
+    var expand = true                  // a new one opens into its card by itself
     var icon: Drawable? = null
     var art: Bitmap? = null
     var ringing = false
@@ -66,7 +71,7 @@ internal object Thunderland {
     const val KEY_TIME = "thunder_land_time"         // how fast things close: 0 = 2 s, 1 = 3 s (default), 2 = 5 s
     const val KEY_TEST = "thunder_land_test"         // the settings page writes a new number to ask for a test activity
     private const val TAG = "Thunderland"
-    val PRIORITY = listOf("call", "charge", "nav", "timer", "music", "test")
+    val PRIORITY = listOf("call", "alert", "charge", "nav", "timer", "torch", "progress", "music", "test")
 
     private val main = Handler(Looper.getMainLooper())
     private var app: Context? = null
@@ -141,9 +146,11 @@ internal object Thunderland {
     /** A sample activity resting in the wings, to fit the notch size from the settings page. */
     private fun test() {
         main.removeCallbacks(testDone)
+        acts.remove("test")
         put(LandAct("test").apply { title = "Thunderland"; sub = "Notch test"; color = 0xFF4DA3FF.toInt(); side = { "Test" } })
-        focus = "test"; hidden = true; open = false
+        focus = "test"; hidden = false; open = false
         refresh()
+        pop(current!!)
         main.postDelayed(testDone, 8000)
     }
 
@@ -158,6 +165,7 @@ internal object Thunderland {
         a.registerComponentCallbacks(config)
         startMedia()
         startNotifications()
+        startEvents()
     }
 
     private fun stop() {
@@ -168,6 +176,7 @@ internal object Thunderland {
         try { a.unregisterComponentCallbacks(config) } catch (_: Throwable) {}
         stopMedia()
         stopNotifications()
+        stopEvents()
         acts.clear(); focus = null; open = false; hidden = false
         window?.remove(); window = null
     }
@@ -191,42 +200,80 @@ internal object Thunderland {
         if (!running || broken) { window?.remove(); window = null; return }
         if (focus !in acts) focus = PRIORITY.firstOrNull { it in acts }
         if (focus == null) { open = false; hidden = false }
-        if ((focus == null && !naagOut && window?.naagBusy() != true) || blocked()) { window?.remove(); window = null; return }
+        if (blocked()) { window?.remove(); window = null; return }
+        if (focus == null && !naagOut && window?.naagBusy() != true) {
+            // nothing left: shrink back into the notch first, then take the windows away
+            window?.leave { safe { if (current == null) { window?.remove(); window = null } } }
+            return
+        }
         val w = window ?: LandWindow(app!!).also { window = it; it.add() }
         w.changed()
     }
 
-    private val autoRest = Runnable {
+    private val autoRest: Runnable = Runnable {
         safe {
             if (focus == null || ringing) return@safe
-            if (open) { open = false; refresh(); rest() }
-            else if (!hidden) {
+            if (open) {
+                // the card goes back to the pill, and the pill tucks away shortly after
+                open = false; refresh(); main.postDelayed(autoRestAgain, 700L)
+            } else if (!hidden) {
                 val w = window
                 if (naag && !naagOut && w != null) w.tuck { hidden = true; refresh() }
                 else { hidden = true; refresh() }
             }
         }
     }
+    private val autoRestAgain: Runnable = Runnable { autoRest.run() }
+
+    private val autoOpen: Runnable = Runnable {
+        safe {
+            if (current?.expand != true || ringing || hidden) return@safe
+            open = true; refresh(); rest()
+        }
+    }
+
+    /** A finger is on the island: nothing may move by itself. */
+    fun hold() {
+        main.removeCallbacks(autoRest); main.removeCallbacks(autoRestAgain); main.removeCallbacks(autoOpen)
+    }
 
     /** Card goes back to the capsule, the capsule goes to the wings, after a while. */
     fun rest() {
-        main.removeCallbacks(autoRest)
+        main.removeCallbacks(autoRest); main.removeCallbacks(autoRestAgain)
         if (focus == null || hidden || ringing) return
         main.postDelayed(autoRest, if (open) wait + 1000L else wait)
     }
 
+    /** A tap anywhere else closes the island, like on stock phones. A ringing call stays. */
+    fun outside() {
+        if (focus == null || ringing || (hidden && !open)) return
+        hold()
+        open = false; hidden = true
+        refresh()
+    }
+
+    /** The pill comes out of the notch first, then opens. */
+    private fun pop(act: LandAct) {
+        hold()
+        rest()
+        if (act.expand && !act.ringing) main.postDelayed(autoOpen, if (naag && !naagOut) 1400L else 420L)
+    }
+
     private fun put(act: LandAct) {
         val old = acts[act.type]
-        val fresh = old == null || (act.ringing && !old.ringing)
+        val fresh = old == null || (act.ringing && !old.ringing) || (act.type == "alert" && old.key != act.key)
+        val newSong = !fresh && act.type == "music" && act.playing && old?.title != act.title
         acts[act.type] = act
-        if (fresh) {
-            focus = if (ringing) "call" else act.type
+        // nothing may cover or collapse a ringing call
+        val take = (fresh || newSong) && (!ringing || act.ringing)
+        if (take) {
+            focus = act.type
             hidden = false
             open = act.ringing
         }
         if (old != null && old.ringing && !act.ringing) open = false
         refresh()
-        if (fresh) { window?.visit(); rest() }
+        if (take) { window?.visit(); if (fresh) pop(act) else rest() }
     }
 
     private fun drop(type: String) {
@@ -258,7 +305,7 @@ internal object Thunderland {
                     put(LandAct("charge").apply {
                         title = "Charging"; color = 0xFF35F08A.toInt(); side = { "$b%" }; progress = { b / 100f }
                     })
-                    main.postDelayed(chargeDone, wait + 1000L)
+                    main.postDelayed(chargeDone, wait + 2500L)
                 }
                 Intent.ACTION_POWER_DISCONNECTED -> drop("charge")
                 else -> refresh()
@@ -272,10 +319,98 @@ internal object Thunderland {
         override fun onLowMemory() {}
     }
 
+    // ---- system events: ringer, airplane, hotspot, Bluetooth, headphones, low battery, torch ----
+
+    private val alertDone = Runnable { safe { drop("alert") } }
+
+    /** A short notice. [expand] = it also opens into a card. */
+    private fun alert(id: String, title: String, short: String, glyph: String, color: Int, sub: String = "", expand: Boolean = false) {
+        main.removeCallbacks(alertDone)
+        put(LandAct("alert").apply {
+            key = "$id:$short"; this.title = title; this.sub = sub.ifEmpty { short }; this.glyph = glyph
+            this.color = color; this.expand = expand; side = { short }
+        })
+        main.postDelayed(alertDone, wait + if (expand) 2000L else 500L)
+    }
+
+    private val events = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) = safe {
+            // the value that is replayed on registering is not an event
+            if (i == null || isInitialStickyBroadcast) return@safe
+            val grey = 0xFFB0B6C3.toInt()
+            val blue = 0xFF4DA3FF.toInt()
+            val green = 0xFF35F08A.toInt()
+            when (i.action) {
+                AudioManager.RINGER_MODE_CHANGED_ACTION -> when (i.getIntExtra(AudioManager.EXTRA_RINGER_MODE, -1)) {
+                    AudioManager.RINGER_MODE_SILENT -> alert("ringer", "Sound", "Silent", "mute", 0xFFFF453A.toInt())
+                    AudioManager.RINGER_MODE_VIBRATE -> alert("ringer", "Sound", "Vibrate", "vibrate", 0xFFFF9F1C.toInt())
+                    AudioManager.RINGER_MODE_NORMAL -> alert("ringer", "Sound", "Ring", "bell", green)
+                }
+                Intent.ACTION_AIRPLANE_MODE_CHANGED -> {
+                    val on = i.getBooleanExtra("state", false)
+                    alert("plane", "Airplane mode", if (on) "On" else "Off", "plane", if (on) 0xFFFF9F1C.toInt() else grey)
+                }
+                "android.net.wifi.WIFI_AP_STATE_CHANGED" -> when (i.getIntExtra("wifi_state", 0)) {
+                    13 -> alert("hotspot", "Hotspot", "On", "hotspot", green)
+                    11 -> alert("hotspot", "Hotspot", "Off", "hotspot", grey)
+                }
+                BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    val on = i.action == BluetoothDevice.ACTION_ACL_CONNECTED
+                    val dev = i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    val name = try { dev?.alias ?: dev?.name } catch (_: SecurityException) { null } ?: "Bluetooth device"
+                    alert("bt", name, if (on) "Linked" else "Lost", "bt", if (on) blue else grey,
+                        if (on) "Connected" else "Disconnected", on)
+                }
+                Intent.ACTION_HEADSET_PLUG ->
+                    if (i.getIntExtra("state", 0) == 1) alert("headset", "Headphones", "In", "headset", blue, "Plugged in", true)
+                    else alert("headset", "Headphones", "Out", "headset", grey)
+                Intent.ACTION_BATTERY_LOW -> {
+                    val b = app!!.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                    alert("low", "Low battery", "$b%", "battery", 0xFFFF453A.toInt(), "Connect the charger", true)
+                }
+            }
+        }
+    }
+
+    private val torch = object : CameraManager.TorchCallback() {
+        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) = safe {
+            if (!enabled) { if (acts["torch"]?.key == cameraId) drop("torch"); return@safe }
+            put(LandAct("torch").apply {
+                key = cameraId; title = "Flashlight"; sub = "On"; color = 0xFFFFD60A.toInt(); side = { "On" }
+                buttons = listOf(LandButton("Turn off", 0, null) {
+                    try { app!!.getSystemService(CameraManager::class.java).setTorchMode(cameraId, false) }
+                    catch (t: Throwable) { Log.w(TAG, "torch", t) }
+                })
+            })
+        }
+    }
+
+    private fun startEvents() {
+        try {
+            val a = app!!
+            val f = IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION).apply {
+                addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED); addAction("android.net.wifi.WIFI_AP_STATE_CHANGED")
+                addAction(BluetoothDevice.ACTION_ACL_CONNECTED); addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+                addAction(Intent.ACTION_HEADSET_PLUG); addAction(Intent.ACTION_BATTERY_LOW)
+            }
+            a.registerReceiver(events, f, Context.RECEIVER_EXPORTED)
+            a.getSystemService(CameraManager::class.java).registerTorchCallback(torch, main)
+        } catch (t: Throwable) { Log.w(TAG, "events", t) }
+    }
+
+    private fun stopEvents() {
+        val a = app ?: return
+        try { a.unregisterReceiver(events) } catch (_: Throwable) {}
+        try { a.getSystemService(CameraManager::class.java).unregisterTorchCallback(torch) } catch (_: Throwable) {}
+    }
+
     // ---- music ----
 
     private var controller: MediaController? = null
-    private val musicGone = Runnable { safe { drop("music") } }
+    private val musicGone: Runnable = Runnable {
+        safe { if (open && focus == "music") main.postDelayed(musicGoneAgain, wait) else drop("music") }
+    }
+    private val musicGoneAgain: Runnable = Runnable { musicGone.run() }
 
     private val sessions = MediaSessionManager.OnActiveSessionsChangedListener { list -> safe { pick(list) } }
 
@@ -334,7 +469,7 @@ internal object Thunderland {
                 LandButton("Play or pause", 0, if (playing) "pause" else "play") { if (playing) c.transportControls.pause() else c.transportControls.play() },
                 LandButton("Next", 0, "next") { c.transportControls.skipToNext() })
         })
-        main.removeCallbacks(musicGone)
+        main.removeCallbacks(musicGone); main.removeCallbacks(musicGoneAgain)
         if (!playing) main.postDelayed(musicGone, wait)
     }
 
@@ -375,11 +510,13 @@ internal object Thunderland {
         val callType = x.getInt("android.callType", 0)
         fun intent(k: String) = x.getParcelable(k, PendingIntent::class.java)
         val answer = intent("android.answerIntent")
+        val max = x.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val type = when {
             n.category == Notification.CATEGORY_CALL && (ongoing || callType != 0 || n.fullScreenIntent != null) -> "call"
             n.category == Notification.CATEGORY_NAVIGATION && ongoing -> "nav"
             ongoing && ((chrono && down) || n.category == Notification.CATEGORY_STOPWATCH ||
                 (sbn.packageName.contains("deskclock") && !n.actions.isNullOrEmpty())) -> "timer"
+            ongoing && max > 0 && n.category != Notification.CATEGORY_TRANSPORT -> "progress"
             else -> { removed(sbn.key); return }
         }
         val name = x.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -395,12 +532,18 @@ internal object Thunderland {
         }.orEmpty()
         put(LandAct(type).apply {
             key = sbn.key
-            title = name.ifEmpty { if (type == "call") "Call" else if (type == "nav") "Navigation" else "Timer" }
+            title = name.ifEmpty { if (type == "call") "Call" else if (type == "nav") "Navigation" else if (type == "progress") "Download" else "Timer" }
             sub = text
             open = n.contentIntent ?: n.fullScreenIntent
             icon = try { (n.getLargeIcon() ?: n.smallIcon)?.loadDrawable(app!!) } catch (_: Throwable) { null }
-            color = when (type) { "call" -> 0xFF30D158.toInt(); "nav" -> 0xFF4DA3FF.toInt(); else -> 0xFFFF9F1C.toInt() }
+            color = when (type) { "call" -> 0xFF30D158.toInt(); "nav" -> 0xFF4DA3FF.toInt(); "progress" -> 0xFF4DA3FF.toInt(); else -> 0xFFFF9F1C.toInt() }
+            if (type == "progress") {
+                glyph = "download"
+                val now = x.getInt(Notification.EXTRA_PROGRESS, 0)
+                progress = { (now.toFloat() / max).coerceIn(0f, 1f) }
+            }
             side = when {
+                type == "progress" -> { val pc = (progress() * 100).toInt(); { "$pc%" } }
                 chrono && down -> { { clock(at - System.currentTimeMillis()) } }
                 chrono || (type == "call" && answer == null && x.getBoolean("android.showWhen")) -> { { clock(System.currentTimeMillis() - at) } }
                 type == "nav" -> { { name.take(9) } }

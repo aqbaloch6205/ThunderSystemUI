@@ -92,7 +92,7 @@ internal class LandWindow(private val ctx: Context) {
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-            (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
+            (if (touchable) WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
         PixelFormat.TRANSLUCENT).apply {
         gravity = Gravity.TOP or Gravity.LEFT
         layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -151,11 +151,27 @@ internal class LandWindow(private val ctx: Context) {
         for (v in listOf(goo, top, touch)) try { wm.removeViewImmediate(v) } catch (_: Throwable) {}
     }
 
+    // ---- leaving ----
+
+    private var ghost: LandAct? = null      // the last activity, still drawn while it shrinks away
+    private var ghostWings = false
+    private var leaveDone: (() -> Unit)? = null
+    private var leftAt = 0L
+
+    /** Shrinks back into the notch, then runs [done]. */
+    fun leave(done: () -> Unit) {
+        if (leaveDone != null) return
+        leaveDone = done
+        leftAt = SystemClock.uptimeMillis()
+        changed()
+    }
+
     fun naagBusy() = Thunderland.naag && !naag.gone
     fun visit() { if (Thunderland.naag) naag.visit(1f, null) }
     fun tuck(done: () -> Unit) = naag.visit(.8f, done)
 
     fun changed() {
+        if (Thunderland.current != null) leaveDone = null
         if (Thunderland.naagOut) naag.emerge() else if (naag.roaming || (Thunderland.focus == null && !naag.gone)) naag.goHome()
         if (Thunderland.open && !Thunderland.ringing && !Thunderland.naagOut && Thunderland.focus != "charge") naag.goHome()
         placeTouch()
@@ -168,6 +184,7 @@ internal class LandWindow(private val ctx: Context) {
     private fun cardH(act: LandAct): Float = when {
         act.type == "music" -> 188f
         act.type == "charge" -> 112f
+        act.type == "progress" && act.buttons.isEmpty() -> 100f
         act.ringing -> 88f
         act.buttons.isEmpty() -> 88f
         else -> 152f
@@ -220,7 +237,9 @@ internal class LandWindow(private val ctx: Context) {
         val dx = x - downX
         val dy = y - downY
         when (e.actionMasked) {
+            MotionEvent.ACTION_OUTSIDE -> s.outside()
             MotionEvent.ACTION_DOWN -> {
+                s.hold()
                 downX = x; downY = y; longDone = false
                 if (!s.open && !s.hidden) touch.postDelayed(longPress, 450)
             }
@@ -232,7 +251,7 @@ internal class LandWindow(private val ctx: Context) {
                     top.invalidate()
                 }
             }
-            MotionEvent.ACTION_CANCEL -> { touch.removeCallbacks(longPress); dragX = 0f; dragY = 0f }
+            MotionEvent.ACTION_CANCEL -> { touch.removeCallbacks(longPress); dragX = 0f; dragY = 0f; s.rest() }
             MotionEvent.ACTION_UP -> {
                 touch.removeCallbacks(longPress)
                 dragX = 0f; dragY = 0f
@@ -297,7 +316,7 @@ internal class LandWindow(private val ctx: Context) {
 
     private fun drawShapes(c: Canvas) {
         c.scale(d, d)
-        if (Thunderland.current == null) return
+        if (Thunderland.current == null && leaveDone == null) return
         c.drawPath(notchPath(), black)
         if (a.h > 21f || a.w > 24f) c.drawRoundRect(a.rect(box), min(a.r, a.h / 2), min(a.r, a.h / 2), black)
         if (b.w > 21f) c.drawRoundRect(b.rect(box), b.r, b.r, black)
@@ -342,7 +361,7 @@ internal class LandWindow(private val ctx: Context) {
             c.translate(x, y); c.scale(s / 96f, s / 96f); icon.draw(c)
             c.restore()
         } else {
-            val kind = when (act.type) { "charge" -> "bolt"; "call" -> "phone"; "nav" -> "nav"; "timer" -> "timer"; "music" -> "music"; else -> "bolt" }
+            val kind = act.glyph ?: when (act.type) { "charge" -> "bolt"; "call" -> "phone"; "nav" -> "nav"; "timer" -> "timer"; "music" -> "music"; "torch" -> "torch"; else -> "bolt" }
             // on the big card the icon sits on a tinted circle
             if (s > 30f) {
                 fill.color = act.color; fill.alpha = (alpha * .18f).toInt()
@@ -443,6 +462,10 @@ internal class LandWindow(private val ctx: Context) {
                 val right = l + w - 18f - (act.buttons.size - 1 - i) * 60f
                 button(c, btn, RectF(right - 48f, y + 20f, right, y + 68f))
             }
+            act.type == "progress" && act.buttons.isEmpty() -> {
+                write(c, act.side(), l + w - 18f, y + 49f, 17f, act.color, 64f, Paint.Align.RIGHT, true)
+                bar(y + 76f)
+            }
             else -> {
                 write(c, act.side(), l + w - 18f, y + 49f, 17f, act.color, 64f, Paint.Align.RIGHT, true)
                 val n = act.buttons.size
@@ -464,23 +487,38 @@ internal class LandWindow(private val ctx: Context) {
         val dt = if (last == 0L) .016f else min((now - last) / 1000f, .032f)
         last = now
         t += dt
-        val act = s.current
+        val live = s.current
+        if (live != null) { ghost = live; ghostWings = s.hidden }
+        val leaving = live == null && leaveDone != null
+        val act = live ?: if (leaving) ghost else null
         val to = target()
         to[3] += dragY; to[2] -= abs(dragY) * .5f; to[0] += dragX
         val bTo = if (second != null) floatArrayOf(to[0] + to[2] / 2 + 28f, notchH + 13f, 36f, 36f, 18f) else floatArrayOf(cx, 4f, 20f, 20f, 10f)
-        repeat(4) { a.step(to, dt / 4, 260f, 25f); b.step(bTo, dt / 4, 190f, 22f) }
-        val wingTo = if (s.hidden && act != null) 1f else 0f
+        // opening overshoots a little, closing settles without a bounce
+        val closing = to[2] < a.w - 1f
+        repeat(4) { a.step(to, dt / 4, if (closing) 320f else 260f, if (closing) 34f else 25f); b.step(bTo, dt / 4, 190f, 22f) }
+        val wingTo = if (s.hidden && live != null) 1f else 0f
         wingV += ((wingTo - wing) * 240f - wingV * 19f) * dt
         wing += wingV * dt
         goo.invalidate()
 
         c.scale(d, d)
         val key = "${s.focus}${s.open}${s.hidden}${act?.ringing}"
-        if (key != shownKey) { shownKey = key; fade = 0f; shownAt = t }
+        if (!leaving && key != shownKey) { shownKey = key; fade = 0f; shownAt = t }
         if (act != null) {
             drawWings(c, act)
-            fade = ((t - shownAt - .08f) * 7f).coerceIn(0f, 1f)
-            if (!s.hidden) if (s.open) drawCard(c, act) else drawCapsule(c, act)
+            fade = if (leaving) (1f - (now - leftAt) / 160f).coerceIn(0f, 1f)
+                else ((t - shownAt - .08f) * 7f).coerceIn(0f, 1f)
+            // the content grows with the shape and never spills out of it
+            val showBody = if (leaving) !ghostWings else !s.hidden
+            if (showBody && fade > 0f) {
+                c.save()
+                c.clipRect(a.rect(box))
+                val grow = .88f + .12f * fade
+                c.scale(grow, grow, a.x, a.y + a.h / 2)
+                if (s.open) drawCard(c, act) else drawCapsule(c, act)
+                c.restore()
+            }
             val other = second?.let { s.acts[it] }
             if (other != null && b.w > 30f) mark(c, other, b.x - 11f, b.y + 7f, 22f, 255)
             // the thunder line on the notch: it keeps running in the Naag style, in Cloud only while no card is open
@@ -501,7 +539,11 @@ internal class LandWindow(private val ctx: Context) {
             naag.frame(c, dt, act?.color ?: 0xFF8FA8FF.toInt(), s.ringing && s.focus == "call")
             if (naag.gone && act == null && !s.naagOut) top.post { s.safe { s.refresh() } }
         }
-        val moving = a.speed > 1f || b.speed > 1f || abs(wingV) > .02f || fade < 1f || (s.naag && !naag.gone) || s.open
+        if (leaving && (now - leftAt > 450L || (a.w < 25f && a.h < 22f && abs(wing) < .03f))) {
+            val done = leaveDone
+            top.post { s.safe { done?.invoke() } }
+        }
+        val moving = leaving || a.speed > 1f || b.speed > 1f || abs(wingV) > .02f || fade < 1f || (s.naag && !naag.gone) || s.open
         val tall = s.naag && !naag.gone || s.naagOut
         if (tall != (drawH == screen.height())) top.post { s.safe { fit() } }
         if (moving) top.postInvalidateOnAnimation() else top.postInvalidateDelayed(33)

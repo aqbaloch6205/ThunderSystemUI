@@ -65,6 +65,49 @@ internal object LandIcons {
                 c.drawArc(9f, 7f, 19f, 17f, -50f, 100f, false, line)
             }
             "bolt" -> c.drawPath(shape(13.5f, 2f, 5f, 13.5f, 11f, 13.5f, 10f, 22f, 19f, 10f, 13f, 10f), solid)
+            "bell", "mute" -> {
+                c.drawPath(Path().apply {
+                    moveTo(5f, 17f); lineTo(7f, 14.5f); lineTo(7f, 10f); cubicTo(7f, 3.5f, 17f, 3.5f, 17f, 10f)
+                    lineTo(17f, 14.5f); lineTo(19f, 17f); close()
+                }, solid)
+                c.drawCircle(12f, 20f, 1.8f, solid)
+                if (kind == "mute") c.drawLine(4f, 4f, 20f, 20f, line)
+            }
+            "vibrate" -> {
+                c.drawRoundRect(8f, 4f, 16f, 20f, 2f, 2f, line)
+                c.drawLine(4f, 8f, 4f, 16f, line); c.drawLine(20f, 8f, 20f, 16f, line)
+            }
+            "torch" -> {
+                c.drawPath(shape(6.5f, 3f, 17.5f, 3f, 17.5f, 6f, 15f, 10f, 15f, 21f, 9f, 21f, 9f, 10f, 6.5f, 6f), solid)
+            }
+            "bt" -> {
+                c.drawPath(Path().apply {
+                    moveTo(7f, 7.5f); lineTo(17f, 16.5f); lineTo(12f, 21f); lineTo(12f, 3f); lineTo(17f, 7.5f); lineTo(7f, 16.5f)
+                }, line)
+            }
+            "headset" -> {
+                c.drawArc(4f, 4f, 20f, 20f, 180f, 180f, false, line)
+                c.drawRoundRect(3f, 12f, 8f, 20f, 2f, 2f, solid); c.drawRoundRect(16f, 12f, 21f, 20f, 2f, 2f, solid)
+            }
+            "hotspot" -> {
+                c.drawCircle(12f, 12f, 2.4f, solid)
+                for (r in floatArrayOf(5.5f, 9.5f)) {
+                    c.drawArc(12f - r, 12f - r, 12f + r, 12f + r, -40f, 80f, false, line)
+                    c.drawArc(12f - r, 12f - r, 12f + r, 12f + r, 140f, 80f, false, line)
+                }
+            }
+            "plane" -> c.drawPath(shape(12f, 2f, 13.6f, 4f, 13.6f, 9f, 21f, 13.5f, 21f, 15.5f, 13.6f, 13.2f, 13.6f, 18f,
+                16f, 20f, 16f, 21.5f, 12f, 20.3f, 8f, 21.5f, 8f, 20f, 10.4f, 18f, 10.4f, 13.2f, 3f, 15.5f, 3f, 13.5f,
+                10.4f, 9f, 10.4f, 4f), solid)
+            "battery" -> {
+                c.drawRoundRect(3f, 7f, 19f, 17f, 2.5f, 2.5f, line)
+                c.drawRoundRect(21f, 10f, 22.5f, 14f, .7f, .7f, solid)
+                c.drawRect(5.5f, 9.5f, 8f, 14.5f, solid)
+            }
+            "download" -> {
+                c.drawLine(12f, 4f, 12f, 15f, line); c.drawLine(7f, 10.5f, 12f, 15.5f, line)
+                c.drawLine(17f, 10.5f, 12f, 15.5f, line); c.drawLine(5f, 20f, 19f, 20f, line)
+            }
             "nav" -> c.drawPath(shape(12f, 2.5f, 20f, 20.5f, 12f, 16.5f, 4f, 20.5f), solid)
             "timer" -> {
                 c.drawCircle(12f, 13.5f, 7.8f, line)
