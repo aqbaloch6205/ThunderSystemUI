@@ -53,7 +53,10 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
                 (a[2] as Int) + com.thunder.systemui.BarLayout.extraPx(ctx)
             }
             "pin" -> { PinGlass.install(a[1] as android.view.View); null }
-            "skinUpdate" -> ThunderSkin.update(a[1] as android.view.View, a[2] as Float, a[3] as Int, (a.getOrNull(4) as? Int) ?: 0, (a.getOrNull(5) as? Int) ?: -1, (a.getOrNull(6) as? Float) ?: 0f)
+            "skinUpdate" -> {
+                Thunderland.shade((a[2] as Float) > 1f)
+                ThunderSkin.update(a[1] as android.view.View, a[2] as Float, a[3] as Int, (a.getOrNull(4) as? Int) ?: 0, (a.getOrNull(5) as? Int) ?: -1, (a.getOrNull(6) as? Float) ?: 0f)
+            }
             "volume" -> VolumePanel.show(a[1], a[2] as Int)
             "power" -> PowerMenu.toggle(a[1]!!)
             "shutdownUi" -> PowerMenu.shutdownUi(a[1] as Boolean, a[2] as? String)
@@ -166,6 +169,7 @@ class SysUiBridge : Function<Array<Any?>, Any?> {
             if (observer != null || callbacks == null) return
             val app = ctx.applicationContext ?: ctx
             ChargeAnim.install(app)
+            try { Thunderland.install(app) } catch (t: Throwable) { android.util.Log.e("Thunderland", "install", t) }
             // tell the Thunder page which version of the code this SystemUI process really runs
             try { Settings.System.putInt(app.contentResolver, StatusKeys.BRIDGE_VER, StatusKeys.VERSION) } catch (_: Throwable) {}
             val o = object : ContentObserver(Handler(Looper.getMainLooper())) {

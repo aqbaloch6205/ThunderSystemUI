@@ -1,0 +1,457 @@
+package com.thunder.systemui.hook
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.*
+import android.os.SystemClock
+import android.text.TextPaint
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+/** A spring driven rounded box, in dp. [x] is the centre. */
+internal class Blob(var x: Float, var y: Float, var w: Float, var h: Float, var r: Float) {
+    private val v = FloatArray(5)
+    var speed = 0f
+        private set
+
+    fun step(to: FloatArray, dt: Float, k: Float, d: Float) {
+        val p = floatArrayOf(x, y, w, h, r)
+        speed = 0f
+        for (i in 0 until 5) {
+            v[i] += ((to[i] - p[i]) * k - v[i] * d) * dt
+            p[i] += v[i] * dt
+            speed = max(speed, abs(v[i]))
+        }
+        x = p[0]; y = p[1]; w = p[2]; h = p[3]; r = p[4]
+    }
+
+    fun rect(out: RectF): RectF = out.apply { set(x - w / 2, y, x + w / 2, y + h) }
+}
+
+/**
+ * The three windows of Thunderland: the black liquid shapes (blurred and thresholded so they merge like drops),
+ * the content / Naag on top (both untouchable), and one small transparent window that takes the touches.
+ */
+@SuppressLint("ViewConstructor")
+internal class LandWindow(private val ctx: Context) {
+    private val wm = ctx.getSystemService(WindowManager::class.java)
+    private val d = ctx.resources.displayMetrics.density
+    private val screen = wm.maximumWindowMetrics.bounds
+    private val cutout = wm.maximumWindowMetrics.windowInsets.displayCutout?.boundingRectTop
+
+    // notch geometry in dp, from the real cutout
+    val cx = (if (cutout == null || cutout.isEmpty) screen.width() / 2f else cutout.exactCenterX()) / d
+    private val notchH = if (cutout == null || cutout.isEmpty) 28f else (cutout.bottom / d).coerceIn(20f, 44f)
+    private val notchHalf = if (cutout == null || cutout.isEmpty) 24f else (cutout.width() / d / 2f).coerceIn(14f, 40f)
+    private val wingIn = max(22f, notchHalf + 2f)
+    private val screenW = screen.width() / d
+
+    private val a = Blob(cx, 4f, 22f, 20f, 10f)
+    private val b = Blob(cx, 4f, 20f, 20f, 10f)
+    private var wing = 0f
+    private var wingV = 0f
+    private var last = 0L
+    private var t = 0f
+    private var fade = 0f
+    private var shownKey = ""
+    private var second: String? = null
+    private var added = false
+    private var dragX = 0f
+    private var dragY = 0f
+    private val buttonAt = ArrayList<Pair<RectF, LandButton>>()
+
+    private val naag = LandNaag(cx) { a }
+
+    private val goo = object : View(ctx) {
+        override fun onDraw(c: Canvas) = Thunderland.safe { drawShapes(c) }
+    }
+    private val top = object : View(ctx) {
+        override fun onDraw(c: Canvas) = Thunderland.safe { frame(c) }
+    }
+    private val touch = object : View(ctx) {
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(e: MotionEvent): Boolean { Thunderland.safe { touched(e) }; return true }
+    }
+    private val touchLp = params(1, 1, true)
+
+    private fun params(w: Int, h: Int, touchable: Boolean) = WindowManager.LayoutParams(w, h, 2020,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+            (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
+        PixelFormat.TRANSLUCENT).apply {
+        gravity = Gravity.TOP or Gravity.LEFT
+        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        fitInsetsTypes = 0
+        title = "Thunderland"
+    }
+
+    fun add() {
+        val alphaCut = ColorMatrixColorFilter(floatArrayOf(
+            1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 22f, -2550f))
+        goo.setRenderEffect(RenderEffect.createColorFilterEffect(alphaCut,
+            RenderEffect.createBlurEffect(7f * d, 7f * d, Shader.TileMode.DECAL)))
+        wm.addView(goo, params(screen.width(), (280 * d).toInt(), false))
+        wm.addView(top, params(screen.width(), screen.height(), false))
+        wm.addView(touch, touchLp)
+        added = true
+        if (Thunderland.naagOut) naag.emerge()
+    }
+
+    fun remove() {
+        if (!added) return
+        added = false
+        for (v in listOf(goo, top, touch)) try { wm.removeViewImmediate(v) } catch (_: Throwable) {}
+    }
+
+    fun naagBusy() = Thunderland.naag && !naag.gone
+    fun visit() { if (Thunderland.naag) naag.visit(1f, null) }
+    fun tuck(done: () -> Unit) = naag.visit(.8f, done)
+
+    fun changed() {
+        if (Thunderland.naagOut) naag.emerge() else if (naag.roaming || (Thunderland.focus == null && !naag.gone)) naag.goHome()
+        if (Thunderland.open && !Thunderland.ringing && !Thunderland.naagOut && Thunderland.focus != "charge") naag.goHome()
+        placeTouch()
+        top.invalidate()
+    }
+
+    // ---- targets ----
+
+    private fun cardH(act: LandAct): Float = when {
+        act.type == "music" -> 188f
+        act.type == "charge" -> 112f
+        act.ringing -> 88f
+        act.buttons.isEmpty() -> 88f
+        else -> 152f
+    }
+
+    private fun target(): FloatArray {
+        val s = Thunderland
+        val act = s.current
+        if (act == null || s.hidden) return floatArrayOf(cx, 4f, 22f, 20f, 10f)
+        if (s.open) return floatArrayOf(screenW / 2f, notchH + 12f, min(348f, screenW - 12f), cardH(act), 34f)
+        return floatArrayOf(if (second != null) cx - 24f else cx, notchH + 13f, min(196f, screenW - 80f), 36f, 18f)
+    }
+
+    private fun placeTouch() {
+        if (!added) return
+        val s = Thunderland
+        second = if (!s.open && !s.hidden) s.PRIORITY.firstOrNull { it != s.focus && it in s.acts } else null
+        val to = target()
+        val r = when {
+            s.current == null -> RectF(0f, 0f, 0f, 0f)
+            s.hidden -> RectF(cx - wingIn - 62f, 0f, cx + wingIn + 62f, 34f)
+            else -> RectF(to[0] - to[2] / 2, to[1], to[0] + to[2] / 2 + if (second != null) 46f else 0f, to[1] + to[3])
+        }
+        touchLp.x = (r.left * d).toInt(); touchLp.y = (r.top * d).toInt()
+        touchLp.width = max(1, (r.width() * d).toInt()); touchLp.height = max(1, (r.height() * d).toInt())
+        wm.updateViewLayout(touch, touchLp)
+    }
+
+    // ---- gestures ----
+
+    private var downX = 0f
+    private var downY = 0f
+    private var longDone = false
+    private val longPress = Runnable {
+        Thunderland.safe {
+            longDone = true
+            Thunderland.open = true
+            touch.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            Thunderland.refresh(); Thunderland.rest()
+        }
+    }
+
+    private fun touched(e: MotionEvent) {
+        val s = Thunderland
+        val x = e.rawX / d
+        val y = e.rawY / d
+        val dx = x - downX
+        val dy = y - downY
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = x; downY = y; longDone = false
+                if (!s.open && !s.hidden) touch.postDelayed(longPress, 450)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (hypot(dx, dy) > 8f) touch.removeCallbacks(longPress)
+                if (!s.hidden) {
+                    dragY = if (s.open) min(0f, dy * .4f) else (dy * .5f).coerceIn(0f, 40f)
+                    dragX = if (s.open) 0f else dx * .5f
+                    top.invalidate()
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> { touch.removeCallbacks(longPress); dragX = 0f; dragY = 0f }
+            MotionEvent.ACTION_UP -> {
+                touch.removeCallbacks(longPress)
+                dragX = 0f; dragY = 0f
+                if (longDone) return
+                released(x, y, dx, dy)
+            }
+        }
+    }
+
+    private fun released(x: Float, y: Float, dx: Float, dy: Float) {
+        val s = Thunderland
+        val act = s.current ?: return
+        val tap = hypot(dx, dy) < 10f
+        val side = abs(dx) > 40f && abs(dx) > abs(dy)
+        fun next() {
+            val keys = s.PRIORITY.filter { it in s.acts }
+            s.focus = keys[(keys.indexOf(s.focus) + (if (dx < 0) 1 else keys.size - 1)) % keys.size]
+        }
+        if (s.hidden) {
+            if (dy > 20f) s.hidden = false
+            else if (tap) { s.hidden = false; s.open = true }
+            else if (side) next()
+        } else if (!s.open && second != null && x > a.x + a.w / 2 + 4f && tap) {
+            s.focus = second
+        } else {
+            if (tap && s.open) {
+                val hit = buttonAt.firstOrNull { it.first.contains(x, y) }
+                if (hit != null) {
+                    touch.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    hit.second.run(); s.rest(); return
+                }
+                s.send(act.open); s.open = false
+            } else if (act.ringing) {
+                return
+            } else if (side) {
+                if (s.open) next() else s.hidden = true
+            } else if (dy < -20f) {
+                if (s.open) s.open = false else s.hidden = true
+            } else if (tap || dy > 24f) s.open = true
+        }
+        s.refresh()
+        s.rest()
+    }
+
+    // ---- drawing ----
+
+    private val black = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+    private val box = RectF()
+    private val notch = Path()
+
+    private fun notchPath(k: Float): Path {
+        val h = notchH - 1f
+        notch.reset()
+        notch.moveTo(cx - notchHalf - 4f, 0f)
+        notch.cubicTo(cx - notchHalf + 8f, 0f, cx - notchHalf + 10f, h * .14f, cx - notchHalf * .5f - 1f, h * .43f)
+        notch.cubicTo(cx - notchHalf * .5f, h * .79f, cx - notchHalf * .28f, h * k, cx, h * k)
+        notch.cubicTo(cx + notchHalf * .28f, h * k, cx + notchHalf * .5f, h * .79f, cx + notchHalf * .5f + 1f, h * .43f)
+        notch.cubicTo(cx + notchHalf - 10f, h * .14f, cx + notchHalf - 8f, 0f, cx + notchHalf + 4f, 0f)
+        return notch
+    }
+
+    private fun drawShapes(c: Canvas) {
+        c.scale(d, d)
+        if (Thunderland.current == null) return
+        c.drawPath(notchPath(1f), black)
+        if (a.h > 21f || a.w > 24f) c.drawRoundRect(a.rect(box), min(a.r, a.h / 2), min(a.r, a.h / 2), black)
+        if (b.w > 21f) c.drawRoundRect(b.rect(box), b.r, b.r, black)
+    }
+
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val text = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val measure = PathMeasure()
+    private val dash = Path()
+
+    private fun write(c: Canvas, s: String, x: Float, y: Float, size: Float, color: Int, maxW: Float = 300f,
+                      align: Paint.Align = Paint.Align.LEFT, bold: Boolean = false) {
+        text.textSize = size; text.color = color; text.textAlign = align
+        text.alpha = (Color.alpha(color) * fade).toInt()
+        text.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        text.fontFeatureSettings = "tnum"
+        c.drawText(TextUtils.ellipsize(s, text, max(0f, maxW), TextUtils.TruncateAt.END).toString(), x, y, text)
+    }
+
+    /** Album art, notification icon, or the live mark of the activity, in a square of side [s]. */
+    private fun mark(c: Canvas, act: LandAct, x: Float, y: Float, s: Float, alpha: Int) {
+        box.set(x, y, x + s, y + s)
+        val art = act.art
+        val icon = act.icon
+        if (art != null && !art.isRecycled) {
+            c.save()
+            val clip = Path().apply { addRoundRect(box, s * .3f, s * .3f, Path.Direction.CW) }
+            c.clipPath(clip)
+            fill.alpha = alpha
+            c.drawBitmap(art, null, box, fill)
+            c.restore()
+        } else if (icon != null) {
+            icon.setBounds(0, 0, 96, 96)
+            icon.alpha = alpha
+            c.save(); c.translate(x, y); c.scale(s / 96f, s / 96f); icon.draw(c); c.restore()
+        } else {
+            fill.color = act.color; fill.alpha = alpha
+            if (act.type == "charge") {
+                val bolt = Path().apply {
+                    moveTo(x + s * .55f, y); lineTo(x + s * .18f, y + s * .58f); lineTo(x + s * .47f, y + s * .58f)
+                    lineTo(x + s * .42f, y + s); lineTo(x + s * .82f, y + s * .4f); lineTo(x + s * .52f, y + s * .4f); close()
+                }
+                c.drawPath(bolt, fill)
+            } else c.drawRoundRect(box, s * .3f, s * .3f, fill)
+        }
+    }
+
+    private fun bars(c: Canvas, act: LandAct, right: Float, cy: Float, k: Float) {
+        fill.color = act.color; fill.alpha = (255 * fade).toInt()
+        for (i in 0 until 4) {
+            val h = if (act.playing) 4f + 11f * abs(sin(t * 6f + i * 1.7f)) else 4f
+            val x = right - (3 - i) * 5.5f * k
+            c.drawRoundRect(x - 3f * k, cy - h * k / 2, x, cy + h * k / 2, 2f, 2f, fill)
+        }
+    }
+
+    private fun drawWings(c: Canvas, act: LandAct) {
+        val k = max(0f, wing)
+        if (k < .02f) return
+        val shape = Path().apply { // the drop shaped wing of the original Thunder Drop, 60 x 24, tip towards the notch
+            moveTo(52f, 4f); cubicTo(42f, 3f, 34f, 0f, 22f, 0f); lineTo(12f, 0f)
+            cubicTo(5.4f, 0f, 0f, 5.4f, 0f, 12f); cubicTo(0f, 18.6f, 5.4f, 24f, 12f, 24f); lineTo(22f, 24f)
+            cubicTo(34f, 24f, 42f, 21f, 52f, 20f); cubicTo(62f, 20f, 62f, 4f, 52f, 4f); close()
+        }
+        for (side in intArrayOf(-1, 1)) {
+            c.save()
+            c.translate(cx + side * wingIn, 2f)
+            c.scale(-side * k, 1f)
+            c.translate(-60f, 0f)
+            c.drawPath(shape, black)
+            c.restore()
+        }
+        fade = ((wing - .7f) * 3.3f).coerceIn(0f, 1f)
+        if (fade <= 0f) return
+        mark(c, act, cx - wingIn - 52f, 5f, 18f, (255 * fade).toInt())
+        if (act.type == "music") bars(c, act, cx + wingIn + 50f, 14f, .9f)
+        else write(c, act.side(), cx + wingIn + 52f, 18f, 12f, Color.WHITE, 44f, Paint.Align.RIGHT, true)
+    }
+
+    private fun drawCapsule(c: Canvas, act: LandAct) {
+        a.rect(box)
+        val l = box.left
+        val top = box.top
+        val r = box.right
+        mark(c, act, l + 9f, top + 7f, 22f, (255 * fade).toInt())
+        if (act.type == "music") bars(c, act, r - 13f, top + 18f, 1f)
+        else write(c, act.side(), r - 14f, top + 23f, 13f, act.color, a.w - 60f, Paint.Align.RIGHT, true)
+    }
+
+    private fun button(c: Canvas, btn: LandButton, r: RectF) {
+        if (btn.color != 0) { fill.color = btn.color } else fill.color = 0x1CFFFFFF
+        fill.alpha = (Color.alpha(fill.color) * fade).toInt()
+        c.drawRoundRect(r, r.height() / 2, r.height() / 2, fill)
+        write(c, btn.label, r.centerX(), r.centerY() + 5f, if (btn.label.length <= 2) 18f else 13f, Color.WHITE, r.width() - 10f, Paint.Align.CENTER, true)
+        buttonAt.add(RectF(r) to btn)
+    }
+
+    private fun drawCard(c: Canvas, act: LandAct) {
+        val to = target()
+        val w = to[2]
+        val l = a.x - w / 2
+        val y = a.y
+        c.save()
+        c.clipRect(a.rect(box))
+        buttonAt.clear()
+        val gray = 0x99FFFFFF.toInt()
+        mark(c, act, l + 18f, y + 18f, 52f, (255 * fade).toInt())
+        val reserve = if (act.ringing) 140f else if (act.type == "music") 50f else 70f
+        write(c, act.title, l + 82f, y + 40f, 16f, Color.WHITE, w - 82f - reserve, bold = true)
+        write(c, if (act.ringing) act.sub.ifEmpty { "Incoming call" } else act.sub.ifEmpty { act.side() }, l + 82f, y + 60f, 12f, gray, w - 82f - reserve)
+        val p = act.progress()
+        fun bar(top: Float) {
+            fill.color = 0x26FFFFFF; fill.alpha = (38 * fade).toInt()
+            c.drawRoundRect(l + 18f, top, l + w - 18f, top + 6f, 3f, 3f, fill)
+            fill.color = if (act.type == "music") Color.WHITE else act.color; fill.alpha = (255 * fade).toInt()
+            c.drawRoundRect(l + 18f, top, l + 18f + (w - 36f) * p.coerceIn(0f, 1f), top + 6f, 3f, 3f, fill)
+        }
+        when {
+            act.type == "music" -> {
+                bars(c, act, l + w - 20f, y + 44f, 1f)
+                if (p >= 0f) bar(y + 88f)
+                act.buttons.forEachIndexed { i, btn ->
+                    val mid = a.x + (i - 1) * 76f
+                    write(c, btn.label, mid, y + 148f, 26f, Color.WHITE, 60f, Paint.Align.CENTER)
+                    buttonAt.add(RectF(mid - 30f, y + 112f, mid + 30f, y + 170f) to btn)
+                }
+            }
+            act.type == "charge" -> {
+                write(c, act.side(), l + w - 20f, y + 54f, 30f, act.color, 100f, Paint.Align.RIGHT, true)
+                bar(y + 86f)
+            }
+            act.ringing -> act.buttons.forEachIndexed { i, btn ->
+                val right = l + w - 18f - (act.buttons.size - 1 - i) * 60f
+                button(c, btn, RectF(right - 48f, y + 20f, right, y + 68f))
+            }
+            else -> {
+                write(c, act.side(), l + w - 18f, y + 49f, 17f, act.color, 64f, Paint.Align.RIGHT, true)
+                val n = act.buttons.size
+                if (n > 0) {
+                    val bw = (w - 36f - (n - 1) * 10f) / n
+                    act.buttons.forEachIndexed { i, btn ->
+                        val bl = l + 18f + i * (bw + 10f)
+                        button(c, btn, RectF(bl, y + 86f, bl + bw, y + 134f))
+                    }
+                }
+            }
+        }
+        c.restore()
+    }
+
+    private fun frame(c: Canvas) {
+        val s = Thunderland
+        val now = SystemClock.uptimeMillis()
+        val dt = if (last == 0L) .016f else min((now - last) / 1000f, .032f)
+        last = now
+        t += dt
+        val act = s.current
+        val to = target()
+        to[3] += dragY; to[2] -= abs(dragY) * .5f; to[0] += dragX
+        val bTo = if (second != null) floatArrayOf(to[0] + to[2] / 2 + 28f, notchH + 13f, 36f, 36f, 18f) else floatArrayOf(cx, 4f, 20f, 20f, 10f)
+        repeat(4) { a.step(to, dt / 4, 260f, 25f); b.step(bTo, dt / 4, 190f, 22f) }
+        val wingTo = if (s.hidden && act != null) 1f else 0f
+        wingV += ((wingTo - wing) * 240f - wingV * 19f) * dt
+        wing += wingV * dt
+        goo.invalidate()
+
+        c.scale(d, d)
+        val key = "${s.focus}${s.open}${s.hidden}${act?.ringing}"
+        if (key != shownKey) { shownKey = key; fade = 0f; shownAt = t }
+        if (act != null) {
+            drawWings(c, act)
+            fade = ((t - shownAt - .08f) * 7f).coerceIn(0f, 1f)
+            if (!s.hidden) if (s.open) drawCard(c, act) else drawCapsule(c, act)
+            val other = second?.let { s.acts[it] }
+            if (other != null && b.w > 30f) mark(c, other, b.x - 11f, b.y + 7f, 22f, 255)
+            // the thunder line on the notch: it keeps running in the Naag style, in Cloud only while no card is open
+            if (s.naag || !s.open) {
+                measure.setPath(notchPath(1f), false)
+                val len = measure.length
+                val start = (t * 30f % 50f) / 100f * len
+                line.color = act.color; line.strokeWidth = 2.5f
+                for (i in 0..2) {
+                    val from = start + (i - 1) * len * .5f
+                    dash.reset()
+                    measure.getSegment(max(0f, from), min(len, from + len * .22f), dash, true)
+                    c.drawPath(dash, line)
+                }
+            }
+        }
+        if (s.naag) {
+            naag.frame(c, dt, act?.color ?: 0xFF8FA8FF.toInt(), s.ringing && s.focus == "call")
+            if (naag.gone && act == null && !s.naagOut) top.post { s.safe { s.refresh() } }
+        }
+        val moving = a.speed > 1f || b.speed > 1f || abs(wingV) > .02f || fade < 1f || (s.naag && !naag.gone) || s.open
+        if (moving) top.postInvalidateOnAnimation() else top.postInvalidateDelayed(33)
+    }
+
+    private var shownAt = 0f
+}

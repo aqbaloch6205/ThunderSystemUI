@@ -402,3 +402,9 @@ Password screen: dots and letters centred in the glass box. Not compiled locally
 ## v212 (app only, versionCode 212)
 Glass pattern screen (no new smali: uses the KeyguardInputView hook). Entrance, key press, typed dot and wrong-entry
 animations on PIN, password and pattern (`hook/PinMotion.kt`). Not compiled locally, not tested on a device.
+
+## Thunderland (v213, `hook/Thunderland.kt`, `hook/LandWindow.kt`, `hook/LandNaag.kt`)
+Live activities around the waterdrop notch: music, call, timer, navigation, charging. Started from SysUiBridge `init`, no smali change.
+Switches on the System UI page: `thunder_land` (default 0), `thunder_land_style` (1 = Thunder Naag), `thunder_land_naag_out` (1 = the Naag roams).
+Calls, timers and navigation come from their notifications (a system listener registered by SystemUI); the card buttons are the notification's own actions.
+Hidden on the lock screen, with the screen off, in landscape and while the shade is open. Any error turns it off until SystemUI restarts (log tag `Thunderland`).
